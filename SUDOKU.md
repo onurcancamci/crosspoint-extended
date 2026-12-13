@@ -49,6 +49,12 @@ its `2.x` release as newer.
 
 ## Nightly workflow
 
+Run it by hand, including when only this fork's code changed:
+
+```bash
+gh workflow run nightly.yml --repo onurcancamci/crosspoint-sudoku -f force=true
+```
+
 `.github/workflows/nightly.yml` runs daily and can be started manually. It:
 
 1. fetches `crosspoint-reader/crosspoint-reader` `develop`;
@@ -89,3 +95,5 @@ Sudoku stores one file on the SD card:
 
 It does not write CrossPoint settings. Firmware updates do not touch the SD
 card, so the save survives OTA and switching between CrossPoint and CrossPlay.
+
+Sudoku and the Toybox subset are ported from CrossPlay, which is MIT-licensed.
