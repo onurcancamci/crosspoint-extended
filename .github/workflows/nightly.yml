@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "17 3 * * *"   # daily, UTC
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Build and publish even when upstream develop is already merged'
+        type: boolean
+        default: false
 
 concurrency:
   group: crosspoint-sudoku-nightly
@@ -49,13 +54,13 @@ jobs:
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Install Python
-        if: steps.merge.outputs.changed == 'true'
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
 
       - name: Install PlatformIO
-        if: steps.merge.outputs.changed == 'true'
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
@@ -68,7 +73,7 @@ jobs:
             "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
 
       - name: Cache PlatformIO packages
-        if: steps.merge.outputs.changed == 'true'
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
         uses: actions/cache@v4
         with:
           path: ~/.platformio
@@ -76,7 +81,7 @@ jobs:
           restore-keys: pio-v2-${{ runner.os }}-
 
       - name: Pin pioarduino core
-        if: steps.merge.outputs.changed == 'true'
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
         run: |
           set -euo pipefail
           pio pkg install -e x4pro-gh_release
@@ -84,7 +89,7 @@ jobs:
           ~/.platformio/penv/bin/pio --version
 
       - name: Build X4 Pro release
-        if: steps.merge.outputs.changed == 'true'
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
         run: |
           set -euo pipefail
           VERSION="1.0.${GITHUB_RUN_NUMBER}"
@@ -109,14 +114,14 @@ jobs:
           echo "Built ${VERSION}: ${SIZE} bytes app"
 
       - name: Push main and publish release
-        if: steps.merge.outputs.changed == 'true'
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           git push origin HEAD:main
 
-          gh release create "v${VERSION}" \
+          gh release create "${VERSION}" \
             "crosspoint-${VERSION}-x4pro.bin" \
             "crosspoint-${VERSION}-x4pro-full.bin" \
             --target main \
