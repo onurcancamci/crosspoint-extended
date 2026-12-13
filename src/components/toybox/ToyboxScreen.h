@@ -334,6 +334,11 @@ inline void headerBand(Screen& screen, const freeink::ui::HeaderProps& props) {
   const fui::Rect ink = fui::makeRect(band.x, inkTop, band.width, static_cast<int16_t>(band.bottom() - inkTop));
 
   fui::HeaderProps fitted = bandFitted(screen, props);
+  // Screen::header() normally substitutes the theme's popup StyleSet. This
+  // fork calls the component directly so it can place the band at an explicit
+  // rect, so it has to do that substitution itself or the band falls back to
+  // the SDK's white popup default and a white title disappears into it.
+  if (fitted.styles.unset()) fitted.styles = screen.theme().popup;
   const fui::TextStyle asked = fitted.titleText;
   std::string title =
       fittedTitle(screen.target(), fitted.title, headerTitleWidth(screen, ink, fitted), fitted.titleText);
