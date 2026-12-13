@@ -11,6 +11,7 @@
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
 #include "RenderLock.h"
+#include "RevealedInteractions.h"
 #include "util/ScreenshotInfo.h"
 
 class Activity {
@@ -23,6 +24,8 @@ class Activity {
 
   ActivityResultHandler resultHandler;
   ActivityResult result;
+
+  paintclock::SurfaceGate surfaceGate;
 
  public:
   explicit Activity(std::string name, GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -54,6 +57,17 @@ class Activity {
   virtual bool handleForcedRefresh() { return false; }
   virtual bool isHomeActivity() const { return false; }
   virtual bool handleHomeGesture() { return false; }
+
+  // What a tap on this activity's play surface means right now. Fold several
+  // values together with paintclock::mixMeaning starting from kMeaningSeed.
+  virtual uint32_t surfaceMeaning() const { return 0; }
+
+  // Guard geometry hit-tests with this. It only closes while a newly built
+  // surface has not yet reached the panel.
+  bool surfaceRevealed() const { return surfaceGate.routable(surfaceMeaning()); }
+
+  // Called by ActivityManager immediately before render(). Not for apps.
+  void noteSurfaceBuilt() { surfaceGate.noteBuilt(surfaceMeaning()); }
   virtual ScreenshotInfo getScreenshotInfo() const { return {}; }
 
   // Start a new activity without destroying the current one

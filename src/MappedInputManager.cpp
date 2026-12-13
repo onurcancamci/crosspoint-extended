@@ -297,6 +297,8 @@ bool MappedInputManager::wasScreenTouchDown(int& x, int& y) const {
   return true;
 }
 
+void MappedInputManager::swallowCurrentTouch() const { gpio.suppressTouchContact(); }
+
 bool MappedInputManager::wasScreenLongPress(int& x, int& y) const {
   float nx = 0.0f;
   float ny = 0.0f;

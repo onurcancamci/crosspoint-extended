@@ -1,0 +1,137 @@
+name: Nightly CrossPoint sync and release
+
+on:
+  schedule:
+    - cron: "17 3 * * *"   # daily, UTC
+  workflow_dispatch:
+
+concurrency:
+  group: crosspoint-sudoku-nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync-build-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out the fork
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Configure git
+        run: |
+          git config user.name "crosspoint-sudoku-bot"
+          git config user.email "bot@users.noreply.github.com"
+
+      - name: Merge upstream CrossPoint develop
+        id: merge
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/crosspoint-reader/crosspoint-reader.git
+          git fetch upstream develop
+
+          if git merge-base --is-ancestor upstream/develop HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Already current: no upstream commits to merge."
+            exit 0
+          fi
+
+          git merge --no-ff upstream/develop \
+            -m "Merge CrossPoint develop @ $(git rev-parse --short upstream/develop)"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install Python
+        if: steps.merge.outputs.changed == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install PlatformIO
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          pip install -U \
+            "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" \
+            "urllib3<2" "cryptography>=45.0.3" "certifi>=2025.8.3" \
+            "ecdsa>=0.19.1" "bitstring>=4.3.1" "reedsolo>=1.5.3,<1.8" \
+            "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+      - name: Cache PlatformIO packages
+        if: steps.merge.outputs.changed == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-v2-${{ runner.os }}-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-v2-${{ runner.os }}-
+
+      - name: Pin pioarduino core
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          pio pkg install -e x4pro-gh_release
+          ~/.platformio/penv/bin/python -m pip install "pioarduino==6.1.19"
+          ~/.platformio/penv/bin/pio --version
+
+      - name: Build X4 Pro release
+        if: steps.merge.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          VERSION="1.0.${GITHUB_RUN_NUMBER}"
+          sed -i "0,/^version = /s//version = ${VERSION}/" platformio.ini
+          pio run -e x4pro-gh_release -j1
+
+          APP=.pio/build/x4pro-gh_release/firmware.bin
+          FULL=.pio/build/x4pro-gh_release/firmware.factory.bin
+          test -s "$APP"
+          test -s "$FULL"
+
+          SIZE=$(stat -c%s "$APP")
+          LIMIT=6553600
+          if [ "$SIZE" -gt "$LIMIT" ]; then
+            echo "::error::firmware.bin is ${SIZE} bytes, over the ${LIMIT}-byte stock CrossPoint app slot"
+            exit 1
+          fi
+
+          cp "$APP" "crosspoint-${VERSION}-x4pro.bin"
+          cp "$FULL" "crosspoint-${VERSION}-x4pro-full.bin"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "Built ${VERSION}: ${SIZE} bytes app"
+
+      - name: Push main and publish release
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git push origin HEAD:main
+
+          gh release create "v${VERSION}" \
+            "crosspoint-${VERSION}-x4pro.bin" \
+            "crosspoint-${VERSION}-x4pro-full.bin" \
+            --target main \
+            --title "Sudoku nightly ${VERSION}" \
+            --notes "CrossPoint develop merged at $(git rev-parse --short HEAD^2 2>/dev/null || git rev-parse --short HEAD).
+
+          App-only image: \`crosspoint-${VERSION}-x4pro.bin\` (on-device update).
+          Full image: \`crosspoint-${VERSION}-x4pro-full.bin\` (USB first install)." \
+            --latest
+
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "Nightly sync failed $(date -u +%F)" \
+            --body "The nightly CrossPoint merge/build failed. Main was not updated; the previous release remains current. See the failed Actions run for the conflict or build log."

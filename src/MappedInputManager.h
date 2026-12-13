@@ -101,6 +101,9 @@ class MappedInputManager {
   // the long-press opened. The SDK owns that latch and self-clears it once the
   // contact ends.
   bool wasScreenLongPress(int& x, int& y) const;
+  // Ignore the remainder of the in-progress contact: its hold and its release
+  // edge. Used after a geometry hold fires so the lift cannot also be a tap.
+  void swallowCurrentTouch() const;
   bool isScreenTouchHeld(int& x, int& y) const;
   // Raw release edge, also true when the contact ended in a swipe or drag-off
   // (which wasScreenTapped never reports). InputSnapshot builders forward it

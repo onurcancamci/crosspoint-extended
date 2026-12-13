@@ -21,6 +21,7 @@
 
 #include "../Memory/Memory.h"
 #include "FontCacheManager.h"
+#include "PaintClock.h"
 #include "GlyphBitmap.h"
 #include "ScaledGlyph.h"
 
@@ -2018,6 +2019,7 @@ void GfxRenderer::displayBuffer(HalDisplay::RefreshMode refreshMode) const {
   LOG_DBG("GFX", "Time = %lu ms from clearScreen to displayBuffer", elapsed);
   refreshMode = applyPromotedRefresh(refreshMode);
   display.displayBuffer(refreshMode, fadingFix);
+  paintclock::notePainted();
 }
 
 void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const {
@@ -2029,6 +2031,7 @@ void GfxRenderer::displayBufferAsync(HalDisplay::RefreshMode refreshMode) const 
     return;
   }
   display.displayBufferAsync(refreshMode);
+  paintclock::notePainted();
 }
 
 void GfxRenderer::waitRefreshComplete() const { display.waitRefreshComplete(); }
