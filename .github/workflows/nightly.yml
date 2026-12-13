@@ -16,7 +16,6 @@ concurrency:
 
 permissions:
   contents: write
-  issues: write
 
 jobs:
   sync-build-release:
@@ -122,6 +121,7 @@ jobs:
           git push origin HEAD:main
 
           gh release create "${VERSION}" \
+            --repo "${{ github.repository }}" \
             "crosspoint-${VERSION}-x4pro.bin" \
             "crosspoint-${VERSION}-x4pro-full.bin" \
             --target main \
@@ -131,12 +131,3 @@ jobs:
           App-only image: \`crosspoint-${VERSION}-x4pro.bin\` (on-device update).
           Full image: \`crosspoint-${VERSION}-x4pro-full.bin\` (USB first install)." \
             --latest
-
-      - name: Report failure
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue create \
-            --title "Nightly sync failed $(date -u +%F)" \
-            --body "The nightly CrossPoint merge/build failed. Main was not updated; the previous release remains current. See the failed Actions run for the conflict or build log."
