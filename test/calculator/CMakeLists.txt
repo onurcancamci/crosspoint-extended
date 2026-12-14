@@ -56,3 +56,20 @@ target_link_libraries(CalcFontTest PRIVATE
 )
 
 gtest_discover_tests(CalcFontTest)
+
+add_executable(CalcFoundationTest
+  CalcFoundationTest.cpp
+  ${REPO_ROOT}/src/activities/calculator/CalcValue.cpp
+  ${REPO_ROOT}/src/activities/calculator/CalcArena.cpp
+)
+
+target_include_directories(CalcFoundationTest PRIVATE
+  ${REPO_ROOT}/src/activities/calculator
+)
+
+target_link_libraries(CalcFoundationTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+
+gtest_discover_tests(CalcFoundationTest)

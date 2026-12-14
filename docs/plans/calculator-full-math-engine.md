@@ -1,7 +1,11 @@
 # Full-Scale Calculator Math Engine & Keypad Plan
 
-Status: planning / future implementation
-Branch: main (working plan; create a feature branch before implementation)
+Status: Phase 0 in progress
+Branch: `feat/full-calculator`
+
+Progress:
+- `6895beab` — inner-tab keypad shell and dynamic layout
+- Value/rational/complex tagged types, fixed value workspace arenas, and number-format settings scaffolding added (see `CalcValue.*`, `CalcArena.*`, `CalcFoundationTest`)
 Builds on: `docs/plans/scientific-calculator.md` and the shipped calculator commit
 `c027548a` / graph follow-up `8762a8d3`.
 
