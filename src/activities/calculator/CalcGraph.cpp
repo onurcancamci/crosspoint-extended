@@ -68,6 +68,31 @@ bool clipSegment(double x0, double y0, double x1, double y1, const double xmin, 
   return true;
 }
 
+bool graphCurveMode(const ParsedStatement& statement, GraphCurveMode& mode, CalcError& error) {
+  error = CalcError::None;
+  switch (statement.kind) {
+    case StatementKind::Expression:
+      mode = GraphCurveMode::YOfX;
+      return true;
+    case StatementKind::Assignment:
+      if (statement.assignSymbol == static_cast<uint32_t>('y')) {
+        mode = GraphCurveMode::YOfX;
+        return true;
+      }
+      if (statement.assignSymbol == static_cast<uint32_t>('x')) {
+        mode = GraphCurveMode::XOfY;
+        return true;
+      }
+      error = CalcError::InvalidVariable;
+      return false;
+    case StatementKind::Solve:
+      error = CalcError::Syntax;
+      return false;
+  }
+  error = CalcError::Syntax;
+  return false;
+}
+
 int splitGraphExpressions(const char* text, const int length, GraphExprSpan* out, const int maxOut) {
   if (text == nullptr || length <= 0 || out == nullptr || maxOut <= 0) return 0;
   int count = 0;

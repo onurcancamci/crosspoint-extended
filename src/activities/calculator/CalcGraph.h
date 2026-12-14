@@ -18,6 +18,12 @@ struct GraphExprSpan {
   int length = 0;
 };
 
+enum class GraphCurveMode : uint8_t { YOfX = 0, XOfY = 1 };
+
+// Accepts a bare expression as y(x), or explicit y = f(x) / x = g(y)
+// assignments. Other assignments and solve statements are rejected.
+bool graphCurveMode(const ParsedStatement& statement, GraphCurveMode& mode, CalcError& error);
+
 bool windowValid(const GraphWindow& window);
 void panWindow(GraphWindow& window, double dxFraction, double dyFraction);
 // factor < 1 zooms in; factor > 1 zooms out.

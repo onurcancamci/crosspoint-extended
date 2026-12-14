@@ -67,6 +67,15 @@ curves can be separated by `;` (up to 3), e.g.:
 sin(x); 0.15x^2 - 2
 ```
 
+Bare expressions are plotted as `y = f(x)`. An explicit `y = f(x)` also works,
+and `x = g(y)` draws a sideways curve — `x = 3` is the vertical line at x = 3:
+
+```text
+y = sin(x); x = 3
+```
+
+General implicit equations such as `x^2 + y^2 = 25` are not supported.
+
 - Buttons: pan arrows, `ZOOM −`, `ZOOM +`, `WINDOW`, `BACK`.
 - `WINDOW` opens a text editor for four comma-separated values:
   `xmin, xmax, ymin, ymax` (initial `-6, 6, -4, 4`). `ENTER` applies, `BACK`

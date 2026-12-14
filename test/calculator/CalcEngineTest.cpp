@@ -364,4 +364,36 @@ TEST(CalcStorageFormat, HistoryRoundTripAndCorruption) {
   EXPECT_EQ(calc::parseHistoryText(nullptr, 0, out, 3), 0);
 }
 
+TEST(CalcGraph, CurveModesForFunctionAndVerticalLine) {
+  CalcFixture f;
+  calc::ParsedStatement statement;
+  calc::GraphCurveMode mode = calc::GraphCurveMode::YOfX;
+  calc::CalcError error = calc::CalcError::None;
+
+  const char* bare = "sin(x)";
+  ASSERT_TRUE(calc::parseStatement(bare, static_cast<int>(std::strlen(bare)), f.ast, statement));
+  EXPECT_TRUE(calc::graphCurveMode(statement, mode, error));
+  EXPECT_EQ(mode, calc::GraphCurveMode::YOfX);
+
+  const char* yEq = "y = sin(x)";
+  ASSERT_TRUE(calc::parseStatement(yEq, static_cast<int>(std::strlen(yEq)), f.ast, statement));
+  EXPECT_TRUE(calc::graphCurveMode(statement, mode, error));
+  EXPECT_EQ(mode, calc::GraphCurveMode::YOfX);
+  EXPECT_EQ(statement.kind, calc::StatementKind::Assignment);
+
+  const char* xEq = "x = 3";
+  ASSERT_TRUE(calc::parseStatement(xEq, static_cast<int>(std::strlen(xEq)), f.ast, statement));
+  EXPECT_TRUE(calc::graphCurveMode(statement, mode, error));
+  EXPECT_EQ(mode, calc::GraphCurveMode::XOfY);
+  double value = 0.0;
+  calc::ErrorInfo evalError;
+  ASSERT_TRUE(calc::evaluateNode(f.ast, statement.root, f.context, value, evalError));
+  EXPECT_DOUBLE_EQ(value, 3.0);
+
+  const char* other = "a = 3";
+  ASSERT_TRUE(calc::parseStatement(other, static_cast<int>(std::strlen(other)), f.ast, statement));
+  EXPECT_FALSE(calc::graphCurveMode(statement, mode, error));
+  EXPECT_EQ(error, calc::CalcError::InvalidVariable);
+}
+
 }  // namespace

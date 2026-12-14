@@ -28,8 +28,8 @@ constexpr const char* kHelpPages[kHelpPageCount][5] = {
      ""},
     {"FUNCTIONS", "sqrt(81)  log(100)  ln(e)  sin(30)", "Angle mode: DEG / RAD / GRAD",
      "Variables: x, y, theta; assign with a = 5", "ans is the last result."},
-    {"SOLVE AND GRAPH", "solve(x^2 - 4 = 0, x)", "GRAPH uses the current expression.", "History and Vars live in FUNC.",
-     "Matrices are not available yet."},
+    {"SOLVE AND GRAPH", "solve(x^2 - 4 = 0, x)", "Graph y = f(x) or x = g(y); separate with ;.",
+     "History and Vars live in FUNC.", "Matrices are not available yet."},
 };
 
 int textWidth(const GfxRenderer& renderer, const int fontId, const char* text) {
@@ -483,8 +483,10 @@ void CalculatorActivity::openGraph() {
       requestUpdate();
       return;
     }
-    if (statement.kind != c::StatementKind::Expression) {
-      showError(c::CalcError::Syntax);
+    c::GraphCurveMode mode = c::GraphCurveMode::YOfX;
+    c::CalcError modeError = c::CalcError::None;
+    if (!c::graphCurveMode(statement, mode, modeError)) {
+      showError(modeError);
       requestUpdate();
       return;
     }
@@ -976,42 +978,86 @@ void CalculatorActivity::renderGraph() {
   }
 
   // Curves.
+  c::GraphCurveMode curveModes[3] = {c::GraphCurveMode::YOfX, c::GraphCurveMode::YOfX, c::GraphCurveMode::YOfX};
+  bool curveExplicit[3] = {false, false, false};
+  bool curveValid[3] = {false, false, false};
+  for (int i = 0; i < expressionCount; ++i) {
+    c::ParsedStatement statement;
+    if (!c::parseStatement(graphExpr_ + spans[i].start, spans[i].length, ast_, statement)) continue;
+    c::CalcError modeError = c::CalcError::None;
+    if (!c::graphCurveMode(statement, curveModes[i], modeError)) continue;
+    curveExplicit[i] = statement.kind == c::StatementKind::Assignment;
+    curveValid[i] = true;
+  }
+
   for (int curveIndex = 0; curveIndex < expressionCount; ++curveIndex) {
+    if (!curveValid[curveIndex]) continue;
     c::ParsedStatement statement;
     if (!c::parseStatement(graphExpr_ + spans[curveIndex].start, spans[curveIndex].length, ast_, statement)) continue;
-    if (statement.kind != c::StatementKind::Expression) continue;
+    const bool yOfX = curveModes[curveIndex] == c::GraphCurveMode::YOfX;
+    const uint32_t variableSymbol = static_cast<uint32_t>(yOfX ? 'x' : 'y');
+    const int sampleCount = yOfX ? iw : ih;
+    if (sampleCount <= 1) continue;
     bool prevValid = false;
-    double prevY = 0.0;
-    double prevYpx = 0.0;
-    for (int col = 0; col < iw; ++col) {
-      const double x = window.xmin + xSpan * static_cast<double>(col) / static_cast<double>(iw - 1);
-      double y = 0.0;
+    double prevVariableValue = 0.0;
+    double prevPx = 0.0;
+    double prevPy = 0.0;
+    for (int sample = 0; sample < sampleCount; ++sample) {
+      const double t = static_cast<double>(sample) / static_cast<double>(sampleCount - 1);
+      double variableValue = 0.0;
+      if (yOfX) {
+        variableValue = window.xmin + xSpan * t;
+      } else {
+        variableValue = window.ymax - ySpan * t;
+      }
+      double evaluated = 0.0;
       c::ErrorInfo error;
       c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
-      if (!c::evaluateGraphExpression(ast_, statement.root, context_, static_cast<uint32_t>('x'), x, y, status,
+      if (!c::evaluateGraphExpression(ast_, statement.root, context_, variableSymbol, variableValue, evaluated, status,
                                       error)) {
         prevValid = false;
         if (status == c::GraphEvalStatus::Fatal) break;
         continue;
       }
-      const double px = static_cast<double>(ix + col);
-      const double py = static_cast<double>(iy + ih - 1) - (y - window.ymin) / ySpan * static_cast<double>(ih - 1);
-      if (prevValid && std::fabs(y - prevY) <= 2.0 * ySpan) {
-        double ox0 = 0.0;
-        double oy0 = 0.0;
-        double ox1 = 0.0;
-        double oy1 = 0.0;
-        if (c::clipSegment(px - 1.0, prevYpx, px, py, ix, ix + iw - 1, iy, iy + ih - 1, ox0, oy0, ox1, oy1)) {
-          if (curveIndex == 0 || ((col / 4) % 2) == 0) {
-            renderer.drawLine(static_cast<int>(std::lround(ox0)), static_cast<int>(std::lround(oy0)),
-                              static_cast<int>(std::lround(ox1)), static_cast<int>(std::lround(oy1)),
-                              curveIndex == 0 ? 3 : 2, true);
+      double px = 0.0;
+      double py = 0.0;
+      if (yOfX) {
+        px = static_cast<double>(ix + sample);
+        py = static_cast<double>(iy + ih - 1) + (-(evaluated - window.ymin) / ySpan) * static_cast<double>(ih - 1);
+      } else {
+        px = static_cast<double>(ix) + ((evaluated - window.xmin) / xSpan) * static_cast<double>(iw - 1);
+        py = static_cast<double>(iy + sample);
+      }
+      if (prevValid) {
+        const double jump = yOfX ? std::fabs(evaluated - prevVariableValue) : std::fabs(evaluated - prevVariableValue);
+        const double limit = yOfX ? 2.0 * ySpan : 2.0 * xSpan;
+        if (jump <= limit) {
+          double ox0 = 0.0;
+          double oy0 = 0.0;
+          double ox1 = 0.0;
+          double oy1 = 0.0;
+          const bool dashVisible = curveIndex == 0 || ((sample / 4) % 2) == 0;
+          if (dashVisible &&
+              c::clipSegment(prevPx, prevPy, px, py, ix, ix + iw - 1, iy, iy + ih - 1, ox0, oy0, ox1, oy1)) {
+            const int ix0 = static_cast<int>(std::lround(ox0));
+            const int iy0 = static_cast<int>(std::lround(oy0));
+            const int ix1 = static_cast<int>(std::lround(ox1));
+            const int iy1 = static_cast<int>(std::lround(oy1));
+            if (yOfX) {
+              renderer.drawLine(ix0, iy0, ix1, iy1, curveIndex == 0 ? 3 : 2, true);
+            } else {
+              const int half = curveIndex == 0 ? 1 : 0;
+              for (int offset = -half; offset <= half; ++offset) {
+                renderer.drawLine(ix0 + offset, iy0, ix1 + offset, iy1, true);
+              }
+            }
           }
         }
       }
       prevValid = true;
-      prevY = y;
-      prevYpx = py;
+      prevVariableValue = evaluated;
+      prevPx = px;
+      prevPy = py;
     }
   }
 
@@ -1024,11 +1070,12 @@ void CalculatorActivity::renderGraph() {
     renderer.drawRect(legend.x, legend.y, legend.w, legend.h, 2, true);
     for (int i = 0; i < expressionCount; ++i) {
       char line[80];
-      const int prefix = std::snprintf(line, sizeof(line), "y = ");
-      if (prefix > 0 && static_cast<size_t>(prefix) < sizeof(line)) {
-        char expr[72];
-        copySpanBounded(expr, sizeof(expr), graphExpr_, spans[i].start, spans[i].length);
-        std::snprintf(line + prefix, sizeof(line) - static_cast<size_t>(prefix), "%s", expr);
+      char expr[72];
+      copySpanBounded(expr, sizeof(expr), graphExpr_, spans[i].start, spans[i].length);
+      if (curveExplicit[i]) {
+        std::snprintf(line, sizeof(line), "%s", expr);
+      } else {
+        std::snprintf(line, sizeof(line), "y = %s", expr);
       }
       const c::CalcRect lineRect{static_cast<int16_t>(legend.x + 6), static_cast<int16_t>(legend.y + 5 + i * 20),
                                  static_cast<int16_t>(legend.w - 12), 18};
