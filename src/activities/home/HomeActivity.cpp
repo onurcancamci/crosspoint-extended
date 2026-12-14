@@ -29,7 +29,7 @@
 #include "util/BookProgress.h"
 
 int HomeActivity::getMenuItemCount() const {
-  int count = 5;  // File Browser, Library, File transfer, Settings, Sudoku
+  int count = 5;  // File Browser, Library, File transfer, Settings, Apps
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -377,8 +377,8 @@ void HomeActivity::loop() {
       case HomeMenuItem::SETTINGS_MENU:
         onSettingsOpen();
         break;
-      case HomeMenuItem::SUDOKU:
-        onSudokuOpen();
+      case HomeMenuItem::APPS:
+        onAppsOpen();
         break;
       default:
         break;
@@ -584,7 +584,7 @@ void HomeActivity::render(RenderLock&&) {
 
   // Build menu items dynamically
   std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
-                                        tr(STR_SETTINGS_TITLE), "SUDOKU"};
+                                        tr(STR_SETTINGS_TITLE), "APPS"};
   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings, Blocks};
 
   if (slotItem() != HomeMenuItem::NONE) {
@@ -636,4 +636,4 @@ void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
 
 void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
 
-void HomeActivity::onSudokuOpen() { activityManager.goToSudoku(); }
+void HomeActivity::onAppsOpen() { activityManager.goToApps(); }

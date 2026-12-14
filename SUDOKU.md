@@ -1,12 +1,16 @@
-# CrossPoint + Sudoku
+# CrossPoint + Sudoku + Chess
 
 This fork is upstream [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader)
-with one addition: the Sudoku game from [CrossPlay](https://github.com/ma-r-s/crossplay),
-reachable from the Home menu.
+with two additions from [CrossPlay](https://github.com/ma-r-s/crossplay):
+Sudoku, and Chess with a new stronger engine. Both are reachable from the Home
+menu and ship inside the firmware, so they update over OTA like everything else.
 
-- `src/activities/sudoku/` — the game, rules, save format and screens.
+- `src/activities/sudoku/` — the Sudoku game, rules, save format and screens.
+- `src/activities/chess/` — CrossPlay's Chess UI and rules plus this fork's
+  engine. See [CHESS.md](CHESS.md).
 - `src/components/toybox/` — the small Toybox/FreeInkUI subset the screens use.
-- `SUDOKU` is appended to the Home menu in `HomeActivity`.
+- `APPS` is appended to the Home menu in `HomeActivity`; it lists `SUDOKU`
+  and `CHESS`.
 
 The reader, library, settings and all other upstream features are unchanged.
 
@@ -23,7 +27,7 @@ The X4 Pro app image is `.pio/build/x4pro/firmware.bin`.
 
 From stock CrossPoint on an X4 Pro, use **Settings → System → SD Card Firmware
 Update** with this fork's app-only `crosspoint-<version>-x4pro.bin`. It is about
-5.45 MB and fits CrossPoint's 6.25 MB app slot.
+5.44 MB and fits CrossPoint's 6.25 MB app slot.
 
 Do not use a `-full.bin` in the SD updater. For a USB first install, use
 `crosspoint-<version>-x4pro-full.bin` at offset `0x0`:
@@ -82,8 +86,9 @@ pio run -e simulator_x4_pro
 small HAL updates the simulator package has not caught up with yet. On Linux
 you need SDL2 and OpenSSL development headers (`libsdl2-dev libssl-dev`).
 
-The simulator opens the same Home screen. Choose **SUDOKU** to play. The
-firmware's own OTA files are excluded from the simulator build.
+The simulator opens the same Home screen. Choose **APPS**, then **SUDOKU** or
+**CHESS**, to play. The firmware's own OTA files are excluded from the simulator
+build.
 
 ## Data
 
@@ -93,7 +98,16 @@ Sudoku stores one file on the SD card:
 /.crosspoint/sudoku.sav
 ```
 
-It does not write CrossPoint settings. Firmware updates do not touch the SD
-card, so the save survives OTA and switching between CrossPoint and CrossPlay.
+Chess stores its game and preferences in two files:
 
-Sudoku and the Toybox subset are ported from CrossPlay, which is MIT-licensed.
+```text
+/.crosspoint/chess.sav
+/.crosspoint/chess.cfg
+```
+
+Neither game writes CrossPoint settings. Firmware updates do not touch the SD
+card, so saves survive OTA and switching between CrossPoint and CrossPlay.
+
+Sudoku, Chess's UI/rules, and the Toybox subset are ported from CrossPlay,
+which is MIT-licensed. The chess piece art is the MIT-licensed celtic set
+(see `licenses/celtic-chess.txt`).

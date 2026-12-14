@@ -336,7 +336,7 @@ void SudokuActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     if (sk::leavesApp(screen)) {
       saveState();
-      activityManager.goHome(HomeMenuItem::SUDOKU);
+      finish();
       return;
     }
     if (screen == sk::Screen::Board) {

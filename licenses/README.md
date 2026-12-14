@@ -48,6 +48,7 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | Built-in fonts and SD card fonts | `fonts.txt`. |
 | Hyphenation data | `hyphenation.txt`. |
 | Lucide and Feather icons | `freeink-sdk/libs/assets/Icons/lucide/LICENSE`. |
+| Chess piece art (celtic set) | MIT, `licenses/celtic-chess.txt`. |
 
 The release file includes the notices from the installed dependency versions.
 Keep original notices when you update or copy third-party code.
