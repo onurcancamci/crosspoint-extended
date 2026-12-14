@@ -396,4 +396,46 @@ TEST(CalcGraph, CurveModesForFunctionAndVerticalLine) {
   EXPECT_EQ(error, calc::CalcError::InvalidVariable);
 }
 
+TEST(CalcEval, SolvesLinearEquationSystems) {
+  CalcFixture f;
+  ASSERT_TRUE(f.eval("solve(a + 5b = 10; 10a + b = 51)"));
+  EXPECT_EQ(f.result.kind, calc::StatementKind::Solve);
+  ASSERT_EQ(f.result.rootCount, 2);
+  ASSERT_EQ(f.result.rootVariableCount, 2);
+  EXPECT_EQ(f.result.rootVariables[0], static_cast<uint32_t>('a'));
+  EXPECT_EQ(f.result.rootVariables[1], static_cast<uint32_t>('b'));
+  EXPECT_NEAR(f.result.roots[0], 5.0, 1e-9);
+  EXPECT_NEAR(f.result.roots[1], 1.0, 1e-9);
+
+  ASSERT_TRUE(f.eval("solve(y + 2x = 7; y - x = 1)"));
+  ASSERT_EQ(f.result.rootCount, 2);
+  EXPECT_EQ(f.result.rootVariables[0], static_cast<uint32_t>('x'));
+  EXPECT_EQ(f.result.rootVariables[1], static_cast<uint32_t>('y'));
+  EXPECT_NEAR(f.result.roots[0], 2.0, 1e-9);
+  EXPECT_NEAR(f.result.roots[1], 3.0, 1e-9);
+
+  ASSERT_TRUE(f.eval("solve(x + y + z = 6; x - y = 0; z = 2)"));
+  ASSERT_EQ(f.result.rootCount, 3);
+  EXPECT_EQ(f.result.rootVariables[0], static_cast<uint32_t>('x'));
+  EXPECT_EQ(f.result.rootVariables[1], static_cast<uint32_t>('y'));
+  EXPECT_EQ(f.result.rootVariables[2], static_cast<uint32_t>('z'));
+  EXPECT_NEAR(f.result.roots[0], 2.0, 1e-9);
+  EXPECT_NEAR(f.result.roots[1], 2.0, 1e-9);
+  EXPECT_NEAR(f.result.roots[2], 2.0, 1e-9);
+
+  ASSERT_TRUE(f.eval("solve(0.5x + y = 2; x - y = 1)"));
+  ASSERT_EQ(f.result.rootCount, 2);
+  EXPECT_NEAR(f.result.roots[0], 2.0, 1e-9);
+  EXPECT_NEAR(f.result.roots[1], 1.0, 1e-9);
+}
+
+TEST(CalcEval, LinearSystemErrors) {
+  CalcFixture f;
+  EXPECT_EQ(f.error("solve(x*y = 6; x + y = 5)"), calc::CalcError::NotLinear);
+  EXPECT_EQ(f.error("solve(x + y = 2; 2x + 2y = 4)"), calc::CalcError::SingularSystem);
+  EXPECT_EQ(f.error("solve(x + y = 1; z = 2)"), calc::CalcError::InvalidSystem);
+  EXPECT_EQ(f.error("solve(x = 1; y + 1)"), calc::CalcError::InvalidVariable);
+  EXPECT_EQ(f.error("solve(a + 5b = 10; 10a + b = 51;)"), calc::CalcError::Syntax);
+}
+
 }  // namespace

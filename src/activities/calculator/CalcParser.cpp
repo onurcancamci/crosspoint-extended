@@ -286,6 +286,8 @@ class Parser {
     uint8_t firstArg = kNoNode;
     uint8_t lastArg = kNoNode;
     int argc = 0;
+    bool hadComma = false;
+    bool semicolonMode = false;
     if (current_.kind != TokenKind::RParen) {
       const bool allowRelation = id == FunctionId::Solve;
       for (;;) {
@@ -303,7 +305,26 @@ class Parser {
           return kNoNode;
         }
         if (current_.kind == TokenKind::Comma) {
+          if (semicolonMode) {
+            fail(CalcError::Syntax, current_.position);
+            return kNoNode;
+          }
+          hadComma = true;
           advance();
+          continue;
+        }
+        if (current_.kind == TokenKind::Semicolon) {
+          if (id != FunctionId::Solve || hadComma) {
+            fail(CalcError::Syntax, current_.position);
+            return kNoNode;
+          }
+          semicolonMode = true;
+          const int separator = current_.position;
+          advance();
+          if (current_.kind == TokenKind::RParen || current_.kind == TokenKind::End) {
+            fail(CalcError::Syntax, separator);
+            return kNoNode;
+          }
           continue;
         }
         break;

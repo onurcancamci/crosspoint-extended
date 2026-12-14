@@ -53,10 +53,24 @@ solve(sin(x) = 0, x, 0, 2*pi)  -> roots in interval (RAD mode)
 solve(y^2 - 9, y)              -> y = -3, 3
 ```
 
-The solver is numeric: it scans the interval (default `[-10, 10]`, up to 8
-displayed roots), finds sign changes and refines them by bisection. Tangent or
-even-multiplicity roots between samples can be missed; symbolic solving and
-nonlinear equation systems are not implemented.
+### Linear equation systems
+
+Use semicolons inside `solve(...)` for a square linear system. Unknown variables
+are detected from the equations and sorted by name:
+
+```text
+solve(a + 5b = 10; 10a + b = 51)    -> a = 5, b = 1
+solve(x + y + z = 6; x - y = 0; z = 2) -> x = 2, y = 2, z = 2
+```
+
+The engine checks that the system is linear (nonlinear systems report
+`SYSTEM NOT LINEAR`), supports up to 6 unknowns, and reports
+`NO UNIQUE SOLUTION` for singular systems. Every equation needs an `=`.
+
+For a single variable, the solver is numeric: it scans the interval (default
+`[-10, 10]`, up to 8 displayed roots), finds sign changes and refines them by
+bisection. Tangent or even-multiplicity roots between samples can be missed;
+symbolic solving and nonlinear equation systems are not implemented.
 
 ## Graph
 

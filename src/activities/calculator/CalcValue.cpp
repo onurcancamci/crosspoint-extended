@@ -38,6 +38,12 @@ const char* errorText(const CalcError code) {
       return "RELATION NOT ALLOWED";
     case CalcError::InvalidVariable:
       return "INVALID VARIABLE";
+    case CalcError::NotLinear:
+      return "SYSTEM NOT LINEAR";
+    case CalcError::SingularSystem:
+      return "NO UNIQUE SOLUTION";
+    case CalcError::InvalidSystem:
+      return "INVALID SYSTEM";
   }
   return "ERROR";
 }

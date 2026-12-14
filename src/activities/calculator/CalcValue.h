@@ -21,6 +21,9 @@ enum class CalcError : uint8_t {
   InvalidAssignment,
   RelationNotAllowed,
   InvalidVariable,
+  NotLinear,
+  SingularSystem,
+  InvalidSystem,
 };
 
 struct ErrorInfo {

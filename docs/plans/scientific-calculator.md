@@ -808,7 +808,7 @@ with `test/calculator/CalcEngineTest.cpp` (10 test cases). `solve(...)` parses a
 - **M4 complete:** `CalcGraph` window/pan/zoom/grid/sampling helpers, full-screen graph screen with button controls, legend, dotted grid/axes/ticks, multi-curve `;` support, textual window edit, and explicit `y = f(x)` / `x = g(y)` curve modes (vertical lines such as `x = 3`).
 - **Adopted defaults:** `=` inserts literal `=` and `ENTER` evaluates (NUM `%` replaced, `%` stays on OPS); Apps order `CALCULATOR, SUDOKU, CHESS`; graph `;` up to 3 curves; solve default `[-10, 10]` and max 8 roots; window text `-6, 6, -4, 4`; config `/.crosspoint/calc.cfg`, history `/.crosspoint/calc.hist`; variables session-only; IBMPlexMono cuts (existing `licenses/fonts.txt` notice); DEG default.
 - **M5 tooling/docs/tests complete:** `CalcStorageFormat` extraction + storage roundtrip/corruption tests, `CalcFontTest` glyph-coverage/key-label-fit gate, `CALCULATOR.md`, `SUDOKU.md` updates, NotoSansMono font notice and regeneration script/README (`scripts/gen_calc_fonts.py`).
-- **Deferred:** matrix domain/UI, linear equation systems, complex numbers, statistics/calculus.
+- **Deferred:** matrix domain/UI, complex numbers, statistics/calculus. Linear equation systems are supported inside `solve(...)` with semicolon-separated equations (up to 6 unknowns, linearity checked).
 - **Pending human/handoff:** manual X4 Pro device verification and the mandatory independent review/firmware-handoff round (reviewers/hardware not available in this agent session).
 
 ## 11. Definition of done

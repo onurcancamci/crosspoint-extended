@@ -37,7 +37,7 @@ constexpr FunctionInfo kFunctions[] = {
     {"asinh", FunctionId::Asinh, 1, 1},     {"acosh", FunctionId::Acosh, 1, 1},
     {"atanh", FunctionId::Atanh, 1, 1},     {"asech", FunctionId::Asech, 1, 1},
     {"acsch", FunctionId::Acsch, 1, 1},     {"acoth", FunctionId::Acoth, 1, 1},
-    {"solve", FunctionId::Solve, 1, 4},
+    {"solve", FunctionId::Solve, 1, 8},
 };
 
 constexpr struct {

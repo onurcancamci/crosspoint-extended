@@ -10,6 +10,7 @@ namespace calc {
 
 constexpr int kMaxVariables = 30;
 constexpr int kMaxSolveRoots = 8;
+constexpr int kMaxLinearUnknowns = 6;
 
 struct Variable {
   uint32_t symbol = 0;
@@ -40,6 +41,9 @@ struct EngineResult {
   uint32_t rootVariables[kMaxSolveRoots] = {};
   double solveLo = -10.0;
   double solveHi = 10.0;
+  // Caller-owned scratch for the linear system solver so the matrix stays off
+  // the ESP32-C3 stack.
+  double linearWork[kMaxLinearUnknowns][kMaxLinearUnknowns + 1] = {};
   ErrorInfo error{};
 };
 

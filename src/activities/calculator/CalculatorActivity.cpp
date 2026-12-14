@@ -28,8 +28,8 @@ constexpr const char* kHelpPages[kHelpPageCount][5] = {
      ""},
     {"FUNCTIONS", "sqrt(81)  log(100)  ln(e)  sin(30)", "Angle mode: DEG / RAD / GRAD",
      "Variables: x, y, theta; assign with a = 5", "ans is the last result."},
-    {"SOLVE AND GRAPH", "solve(x^2 - 4 = 0, x)", "Graph y = f(x) or x = g(y); separate with ;.",
-     "History and Vars live in FUNC.", "Matrices are not available yet."},
+    {"SOLVE AND GRAPH", "solve(x^2 - 4 = 0, x)", "Linear systems: solve(a + 5b = 10; 10a + b = 51)",
+     "Graph y = f(x) or x = g(y); separate with ;.", "Matrices are not available yet."},
 };
 
 int textWidth(const GfxRenderer& renderer, const int fontId, const char* text) {
@@ -275,18 +275,32 @@ void CalculatorActivity::evaluateInput() {
     return;
   }
   if (engineResult_.kind == c::StatementKind::Solve) {
-    char name[8] = {'x', '\0'};
-    if (engineResult_.rootVariableCount > 0) {
-      const int bytes = c::utf8EncodeCodepoint(engineResult_.rootVariables[0], name);
-      name[bytes] = '\0';
-    }
     if (engineResult_.rootCount == 0) {
       char lo[40];
       char hi[40];
       c::formatNumber(engineResult_.solveLo, lo, sizeof(lo));
       c::formatNumber(engineResult_.solveHi, hi, sizeof(hi));
       std::snprintf(resultLine_, sizeof(resultLine_), "NO ROOTS IN [%s, %s]", lo, hi);
+    } else if (engineResult_.rootVariableCount > 1) {
+      int used = 0;
+      for (int i = 0; i < engineResult_.rootCount && i < engineResult_.rootVariableCount; ++i) {
+        char name[8] = {'x', '\0'};
+        const int bytes = c::utf8EncodeCodepoint(engineResult_.rootVariables[i], name);
+        name[bytes] = '\0';
+        char number[40];
+        c::formatNumber(engineResult_.roots[i], number, sizeof(number));
+        if (used >= static_cast<int>(sizeof(resultLine_))) break;
+        const int written = std::snprintf(resultLine_ + used, sizeof(resultLine_) - static_cast<size_t>(used),
+                                          "%s%s = %s", i == 0 ? "" : ", ", name, number);
+        if (written <= 0 || static_cast<size_t>(written) >= sizeof(resultLine_) - static_cast<size_t>(used)) break;
+        used += written;
+      }
     } else {
+      char name[8] = {'x', '\0'};
+      if (engineResult_.rootVariableCount > 0) {
+        const int bytes = c::utf8EncodeCodepoint(engineResult_.rootVariables[0], name);
+        name[bytes] = '\0';
+      }
       int used = std::snprintf(resultLine_, sizeof(resultLine_), "%s = ", name);
       for (int i = 0; i < engineResult_.rootCount && used > 0 && static_cast<size_t>(used) < sizeof(resultLine_); ++i) {
         char number[40];
