@@ -11,7 +11,7 @@ class AppsActivity final : public UiListActivity {
   AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
  private:
-  static constexpr int kRowCount = 2;
+  static constexpr int kRowCount = 3;
 
   std::array<freeink::ui::ListItem, kRowCount> rowItems_{};
 

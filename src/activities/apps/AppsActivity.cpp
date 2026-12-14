@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "../calculator/CalculatorActivity.h"
 #include "../chess/ChessActivity.h"
 #include "../sudoku/SudokuActivity.h"
 #include "MappedInputManager.h"
@@ -20,12 +21,15 @@ constexpr int16_t ICON_SIZE = 32;
 
 AppsActivity::AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiListActivity("Apps", renderer, mappedInput) {
-  rowItems_[0].label = "SUDOKU";
+  rowItems_[0].label = "CALCULATOR";
   rowItems_[0].icon = fui::bitmapFromIcon(icon_blocks_32);
   rowItems_[0].actionValue = 0;
-  rowItems_[1].label = "CHESS";
+  rowItems_[1].label = "SUDOKU";
   rowItems_[1].icon = fui::bitmapFromIcon(icon_blocks_32);
   rowItems_[1].actionValue = 1;
+  rowItems_[2].label = "CHESS";
+  rowItems_[2].icon = fui::bitmapFromIcon(icon_blocks_32);
+  rowItems_[2].actionValue = 2;
 }
 
 void AppsActivity::buildScreen(UiScreen& screen) {
@@ -55,6 +59,8 @@ void AppsActivity::activateIndex(const int index) {
 
   std::unique_ptr<Activity> activity;
   if (index == 0) {
+    activity = CalculatorActivity::create(renderer, mappedInput);
+  } else if (index == 1) {
     activity = SudokuActivity::create(renderer, mappedInput);
   } else {
     activity = ChessActivity::create(renderer, mappedInput);

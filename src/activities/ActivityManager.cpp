@@ -16,9 +16,9 @@
 #include "HapticFeedback.h"
 #include "OpdsServerStore.h"
 #include "SdCardFontSystem.h"
+#include "apps/AppsActivity.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
-#include "apps/AppsActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/UiAppHelpers.h"
@@ -400,7 +400,8 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::FILE_TRANSFER;
     } else if (activityName == "Settings" || activityName == "SettingsList") {
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
-    } else if (activityName == "Apps" || activityName == "Sudoku" || activityName == "Chess") {
+    } else if (activityName == "Apps" || activityName == "Calculator" || activityName == "Sudoku" ||
+               activityName == "Chess") {
       initialMenuItem = HomeMenuItem::APPS;
     }
   }
