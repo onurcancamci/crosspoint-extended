@@ -112,23 +112,55 @@ TEST(CalcLayout, KeyGeometryIsInverseAndInsideKeypad) {
   const calc::CalcLayout layout = calc::makeLayout(480, 800);
   for (int pageIndex = 0; pageIndex < static_cast<int>(calc::CalcPage::Count); ++pageIndex) {
     const calc::CalcPage page = static_cast<calc::CalcPage>(pageIndex);
-    const calc::KeyPage& def = calc::keyPage(page);
-    const int count = calc::keyCount(page);
-    EXPECT_EQ(count, static_cast<int>(def.cols) * static_cast<int>(def.rows));
-    for (int i = 0; i < count; ++i) {
-      const calc::CalcRect rect = calc::keyRect(layout, page, i);
-      EXPECT_GE(rect.x, layout.keypad.x);
-      EXPECT_GE(rect.y, layout.keypad.y);
-      EXPECT_LE(rect.x + rect.w, layout.keypad.x + layout.keypad.w);
-      EXPECT_LE(rect.y + rect.h, layout.keypad.y + layout.keypad.h);
-      EXPECT_GE(rect.h, 44);
-      const int cx = rect.x + rect.w / 2;
-      const int cy = rect.y + rect.h / 2;
-      EXPECT_EQ(calc::keyAt(layout, page, cx, cy), i);
-      EXPECT_EQ(calc::keyAt(layout, page, rect.x, rect.y), i);
-      EXPECT_EQ(calc::keyAt(layout, page, rect.x + rect.w - 1, rect.y + rect.h - 1), i);
-      EXPECT_EQ(calc::keyAt(layout, page, rect.x - 1, rect.y - 1), -1);
+    const calc::KeyTab& tab = calc::keyTab(page);
+    ASSERT_GE(tab.count, 1u);
+    const calc::CalcRect& area = tab.count > 1 ? layout.keypadWithInner : layout.keypadNoInner;
+    EXPECT_TRUE(calc::contains(area, area.x + area.w / 2, area.y + area.h / 2));
+    for (int inner = 0; inner < static_cast<int>(tab.count); ++inner) {
+      const calc::KeyGroup& def = tab.groups[inner];
+      const int count = calc::keyCount(def);
+      EXPECT_EQ(count, static_cast<int>(def.cols) * static_cast<int>(def.rows));
+      for (int i = 0; i < count; ++i) {
+        const calc::CalcRect rect = calc::keyRect(layout, page, inner, i);
+        EXPECT_GE(rect.x, area.x);
+        EXPECT_GE(rect.y, area.y);
+        EXPECT_LE(rect.x + rect.w, area.x + area.w);
+        EXPECT_LE(rect.y + rect.h, area.y + area.h);
+        EXPECT_GE(rect.h, 44);
+        const int cx = rect.x + rect.w / 2;
+        const int cy = rect.y + rect.h / 2;
+        EXPECT_EQ(calc::keyAt(layout, page, inner, cx, cy), i);
+        EXPECT_EQ(calc::keyAt(layout, page, inner, rect.x, rect.y), i);
+        EXPECT_EQ(calc::keyAt(layout, page, inner, rect.x + rect.w - 1, rect.y + rect.h - 1), i);
+        EXPECT_EQ(calc::keyAt(layout, page, inner, rect.x - 1, rect.y - 1), -1);
+      }
     }
+  }
+}
+
+TEST(CalcLayout, InnerTabsAndEditorRowsFit) {
+  const calc::CalcLayout layout = calc::makeLayout(480, 800);
+  for (int pageIndex = 0; pageIndex < static_cast<int>(calc::CalcPage::Count); ++pageIndex) {
+    const int count = calc::innerTabCount(static_cast<calc::CalcPage>(pageIndex));
+    if (count <= 1) {
+      EXPECT_EQ(calc::innerTabRect(layout, count, 0).w, 0);
+      continue;
+    }
+    for (int i = 0; i < count; ++i) {
+      const calc::CalcRect rect = calc::innerTabRect(layout, count, i);
+      EXPECT_GE(rect.h, 44);
+      EXPECT_GT(rect.w, 40);
+      EXPECT_EQ(calc::innerTabAt(layout, count, rect.x + rect.w / 2, rect.y + rect.h / 2), i);
+      EXPECT_EQ(calc::innerTabAt(layout, count, rect.x - 1, rect.y), -1);
+    }
+  }
+  EXPECT_TRUE(calc::innerTabCount(calc::CalcPage::Trig) >= 2);
+  EXPECT_TRUE(calc::innerTabCount(calc::CalcPage::Sym) >= 2);
+  EXPECT_LE(calc::editorRowTop(layout, 3) + calc::editorRowHeight(), layout.editorBox.y + layout.editorBox.h);
+  for (int i = 0; i < 4; ++i) {
+    const calc::CalcRect arrow = calc::arrowRect(layout, i);
+    EXPECT_GE(arrow.y + arrow.h, layout.editorBox.y);
+    EXPECT_LE(arrow.y + arrow.h, layout.editorBox.y + layout.editorBox.h);
   }
 }
 
@@ -154,15 +186,21 @@ TEST(CalcLayout, TabsArrowsAndGraphControls) {
 
 TEST(CalcKeys, EveryInsertKeyHasText) {
   for (int pageIndex = 0; pageIndex < static_cast<int>(calc::CalcPage::Count); ++pageIndex) {
-    const calc::KeyPage& page = calc::keyPage(static_cast<calc::CalcPage>(pageIndex));
-    const int count = calc::keyCount(static_cast<calc::CalcPage>(pageIndex));
-    for (int i = 0; i < count; ++i) {
-      const calc::KeyDef& key = page.keys[i];
-      ASSERT_NE(key.label, nullptr);
-      EXPECT_GT(std::strlen(key.label), 0u);
-      if (key.action == calc::KeyAction::InsertText) {
-        ASSERT_NE(key.insert, nullptr);
-        EXPECT_GT(std::strlen(key.insert), 0u);
+    const calc::KeyTab& tab = calc::keyTab(static_cast<calc::CalcPage>(pageIndex));
+    ASSERT_GE(tab.count, 1u);
+    for (int inner = 0; inner < static_cast<int>(tab.count); ++inner) {
+      const calc::KeyGroup& page = tab.groups[inner];
+      ASSERT_NE(page.label, nullptr);
+      EXPECT_GT(std::strlen(page.label), 0u);
+      const int count = calc::keyCount(page);
+      for (int i = 0; i < count; ++i) {
+        const calc::KeyDef& key = page.keys[i];
+        ASSERT_NE(key.label, nullptr);
+        EXPECT_GT(std::strlen(key.label), 0u);
+        if (key.action == calc::KeyAction::InsertText) {
+          ASSERT_NE(key.insert, nullptr);
+          EXPECT_GT(std::strlen(key.insert), 0u);
+        }
       }
     }
   }

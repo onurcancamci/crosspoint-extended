@@ -66,33 +66,46 @@ int capHeight(const EpdFontData& font) {
 
 TEST(CalcFonts, EveryKeyLabelFitsItsCell) {
   const EpdFontData* fonts[] = {&calc_10_bold, &calc_8_bold, &calc_8_regular, &calc_6_regular};
+  const EpdFontData* innerFonts[] = {&calc_8_bold, &calc_8_regular, &calc_6_regular};
   const calc::CalcLayout layout = calc::makeLayout(480, 800);
   for (int pageIndex = 0; pageIndex < static_cast<int>(calc::CalcPage::Count); ++pageIndex) {
     const calc::CalcPage page = static_cast<calc::CalcPage>(pageIndex);
-    const calc::KeyPage& def = calc::keyPage(page);
-    const int count = calc::keyCount(page);
-    for (int i = 0; i < count; ++i) {
-      const calc::KeyDef& key = def.keys[i];
-      const calc::CalcRect cell = calc::keyRect(layout, page, i);
-      const char* labels[4] = {key.label, nullptr, nullptr, nullptr};
-      int labelCount = 1;
-      if (key.action == calc::KeyAction::CycleAngle) {
-        labels[0] = "ANGLE: DEG";
-        labels[1] = "ANGLE: RAD";
-        labels[2] = "ANGLE: GRAD";
-        labelCount = 3;
-      }
-      for (int l = 0; l < labelCount; ++l) {
-        bool fits = false;
-        for (const EpdFontData* font : fonts) {
-          const int width = textWidthPx(*font, labels[l]);
-          if (width >= 0 && width <= cell.w - 6 && capHeight(*font) <= cell.h - 4) {
-            fits = true;
-            break;
-          }
+    const calc::KeyTab& tab = calc::keyTab(page);
+    for (int inner = 0; inner < static_cast<int>(tab.count); ++inner) {
+      const calc::KeyGroup& def = tab.groups[inner];
+      const int count = calc::keyCount(def);
+      for (int i = 0; i < count; ++i) {
+        const calc::KeyDef& key = def.keys[i];
+        const calc::CalcRect cell = calc::keyRect(layout, page, inner, i);
+        const char* labels[4] = {key.label, nullptr, nullptr, nullptr};
+        int labelCount = 1;
+        if (key.action == calc::KeyAction::CycleAngle) {
+          labels[0] = "ANGLE: DEG";
+          labels[1] = "ANGLE: RAD";
+          labels[2] = "ANGLE: GRAD";
+          labelCount = 3;
         }
-        EXPECT_TRUE(fits) << "label '" << labels[l] << "' does not fit key " << i << " on page " << pageIndex
-                          << " (cell " << cell.w << "x" << cell.h << ")";
+        for (int l = 0; l < labelCount; ++l) {
+          bool fits = false;
+          for (const EpdFontData* font : fonts) {
+            const int width = textWidthPx(*font, labels[l]);
+            if (width >= 0 && width <= cell.w - 6 && capHeight(*font) <= cell.h - 4) {
+              fits = true;
+              break;
+            }
+          }
+          EXPECT_TRUE(fits) << "label '" << labels[l] << "' does not fit key " << i << " on page " << pageIndex
+                            << " inner " << inner << " (cell " << cell.w << "x" << cell.h << ")";
+        }
+      }
+      if (tab.count > 1) {
+        const calc::CalcRect tabCell = calc::innerTabRect(layout, static_cast<int>(tab.count), inner);
+        bool fits = false;
+        for (const EpdFontData* font : innerFonts) {
+          const int width = textWidthPx(*font, def.label);
+          if (width >= 0 && width <= tabCell.w - 6 && capHeight(*font) <= tabCell.h - 4) fits = true;
+        }
+        EXPECT_TRUE(fits) << "inner tab label '" << def.label << "' does not fit page " << pageIndex;
       }
     }
   }

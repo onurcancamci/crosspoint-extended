@@ -16,6 +16,7 @@ namespace {
 constexpr int kTabCount = 5;
 constexpr const char* kTabLabels[kTabCount] = {"NUM", "OPS", "TRIG", "SYM", "FUNC"};
 constexpr int kKeyFonts[] = {c::kFont10Bold, c::kFont8Bold, c::kFont8, c::kFont6};
+constexpr int kInnerTabFonts[] = {c::kFont8Bold, c::kFont8, c::kFont6};
 constexpr int kResultFonts[] = {c::kFont10Bold, c::kFont8Bold, c::kFont8, c::kFont6};
 constexpr int kHistoryTextFonts[] = {c::kFont8, c::kFont6};
 constexpr int kHelpFonts[] = {c::kFont8, c::kFont6};
@@ -203,6 +204,7 @@ void CalculatorActivity::onEnter() {
   varsScroll_ = 0;
   helpPage_ = 0;
   page_ = c::CalcPage::Num;
+  innerIndex_ = 0;
   screen_ = Screen::Main;
   resultLine_[0] = '\0';
   heldArrow_ = 0xFF;
@@ -445,8 +447,18 @@ void CalculatorActivity::handleMainTap(const int x, const int y) {
   const int tab = c::tabAt(layout_, x, y);
   if (tab >= 0) {
     page_ = static_cast<c::CalcPage>(tab);
+    innerIndex_ = 0;
     requestUpdate();
     return;
+  }
+  const int innerCount = c::innerTabCount(page_);
+  if (innerCount > 1) {
+    const int inner = c::innerTabAt(layout_, innerCount, x, y);
+    if (inner >= 0) {
+      innerIndex_ = static_cast<uint8_t>(inner);
+      requestUpdate();
+      return;
+    }
   }
   const int arrow = c::arrowAt(layout_, x, y);
   if (arrow >= 0) {
@@ -454,9 +466,9 @@ void CalculatorActivity::handleMainTap(const int x, const int y) {
     requestUpdate();
     return;
   }
-  const int keyIndex = c::keyAt(layout_, page_, x, y);
+  const int keyIndex = c::keyAt(layout_, page_, innerIndex_, x, y);
   if (keyIndex >= 0) {
-    activateKey(c::keyPage(page_).keys[keyIndex]);
+    activateKey(c::keyGroup(page_, innerIndex_).keys[keyIndex]);
     return;
   }
   if (x >= layout_.editorBox.x && x < layout_.editorBox.x + layout_.editorBox.w && y >= layout_.editorBox.y &&
@@ -506,6 +518,7 @@ void CalculatorActivity::openGraph() {
     }
   }
   page_ = c::CalcPage::Num;
+  innerIndex_ = 0;
   screen_ = Screen::Graph;
   requestUpdate();
 }
@@ -571,6 +584,7 @@ void CalculatorActivity::openWindowEdit() {
   editor_.setText(text);
   std::snprintf(resultLine_, sizeof(resultLine_), "XMIN, XMAX, YMIN, YMAX");
   page_ = c::CalcPage::Num;
+  innerIndex_ = 0;
   screen_ = Screen::WindowEdit;
   requestUpdate();
 }
@@ -881,11 +895,28 @@ void CalculatorActivity::renderTabs() {
   }
 }
 
-void CalculatorActivity::renderKeypad() {
-  const c::KeyPage& page = c::keyPage(page_);
-  const int count = c::keyCount(page_);
+void CalculatorActivity::renderInnerTabs() {
+  const int count = c::innerTabCount(page_);
+  if (count <= 1) return;
+  const c::KeyTab& tab = c::keyTab(page_);
   for (int i = 0; i < count; ++i) {
-    const c::CalcRect box = c::keyRect(layout_, page_, i);
+    const c::CalcRect box = c::innerTabRect(layout_, count, i);
+    const bool active = static_cast<int>(innerIndex_) == i;
+    if (active) {
+      renderer.fillRect(box.x, box.y, box.w, box.h, true);
+    } else {
+      renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    }
+    drawCenteredInBox(renderer, box, tab.groups[i].label, !active, kInnerTabFonts,
+                      static_cast<int>(sizeof(kInnerTabFonts) / sizeof(kInnerTabFonts[0])));
+  }
+}
+
+void CalculatorActivity::renderKeypad() {
+  const c::KeyGroup& page = c::keyGroup(page_, innerIndex_);
+  const int count = c::keyCount(page);
+  for (int i = 0; i < count; ++i) {
+    const c::CalcRect box = c::keyRect(layout_, page_, innerIndex_, i);
     const c::KeyDef& key = page.keys[i];
     char labelBuf[24];
     const char* label = keyLabel(key, labelBuf, sizeof(labelBuf));
@@ -912,6 +943,7 @@ void CalculatorActivity::renderMain() {
   renderEditor();
   renderResult();
   renderTabs();
+  renderInnerTabs();
   renderKeypad();
 }
 

@@ -31,21 +31,25 @@ CalcLayout makeLayout(const int width, const int height) {
 
   layout.header = CalcRect{0, 0, w, 52};
 
-  layout.editorBox = CalcRect{64, 60, static_cast<int16_t>(width - 74), 256};
-  layout.editorText = CalcRect{64, 64, static_cast<int16_t>(width - 64 - 18), 244};
+  layout.editorBox = CalcRect{64, 60, static_cast<int16_t>(width - 74), 224};
+  layout.editorText = CalcRect{64, 64, static_cast<int16_t>(width - 64 - 18), 212};
   for (int i = 0; i < 4; ++i) {
-    layout.arrows[i] = CalcRect{10, static_cast<int16_t>(60 + i * 65), 48, 61};
+    layout.arrows[i] = CalcRect{10, static_cast<int16_t>(60 + i * 57), 48, 53};
   }
 
-  layout.result = CalcRect{margin, 324, static_cast<int16_t>(width - 2 * margin), 40};
+  layout.result = CalcRect{margin, 292, static_cast<int16_t>(width - 2 * margin), 36};
 
-  const CalcRect tabArea{margin, 372, static_cast<int16_t>(width - 2 * margin), 44};
+  const CalcRect tabArea{margin, 336, static_cast<int16_t>(width - 2 * margin), 44};
   for (int i = 0; i < 5; ++i) {
     layout.tabs[i] = splitCell(tabArea, 5, 1, 4, i, 0);
   }
 
-  layout.keypad =
-      CalcRect{margin, 424, static_cast<int16_t>(width - 2 * margin), static_cast<int16_t>(height - 10 - 424)};
+  layout.innerTabBar = CalcRect{margin, 384, static_cast<int16_t>(width - 2 * margin), 44};
+  layout.keypadNoInner =
+      CalcRect{margin, 384, static_cast<int16_t>(width - 2 * margin), static_cast<int16_t>(height - 10 - 384)};
+  layout.keypadWithInner =
+      CalcRect{margin, 436, static_cast<int16_t>(width - 2 * margin), static_cast<int16_t>(height - 10 - 436)};
+  layout.keypad = layout.keypadNoInner;
 
   // Graph screen.
   layout.graphPlot = CalcRect{margin, 60, static_cast<int16_t>(width - 2 * margin), 560};
@@ -65,9 +69,9 @@ int editorTextX(const CalcLayout& layout) { return layout.editorBox.x + 14; }
 
 int editorTextWidth(const CalcLayout& layout) { return layout.editorBox.w - 14 - 18; }
 
-int editorRowTop(const CalcLayout& layout, const int visibleRow) { return layout.editorBox.y + 8 + visibleRow * 60; }
+int editorRowTop(const CalcLayout& layout, const int visibleRow) { return layout.editorBox.y + 6 + visibleRow * 54; }
 
-int editorRowHeight() { return 60; }
+int editorRowHeight() { return 54; }
 
 CalcRect editorScrollTrack(const CalcLayout& layout) {
   return CalcRect{static_cast<int16_t>(layout.editorBox.x + layout.editorBox.w - 10),
@@ -78,30 +82,50 @@ CalcRect gridCell(const CalcRect& area, const int cols, const int rows, const in
   return splitCell(area, cols, rows, gap, col, row);
 }
 
-int keyCount(const CalcPage page) {
-  const KeyPage& p = keyPage(page);
-  return static_cast<int>(p.cols) * static_cast<int>(p.rows);
+int innerTabCount(const CalcPage page) { return static_cast<int>(keyTab(page).count); }
+
+CalcRect innerTabRect(const CalcLayout& layout, const int count, const int index) {
+  if (count <= 1 || index < 0 || index >= count) return CalcRect{};
+  return splitCell(layout.innerTabBar, count, 1, 4, index, 0);
 }
 
-CalcRect keyRect(const CalcLayout& layout, const CalcPage page, const int index) {
-  const KeyPage& p = keyPage(page);
-  if (index < 0 || index >= keyCount(page)) return CalcRect{};
-  const int gap = p.cols == 2 ? 8 : 4;
-  return splitCell(layout.keypad, p.cols, p.rows, gap, index % p.cols, index / p.cols);
+int innerTabAt(const CalcLayout& layout, const int count, const int x, const int y) {
+  for (int i = 0; i < count; ++i) {
+    if (contains(innerTabRect(layout, count, i), x, y)) return i;
+  }
+  return -1;
 }
 
-int keyAt(const CalcLayout& layout, const CalcPage page, const int x, const int y) {
-  const KeyPage& p = keyPage(page);
-  const int cols = p.cols;
-  const int rows = p.rows;
-  const int gap = cols == 2 ? 8 : 4;
-  for (int row = 0; row < rows; ++row) {
-    for (int col = 0; col < cols; ++col) {
-      const CalcRect r = splitCell(layout.keypad, cols, rows, gap, col, row);
-      if (contains(r, x, y)) return row * cols + col;
+int keyCount(const CalcPage page) { return keyCount(keyGroup(page, 0)); }
+
+CalcRect keyRect(const CalcLayout& layout, const CalcPage page, const int innerIndex, const int index) {
+  const KeyGroup& group = keyGroup(page, innerIndex);
+  const int count = keyCount(group);
+  if (index < 0 || index >= count) return CalcRect{};
+  const CalcRect& area = innerTabCount(page) > 1 ? layout.keypadWithInner : layout.keypadNoInner;
+  const int gap = group.cols == 2 ? 8 : 4;
+  return splitCell(area, group.cols, group.rows, gap, index % group.cols, index / group.cols);
+}
+
+int keyAt(const CalcLayout& layout, const CalcPage page, const int innerIndex, const int x, const int y) {
+  const KeyGroup& group = keyGroup(page, innerIndex);
+  const CalcRect& area = innerTabCount(page) > 1 ? layout.keypadWithInner : layout.keypadNoInner;
+  const int gap = group.cols == 2 ? 8 : 4;
+  for (int row = 0; row < group.rows; ++row) {
+    for (int col = 0; col < group.cols; ++col) {
+      const CalcRect r = splitCell(area, group.cols, group.rows, gap, col, row);
+      if (contains(r, x, y)) return row * group.cols + col;
     }
   }
   return -1;
+}
+
+CalcRect keyRect(const CalcLayout& layout, const CalcPage page, const int index) {
+  return keyRect(layout, page, 0, index);
+}
+
+int keyAt(const CalcLayout& layout, const CalcPage page, const int x, const int y) {
+  return keyAt(layout, page, 0, x, y);
 }
 
 CalcRect tabRect(const CalcLayout& layout, const int index) {

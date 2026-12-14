@@ -54,6 +54,7 @@ class CalculatorActivity final : public Activity {
   void renderEditor();
   void renderResult();
   void renderTabs();
+  void renderInnerTabs();
   void renderKeypad();
   void renderMain();
   void renderGraph();
@@ -80,6 +81,7 @@ class CalculatorActivity final : public Activity {
   int helpPage_ = 0;
 
   calc::CalcPage page_ = calc::CalcPage::Num;
+  uint8_t innerIndex_ = 0;
   Screen screen_ = Screen::Main;
   char resultLine_[96] = {};
   char graphExpr_[calc::kMaxExprBytes + 1] = {};

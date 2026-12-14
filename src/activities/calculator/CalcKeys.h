@@ -27,10 +27,19 @@ struct KeyDef {
   uint8_t value;
 };
 
-struct KeyPage {
+struct KeyGroup {
+  const char* label;
   const KeyDef* keys;
   uint8_t cols;
   uint8_t rows;
+};
+
+// Backwards-compatible name for a single keypad page/group.
+using KeyPage = KeyGroup;
+
+struct KeyTab {
+  const KeyGroup* groups;
+  uint8_t count;
 };
 
 constexpr const char* kPi = "\xCF\x80";
@@ -102,28 +111,34 @@ constexpr KeyDef kOpsKeys[] = {
     {"e", "e", KeyAction::InsertText, 0},
 };
 
-constexpr KeyDef kTrigKeys[] = {
+constexpr KeyDef kTrigCircKeys[] = {
     {"sin", "sin(", KeyAction::InsertText, 0},     {"cos", "cos(", KeyAction::InsertText, 0},
     {"tan", "tan(", KeyAction::InsertText, 0},     {"asin", "asin(", KeyAction::InsertText, 0},
     {"acos", "acos(", KeyAction::InsertText, 0},   {"atan", "atan(", KeyAction::InsertText, 0},
     {"atan2", "atan2(", KeyAction::InsertText, 0}, {"sec", "sec(", KeyAction::InsertText, 0},
     {"csc", "csc(", KeyAction::InsertText, 0},     {"cot", "cot(", KeyAction::InsertText, 0},
+    {"1/sin", "1/sin(", KeyAction::InsertText, 0}, {"1/cos", "1/cos(", KeyAction::InsertText, 0},
+    {"1/tan", "1/tan(", KeyAction::InsertText, 0}, {"hypot", "hypot(", KeyAction::InsertText, 0},
+    {"ans", "ans", KeyAction::InsertText, 0},
+};
+
+constexpr KeyDef kTrigHyperKeys[] = {
     {"sinh", "sinh(", KeyAction::InsertText, 0},   {"cosh", "cosh(", KeyAction::InsertText, 0},
     {"tanh", "tanh(", KeyAction::InsertText, 0},   {"asinh", "asinh(", KeyAction::InsertText, 0},
     {"acosh", "acosh(", KeyAction::InsertText, 0}, {"atanh", "atanh(", KeyAction::InsertText, 0},
     {"sech", "sech(", KeyAction::InsertText, 0},   {"csch", "csch(", KeyAction::InsertText, 0},
     {"coth", "coth(", KeyAction::InsertText, 0},   {"asech", "asech(", KeyAction::InsertText, 0},
     {"acsch", "acsch(", KeyAction::InsertText, 0}, {"acoth", "acoth(", KeyAction::InsertText, 0},
+};
+
+constexpr KeyDef kTrigAngleKeys[] = {
     {"DEG", nullptr, KeyAction::SetAngle, 0},      {"RAD", nullptr, KeyAction::SetAngle, 1},
     {"GRAD", nullptr, KeyAction::SetAngle, 2},     {"toDeg", "toDeg(", KeyAction::InsertText, 0},
     {"toRad", "toRad(", KeyAction::InsertText, 0}, {"dms", "dms(", KeyAction::InsertText, 0},
-    {"hypot", "hypot(", KeyAction::InsertText, 0}, {"1/sin", "1/sin(", KeyAction::InsertText, 0},
-    {"1/cos", "1/cos(", KeyAction::InsertText, 0}, {"1/tan", "1/tan(", KeyAction::InsertText, 0},
     {"rad(", "rad(", KeyAction::InsertText, 0},    {"deg(", "deg(", KeyAction::InsertText, 0},
-    {"ans", "ans", KeyAction::InsertText, 0},
 };
 
-constexpr KeyDef kSymKeys[] = {
+constexpr KeyDef kSymGreekKeys[] = {
     {kPi, kPi, KeyAction::InsertText, 0},
     {"\xCE\xB1", "\xCE\xB1", KeyAction::InsertText, 0},
     {"\xCE\xB2", "\xCE\xB2", KeyAction::InsertText, 0},
@@ -139,26 +154,16 @@ constexpr KeyDef kSymKeys[] = {
     {"\xCE\x94", "\xCE\x94", KeyAction::InsertText, 0},
     {"\xCE\xA9", "\xCE\xA9", KeyAction::InsertText, 0},
     {kTau, kTau, KeyAction::InsertText, 0},
-    {"e", "e", KeyAction::InsertText, 0},
-    {kInf, kInf, KeyAction::InsertText, 0},
-    {"x", "x", KeyAction::InsertText, 0},
-    {"y", "y", KeyAction::InsertText, 0},
-    {"n", "n", KeyAction::InsertText, 0},
-    {"{", "{", KeyAction::InsertText, 0},
-    {"}", "}", KeyAction::InsertText, 0},
-    {"[", "[", KeyAction::InsertText, 0},
-    {"]", "]", KeyAction::InsertText, 0},
-    {"(", "(", KeyAction::InsertText, 0},
-    {";", ";", KeyAction::InsertText, 0},
-    {",", ",", KeyAction::InsertText, 0},
-    {kLe, kLe, KeyAction::InsertText, 0},
-    {kGe, kGe, KeyAction::InsertText, 0},
-    {kNe, kNe, KeyAction::InsertText, 0},
-    {"<", "<", KeyAction::InsertText, 0},
-    {">", ">", KeyAction::InsertText, 0},
-    {"=", "=", KeyAction::InsertText, 0},
-    {"+", "+", KeyAction::InsertText, 0},
-    {kMinus, "-", KeyAction::InsertText, 0},
+};
+
+constexpr KeyDef kSymOtherKeys[] = {
+    {"e", "e", KeyAction::InsertText, 0}, {kInf, kInf, KeyAction::InsertText, 0},  {"x", "x", KeyAction::InsertText, 0},
+    {"y", "y", KeyAction::InsertText, 0}, {"n", "n", KeyAction::InsertText, 0},    {"{", "{", KeyAction::InsertText, 0},
+    {"}", "}", KeyAction::InsertText, 0}, {"[", "[", KeyAction::InsertText, 0},    {"]", "]", KeyAction::InsertText, 0},
+    {"(", "(", KeyAction::InsertText, 0}, {";", ";", KeyAction::InsertText, 0},    {",", ",", KeyAction::InsertText, 0},
+    {kLe, kLe, KeyAction::InsertText, 0}, {kGe, kGe, KeyAction::InsertText, 0},    {kNe, kNe, KeyAction::InsertText, 0},
+    {"<", "<", KeyAction::InsertText, 0}, {">", ">", KeyAction::InsertText, 0},    {"=", "=", KeyAction::InsertText, 0},
+    {"+", "+", KeyAction::InsertText, 0}, {kMinus, "-", KeyAction::InsertText, 0},
 };
 
 constexpr KeyDef kFuncKeys[] = {
@@ -168,10 +173,29 @@ constexpr KeyDef kFuncKeys[] = {
     {"CLEAR", nullptr, KeyAction::Clear, 0},           {"BACK", nullptr, KeyAction::Back, 0},
 };
 
-constexpr KeyPage kPages[static_cast<int>(CalcPage::Count)] = {
-    {kNumKeys, 5, 7}, {kOpsKeys, 5, 7}, {kTrigKeys, 5, 7}, {kSymKeys, 5, 7}, {kFuncKeys, 2, 4},
+constexpr KeyGroup kNumGroups[] = {{"MAIN", kNumKeys, 5, 7}};
+constexpr KeyGroup kOpsGroups[] = {{"BASIC", kOpsKeys, 5, 7}};
+constexpr KeyGroup kTrigGroups[] = {
+    {"CIRC", kTrigCircKeys, 5, 3}, {"HYPER", kTrigHyperKeys, 4, 3}, {"ANGLE", kTrigAngleKeys, 4, 2}};
+constexpr KeyGroup kSymGroups[] = {{"GREEK", kSymGreekKeys, 5, 3}, {"SYMBOLS", kSymOtherKeys, 5, 4}};
+constexpr KeyGroup kFuncGroups[] = {{"ACTIONS", kFuncKeys, 2, 4}};
+
+constexpr KeyTab kTabs[static_cast<int>(CalcPage::Count)] = {
+    {kNumGroups, 1}, {kOpsGroups, 1}, {kTrigGroups, 3}, {kSymGroups, 2}, {kFuncGroups, 1},
 };
 
-inline const KeyPage& keyPage(const CalcPage page) { return kPages[static_cast<int>(page)]; }
+inline const KeyTab& keyTab(const CalcPage page) { return kTabs[static_cast<int>(page)]; }
+
+inline const KeyGroup& keyGroup(const CalcPage page, const int innerIndex) {
+  const KeyTab& tab = keyTab(page);
+  int index = innerIndex;
+  if (index < 0) index = 0;
+  if (index >= static_cast<int>(tab.count)) index = static_cast<int>(tab.count) - 1;
+  return tab.groups[index];
+}
+
+inline const KeyPage& keyPage(const CalcPage page) { return keyGroup(page, 0); }
+
+inline int keyCount(const KeyGroup& group) { return static_cast<int>(group.cols) * static_cast<int>(group.rows); }
 
 }  // namespace calc

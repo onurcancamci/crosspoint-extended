@@ -29,7 +29,10 @@ struct CalcLayout {
   CalcRect arrows[4];
   CalcRect result;
   CalcRect tabs[5];
+  CalcRect innerTabBar;
   CalcRect keypad;
+  CalcRect keypadNoInner;
+  CalcRect keypadWithInner;
   // Graph screen.
   CalcRect graphPlot;
   CalcRect graphLegend;
@@ -52,8 +55,16 @@ CalcRect editorScrollTrack(const CalcLayout& layout);
 
 CalcRect gridCell(const CalcRect& area, int cols, int rows, int gap, int col, int row);
 
-CalcRect keyRect(const CalcLayout& layout, CalcPage page, int index);
+int innerTabCount(CalcPage page);
+CalcRect innerTabRect(const CalcLayout& layout, int count, int index);
+int innerTabAt(const CalcLayout& layout, int count, int x, int y);
+
+CalcRect keyRect(const CalcLayout& layout, CalcPage page, int innerIndex, int index);
 // Returns -1 for gaps/outside.
+int keyAt(const CalcLayout& layout, CalcPage page, int innerIndex, int x, int y);
+// Legacy helpers for the first inner group (used by callers/tests that only
+// inspect the primary page).
+CalcRect keyRect(const CalcLayout& layout, CalcPage page, int index);
 int keyAt(const CalcLayout& layout, CalcPage page, int x, int y);
 int keyCount(CalcPage page);
 
