@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "CalcFormat.h"
+
 namespace c = calc;
 
 namespace {
@@ -21,16 +23,28 @@ constexpr int kResultFonts[] = {c::kFont10Bold, c::kFont8Bold, c::kFont8, c::kFo
 constexpr int kHistoryTextFonts[] = {c::kFont8, c::kFont6};
 constexpr int kHelpFonts[] = {c::kFont8, c::kFont6};
 
-constexpr int kHelpPageCount = 4;
+constexpr int kHelpPageCount = 10;
 constexpr const char* kHelpPages[kHelpPageCount][5] = {
     {"TEXT CALCULATOR", "Type expressions with the keypad.", "Use the left arrows to move the cursor.",
-     "ENTER evaluates. Back returns to Apps.", ""},
-    {"OPERATORS", "+  -  *  /  ^  !  %", "Implicit multiplication: 2pi, 2(3+4), 3sin(30)", "Unary minus: -2^2 = -4",
-     ""},
+     "ENTER evaluates. Back returns to Apps.", "Inner tabs switch keypad pages."},
+    {"OPERATORS", "+ - * / ^ ! % << >> and or xor not", "Implicit multiplication: 2pi, 2(3+4)",
+     "Relations: < > <= >= != true/false", "Unary minus: -2^2 = -4"},
     {"FUNCTIONS", "sqrt(81)  log(100)  ln(e)  sin(30)", "Angle mode: DEG / RAD / GRAD",
-     "Variables: x, y, theta; assign with a = 5", "ans is the last result."},
-    {"SOLVE AND GRAPH", "solve(x^2 - 4 = 0, x)", "Linear systems: solve(a + 5b = 10; 10a + b = 51)",
-     "Graph y = f(x) or x = g(y); separate with ;.", "Matrices are not available yet."},
+     "Variables: x, rate, theta; a = 5", "ans is the last result."},
+    {"SOLVE AND CALCULUS", "solve(x^2 - 4 = 0, x)", "solve(x^2 - 4 < 0, x) gives intervals", "deriv(sin(x), x, 0)",
+     "integral(x^2, x, 0, 3)  limit(sin(x)/x, x, 0)"},
+    {"UNITS AND CONSTANTS", "5 m to ft   100 km/h to m/s", "25 degC to degF   convert(5,m,ft)",
+     "Units: m kg s A K mol cd and prefixes", "Constants: c G hbar k_B N_A R eV"},
+    {"MATRICES AND LISTS", "[1, 2; 3, 4]  {1, 2, 3}", "det  inv  transpose  trace  rank  rref",
+     "identity  dim  rows  cols  dot  cross  norm", "mean  median  stdev  linreg  normalcdf"},
+    {"STATS AND FINANCE", "mean({1,2,3,4})  stdev({1,2,3})", "linreg({1,2,3},{2,4,6}) -> {m, b}",
+     "normalcdf(0,1,0,1)  binompdf(k,n,p)", "pv fv pmt nper rate npv irr"},
+    {"CAS AND SYMBOLS", "simplify(x + 0)  expand((x+1)^2)", "factor(x^2 - 1)  diff(x^3, x)", "integrate(x^2, x)",
+     "Unsupported integrals report an error."},
+    {"GRAPH", "y = f(x); x = g(y); (x(t), y(t))", "r = 1 + cos(theta)", "x^2 + y^2 = 25; x^2 - 4 < 0",
+     "TABLE, TRACE, ANALYZE, FIT controls"},
+    {"LIMITS", "Exact rationals use signed 64-bit p/q.", "Matrices up to 8x8, lists up to 128 entries.",
+     "CAS trees and solver budgets are bounded.", "Errors never crash the calculator."},
 };
 
 int textWidth(const GfxRenderer& renderer, const int fontId, const char* text) {
@@ -163,6 +177,25 @@ void drawDottedLine(const GfxRenderer& renderer, const double x0, const double y
   }
 }
 
+bool evaluateGraphScalar(const char* text, const int length, c::Ast& ast, c::EvalContext& context, double& value) {
+  c::ParsedStatement statement;
+  if (!c::parseStatement(text, length, ast, statement) || statement.kind != c::StatementKind::Expression) return false;
+  c::ErrorInfo error;
+  return c::evaluateNode(ast, statement.root, context, value, error) && std::isfinite(value);
+}
+
+bool readSequenceSetup(const c::GraphPlotInfo& info, const char* graphExpr, c::Ast& boundsAst, c::EvalContext& context,
+                       char* variable, const size_t variableSize, double& start, double& end) {
+  const int varLength =
+      info.exprLength[1] < static_cast<int>(variableSize) - 1 ? info.exprLength[1] : static_cast<int>(variableSize) - 1;
+  std::memcpy(variable, graphExpr + info.exprStart[1], static_cast<size_t>(varLength));
+  variable[varLength] = '\0';
+  if (!evaluateGraphScalar(graphExpr + info.exprStart[2], info.exprLength[2], boundsAst, context, start)) return false;
+  if (!evaluateGraphScalar(graphExpr + info.exprStart[3], info.exprLength[3], boundsAst, context, end)) return false;
+  if (start > end || end - start > 512.0) return false;
+  return true;
+}
+
 void formatWindowLine(const c::CalcConfig& config, char* line, const size_t size) {
   char xmin[24];
   char xmax[24];
@@ -196,13 +229,19 @@ void CalculatorActivity::onEnter() {
   c::loadConfig(config_);
   context_ = c::EvalContext{};
   context_.angleMode = config_.angleMode;
+  context_.format = config_.format;
   uint32_t seed = static_cast<uint32_t>(millis()) * 2654435761u + 1u;
   context_.rngState = seed != 0 ? seed : 1u;
+  c::loadVars(context_, ast_);
 
   historyCount_ = c::loadHistory(history_, c::kMaxHistoryEntries);
   historyScroll_ = 0;
   varsScroll_ = 0;
+  funcsScroll_ = 0;
+  tableScroll_ = 0;
   helpPage_ = 0;
+  activeCurve_ = 0;
+  graphStatus_[0] = '\0';
   page_ = c::CalcPage::Num;
   innerIndex_ = 0;
   screen_ = Screen::Main;
@@ -223,8 +262,10 @@ bool CalculatorActivity::handleHomeGesture() {
 
 void CalculatorActivity::saveNow() {
   config_.angleMode = context_.angleMode;
+  config_.format = context_.format;
   c::saveConfig(config_);
   c::saveHistory(history_, historyCount_);
+  c::saveVars(context_);
 }
 
 const char* CalculatorActivity::currentAngleLabel() const {
@@ -242,6 +283,10 @@ const char* CalculatorActivity::currentAngleLabel() const {
 const char* CalculatorActivity::keyLabel(const c::KeyDef& key, char* buffer, const size_t size) const {
   if (key.action == c::KeyAction::CycleAngle) {
     std::snprintf(buffer, size, "ANGLE: %s", currentAngleLabel());
+    return buffer;
+  }
+  if (key.action == c::KeyAction::ToggleBitWidth) {
+    std::snprintf(buffer, size, "%uBIT", static_cast<unsigned>(context_.format.bitWidth));
     return buffer;
   }
   return key.label;
@@ -276,21 +321,62 @@ void CalculatorActivity::evaluateInput() {
     requestUpdate();
     return;
   }
+  if (engineResult_.kind == c::StatementKind::FunctionDefinition) {
+    const char* name = engineResult_.assignName[0] != '\0' ? engineResult_.assignName : "f";
+    std::snprintf(resultLine_, sizeof(resultLine_), "DEFINED %s", name);
+    addHistory(editor_.text(), resultLine_);
+    requestUpdate();
+    return;
+  }
   if (engineResult_.kind == c::StatementKind::Solve) {
-    if (engineResult_.rootCount == 0) {
+    if (engineResult_.resultValue.kind != c::ValueKind::Invalid) {
+      char formatted[48];
+      if (c::formatValue(engineResult_.resultValue, &context_.workspace, formatted, sizeof(formatted),
+                         context_.format) <= 0) {
+        std::snprintf(formatted, sizeof(formatted), "?");
+      }
+      const char* name = engineResult_.rootVariableNames[0][0] != '\0' ? engineResult_.rootVariableNames[0] : "X";
+      std::snprintf(resultLine_, sizeof(resultLine_), "%s = %s", name, formatted);
+    } else if (engineResult_.intervalCount > 0) {
+      char name[32] = "x";
+      if (engineResult_.rootVariableNames[0][0] != '\0') {
+        std::snprintf(name, sizeof(name), "%s", engineResult_.rootVariableNames[0]);
+      } else if (engineResult_.rootVariables[0] != 0) {
+        const int bytes = c::utf8EncodeCodepoint(engineResult_.rootVariables[0], name);
+        name[bytes] = '\0';
+      }
+      int used = std::snprintf(resultLine_, sizeof(resultLine_), "%s in ", name);
+      for (int i = 0; i < engineResult_.intervalCount && used > 0 && static_cast<size_t>(used) < sizeof(resultLine_);
+           ++i) {
+        const c::SolveInterval& interval = engineResult_.intervals[i];
+        char lo[32];
+        char hi[32];
+        c::formatNumber(interval.lo, lo, sizeof(lo), context_.format);
+        c::formatNumber(interval.hi, hi, sizeof(hi), context_.format);
+        const int written =
+            std::snprintf(resultLine_ + used, sizeof(resultLine_) - static_cast<size_t>(used), "%s%c%s, %s%c",
+                          i == 0 ? "" : " U ", interval.loClosed ? '[' : '(', lo, hi, interval.hiClosed ? ']' : ')');
+        if (written <= 0 || static_cast<size_t>(written) >= sizeof(resultLine_) - static_cast<size_t>(used)) break;
+        used += written;
+      }
+    } else if (engineResult_.rootCount == 0 && engineResult_.complexRootCount == 0) {
       char lo[40];
       char hi[40];
-      c::formatNumber(engineResult_.solveLo, lo, sizeof(lo));
-      c::formatNumber(engineResult_.solveHi, hi, sizeof(hi));
+      c::formatNumber(engineResult_.solveLo, lo, sizeof(lo), context_.format);
+      c::formatNumber(engineResult_.solveHi, hi, sizeof(hi), context_.format);
       std::snprintf(resultLine_, sizeof(resultLine_), "NO ROOTS IN [%s, %s]", lo, hi);
     } else if (engineResult_.rootVariableCount > 1) {
       int used = 0;
       for (int i = 0; i < engineResult_.rootCount && i < engineResult_.rootVariableCount; ++i) {
-        char name[8] = {'x', '\0'};
-        const int bytes = c::utf8EncodeCodepoint(engineResult_.rootVariables[i], name);
-        name[bytes] = '\0';
+        char name[40] = {'x', '\0'};
+        if (engineResult_.rootVariableNames[i][0] != '\0') {
+          std::snprintf(name, sizeof(name), "%s", engineResult_.rootVariableNames[i]);
+        } else {
+          const int bytes = c::utf8EncodeCodepoint(engineResult_.rootVariables[i], name);
+          name[bytes] = '\0';
+        }
         char number[40];
-        c::formatNumber(engineResult_.roots[i], number, sizeof(number));
+        c::formatNumber(engineResult_.roots[i], number, sizeof(number), context_.format);
         if (used >= static_cast<int>(sizeof(resultLine_))) break;
         const int written = std::snprintf(resultLine_ + used, sizeof(resultLine_) - static_cast<size_t>(used),
                                           "%s%s = %s", i == 0 ? "" : ", ", name, number);
@@ -298,36 +384,57 @@ void CalculatorActivity::evaluateInput() {
         used += written;
       }
     } else {
-      char name[8] = {'x', '\0'};
-      if (engineResult_.rootVariableCount > 0) {
+      char name[40] = {'x', '\0'};
+      if (engineResult_.rootVariableNames[0][0] != '\0') {
+        std::snprintf(name, sizeof(name), "%s", engineResult_.rootVariableNames[0]);
+      } else if (engineResult_.rootVariableCount > 0 && engineResult_.rootVariables[0] != 0) {
         const int bytes = c::utf8EncodeCodepoint(engineResult_.rootVariables[0], name);
         name[bytes] = '\0';
       }
       int used = std::snprintf(resultLine_, sizeof(resultLine_), "%s = ", name);
+      bool first = true;
       for (int i = 0; i < engineResult_.rootCount && used > 0 && static_cast<size_t>(used) < sizeof(resultLine_); ++i) {
         char number[40];
-        c::formatNumber(engineResult_.roots[i], number, sizeof(number));
+        c::formatNumber(engineResult_.roots[i], number, sizeof(number), context_.format);
         const int written = std::snprintf(resultLine_ + used, sizeof(resultLine_) - static_cast<size_t>(used), "%s%s",
-                                          i == 0 ? "" : ", ", number);
+                                          first ? "" : ", ", number);
         if (written <= 0 || static_cast<size_t>(written) >= sizeof(resultLine_) - static_cast<size_t>(used)) break;
         used += written;
+        first = false;
+      }
+      for (int i = 0; i < engineResult_.complexRootCount && used > 0 && static_cast<size_t>(used) < sizeof(resultLine_);
+           ++i) {
+        char number[48];
+        c::formatComplex(engineResult_.complexRoots[i], number, sizeof(number), context_.format);
+        const int written = std::snprintf(resultLine_ + used, sizeof(resultLine_) - static_cast<size_t>(used), "%s%s",
+                                          first ? "" : ", ", number);
+        if (written <= 0 || static_cast<size_t>(written) >= sizeof(resultLine_) - static_cast<size_t>(used)) break;
+        used += written;
+        first = false;
       }
     }
     addHistory(editor_.text(), resultLine_);
     requestUpdate();
     return;
   }
-  char number[48];
-  if (c::formatNumber(engineResult_.value, number, sizeof(number)) == 0) {
-    std::snprintf(number, sizeof(number), "0");
+  char formatted[80];
+  if (c::formatValue(engineResult_.resultValue, &context_.workspace, formatted, sizeof(formatted), context_.format) <=
+      0) {
+    if (c::formatNumber(engineResult_.value, formatted, sizeof(formatted), context_.format) == 0) {
+      std::snprintf(formatted, sizeof(formatted), "0");
+    }
   }
   if (engineResult_.kind == c::StatementKind::Assignment) {
-    char name[8];
-    const int bytes = c::utf8EncodeCodepoint(engineResult_.assignSymbol, name);
-    name[bytes] = '\0';
-    std::snprintf(resultLine_, sizeof(resultLine_), "%s = %s", name, number);
+    char name[40];
+    if (engineResult_.assignName[0] != '\0') {
+      std::snprintf(name, sizeof(name), "%s", engineResult_.assignName);
+    } else {
+      const int bytes = c::utf8EncodeCodepoint(engineResult_.assignSymbol, name);
+      name[bytes] = '\0';
+    }
+    std::snprintf(resultLine_, sizeof(resultLine_), "%s = %s", name, formatted);
   } else {
-    std::snprintf(resultLine_, sizeof(resultLine_), "= %s", number);
+    std::snprintf(resultLine_, sizeof(resultLine_), "= %s", formatted);
   }
   addHistory(editor_.text(), resultLine_);
   requestUpdate();
@@ -399,9 +506,15 @@ void CalculatorActivity::activateKey(const c::KeyDef& key) {
       screen_ = Screen::Vars;
       requestUpdate();
       return;
+    case c::KeyAction::OpenFuncs:
+      if (screen_ == Screen::WindowEdit) return;
+      funcsScroll_ = 0;
+      screen_ = Screen::Funcs;
+      requestUpdate();
+      return;
     case c::KeyAction::OpenHelp:
       if (screen_ == Screen::WindowEdit) return;
-      helpPage_ = 0;
+      helpPage_ = key.value < kHelpPageCount ? key.value : 0;
       screen_ = Screen::Help;
       requestUpdate();
       return;
@@ -425,6 +538,35 @@ void CalculatorActivity::activateKey(const c::KeyDef& key) {
       c::saveConfig(config_);
       requestUpdate();
       return;
+    case c::KeyAction::SetNumberFormat:
+      context_.format.mode = static_cast<c::NumberFormatMode>(key.value);
+      config_.format = context_.format;
+      requestUpdate();
+      return;
+    case c::KeyAction::SetNumberBase:
+      context_.format.base = static_cast<c::NumberBase>(key.value);
+      config_.format = context_.format;
+      requestUpdate();
+      return;
+    case c::KeyAction::StepDigits:
+      if (key.value == 1) {
+        if (context_.format.significantDigits < 17) ++context_.format.significantDigits;
+      } else {
+        if (context_.format.significantDigits > 1) --context_.format.significantDigits;
+      }
+      config_.format = context_.format;
+      requestUpdate();
+      return;
+    case c::KeyAction::ToggleComplex:
+      context_.format.complexPolar = !context_.format.complexPolar;
+      config_.format = context_.format;
+      requestUpdate();
+      return;
+    case c::KeyAction::ToggleBitWidth:
+      context_.format.bitWidth = context_.format.bitWidth == 64 ? 32 : 64;
+      config_.format = context_.format;
+      requestUpdate();
+      return;
   }
 }
 
@@ -436,6 +578,11 @@ bool CalculatorActivity::handleBack() {
   }
   if (screen_ == Screen::WindowEdit) {
     cancelWindowEdit();
+    return true;
+  }
+  if (screen_ == Screen::Table || screen_ == Screen::GraphSettings) {
+    screen_ = Screen::Graph;
+    requestUpdate();
     return true;
   }
   screen_ = Screen::Main;
@@ -486,6 +633,14 @@ calc::CalcRect CalculatorActivity::varsRowRect(const int visibleRow) const {
   return c::CalcRect{10, static_cast<int16_t>(64 + visibleRow * 64), static_cast<int16_t>(layout_.width - 20), 56};
 }
 
+calc::CalcRect CalculatorActivity::funcsRowRect(const int visibleRow) const {
+  return c::CalcRect{10, static_cast<int16_t>(64 + visibleRow * 64), static_cast<int16_t>(layout_.width - 20), 56};
+}
+
+calc::CalcRect CalculatorActivity::tableRowRect(const int visibleRow) const {
+  return c::CalcRect{10, static_cast<int16_t>(64 + visibleRow * 44), static_cast<int16_t>(layout_.width - 20), 40};
+}
+
 void CalculatorActivity::openGraph() {
   if (editor_.length() > 0) {
     copyBoundedUtf8(graphExpr_, sizeof(graphExpr_), editor_.text());
@@ -503,22 +658,41 @@ void CalculatorActivity::openGraph() {
     return;
   }
   for (int i = 0; i < count; ++i) {
+    c::GraphPlotInfo info;
+    c::CalcError classifyError = c::CalcError::None;
+    if (!c::classifyGraphExpression(graphExpr_ + spans[i].start, spans[i].length, info, classifyError)) {
+      showError(classifyError);
+      requestUpdate();
+      return;
+    }
     c::ParsedStatement statement;
-    if (!c::parseStatement(graphExpr_ + spans[i].start, spans[i].length, ast_, statement)) {
+    if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement)) {
       showError(statement.error.code);
       requestUpdate();
       return;
     }
-    c::GraphCurveMode mode = c::GraphCurveMode::YOfX;
-    c::CalcError modeError = c::CalcError::None;
-    if (!c::graphCurveMode(statement, mode, modeError)) {
-      showError(modeError);
+    if (statement.kind != c::StatementKind::Expression) {
+      showError(c::CalcError::Syntax);
       requestUpdate();
       return;
+    }
+    for (int sub = 1; sub < info.expressionCount; ++sub) {
+      if (!c::parseStatement(graphExpr_ + info.exprStart[sub], info.exprLength[sub], graphAst2_, statement)) {
+        showError(statement.error.code);
+        requestUpdate();
+        return;
+      }
+      if (statement.kind != c::StatementKind::Expression) {
+        showError(c::CalcError::Syntax);
+        requestUpdate();
+        return;
+      }
     }
   }
   page_ = c::CalcPage::Num;
   innerIndex_ = 0;
+  activeCurve_ = 0;
+  graphStatus_[0] = '\0';
   screen_ = Screen::Graph;
   requestUpdate();
 }
@@ -527,37 +701,75 @@ void CalculatorActivity::handleGraphInput() {
   int x = 0;
   int y = 0;
   if (!mappedInput.wasScreenTapped(x, y)) return;
+  if (c::contains(layout_.graphPlot, x, y)) {
+    traceGraphAt(x, y);
+    return;
+  }
   const int control = c::graphControlAt(layout_, x, y);
   if (control < 0) return;
-  c::GraphWindow window{config_.xmin, config_.xmax, config_.ymin, config_.ymax};
-  switch (control) {
-    case 0:
-      c::panWindow(window, -0.1, 0.0);
-      break;
-    case 1:
-      c::panWindow(window, 0.1, 0.0);
-      break;
-    case 2:
-      c::panWindow(window, 0.0, 0.1);
-      break;
-    case 3:
-      c::panWindow(window, 0.0, -0.1);
-      break;
-    case 4:
-      c::zoomWindow(window, 1.25);
-      break;
-    case 5:
-      c::zoomWindow(window, 0.8);
-      break;
-    case 6:
-      openWindowEdit();
-      return;
-    case 7:
-      screen_ = Screen::Main;
+  if (control == 13) {
+    screen_ = Screen::Main;
+    requestUpdate();
+    return;
+  }
+  if (control == 12) {
+    screen_ = Screen::GraphSettings;
+    requestUpdate();
+    return;
+  }
+  if (control == 11) {
+    c::GraphExprSpan spans[3];
+    const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+    if (count > 0) {
+      activeCurve_ = (activeCurve_ + 1) % count;
+      std::snprintf(graphStatus_, sizeof(graphStatus_), "ACTIVE CURVE %d/%d", activeCurve_ + 1, count);
       requestUpdate();
-      return;
-    default:
-      return;
+    }
+    return;
+  }
+  if (control == 8) {
+    openTable();
+    return;
+  }
+  if (control == 9) {
+    const c::CalcRect& plot = layout_.graphPlot;
+    traceGraphAt(plot.x + plot.w / 2, plot.y + plot.h / 2);
+    return;
+  }
+  if (control == 10) {
+    analyzeCurrentGraph();
+    return;
+  }
+  if (control == 6) {
+    openWindowEdit();
+    return;
+  }
+  c::GraphWindow window{config_.xmin, config_.xmax, config_.ymin, config_.ymax};
+  if (control == 7) {
+    window = c::GraphWindow{};
+  } else {
+    switch (control) {
+      case 0:
+        c::panWindow(window, -0.1, 0.0);
+        break;
+      case 1:
+        c::panWindow(window, 0.1, 0.0);
+        break;
+      case 2:
+        c::panWindow(window, 0.0, 0.1);
+        break;
+      case 3:
+        c::panWindow(window, 0.0, -0.1);
+        break;
+      case 4:
+        c::zoomWindow(window, 1.25);
+        break;
+      case 5:
+        c::zoomWindow(window, 0.8);
+        break;
+      default:
+        return;
+    }
   }
   if (c::windowValid(window)) {
     config_.xmin = window.xmin;
@@ -565,6 +777,7 @@ void CalculatorActivity::handleGraphInput() {
     config_.ymin = window.ymin;
     config_.ymax = window.ymax;
   }
+  graphStatus_[0] = '\0';
   requestUpdate();
 }
 
@@ -663,6 +876,8 @@ int CalculatorActivity::historyVisibleRows() const { return 5; }
 
 int CalculatorActivity::varsVisibleRows() const { return 8; }
 
+int CalculatorActivity::tableVisibleRows() const { return 10; }
+
 void CalculatorActivity::handleHistoryInput() {
   const auto swipe = mappedInput.wasSwipe();
   if (swipe == MappedInputManager::SwipeDir::Up) {
@@ -734,19 +949,320 @@ void CalculatorActivity::handleVarsInput() {
     requestUpdate();
     return;
   }
+  if (c::contains(layout_.historyClear, x, y)) {
+    context_.clearVariables();
+    varsScroll_ = 0;
+    resultLine_[0] = '\0';
+    requestUpdate();
+    return;
+  }
   for (int row = 0; row < varsVisibleRows(); ++row) {
-    if (!c::contains(varsRowRect(row), x, y)) continue;
+    const c::CalcRect rowRect = varsRowRect(row);
+    if (!c::contains(rowRect, x, y)) continue;
     const int index = varsScroll_ + row;
     if (index < context_.variableCount) {
-      char name[8];
-      const int bytes = c::utf8EncodeCodepoint(context_.variables[index].symbol, name);
-      name[bytes] = '\0';
+      const c::CalcRect deleteRect{static_cast<int16_t>(rowRect.x + rowRect.w - 64), rowRect.y, 64, rowRect.h};
+      if (c::contains(deleteRect, x, y)) {
+        for (int i = index; i + 1 < context_.variableCount; ++i) {
+          context_.variables[i] = context_.variables[i + 1];
+        }
+        --context_.variableCount;
+        context_.variables[context_.variableCount] = c::Variable{};
+        const int maxScroll =
+            context_.variableCount > varsVisibleRows() ? context_.variableCount - varsVisibleRows() : 0;
+        if (varsScroll_ > maxScroll) varsScroll_ = maxScroll;
+        requestUpdate();
+        return;
+      }
+      char name[40];
+      if (context_.variables[index].name[0] != '\0') {
+        std::snprintf(name, sizeof(name), "%s", context_.variables[index].name);
+      } else {
+        const int bytes = c::utf8EncodeCodepoint(context_.variables[index].symbol, name);
+        name[bytes] = '\0';
+      }
       if (!editor_.insert(name)) {
         showError(c::CalcError::TooComplex);
       }
       screen_ = Screen::Main;
       requestUpdate();
     }
+    return;
+  }
+}
+
+void CalculatorActivity::handleFuncsInput() {
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe == MappedInputManager::SwipeDir::Up) {
+    const int maxScroll = context_.functionCount > varsVisibleRows() ? context_.functionCount - varsVisibleRows() : 0;
+    if (funcsScroll_ < maxScroll) {
+      ++funcsScroll_;
+      requestUpdate();
+    }
+    return;
+  }
+  if (swipe == MappedInputManager::SwipeDir::Down) {
+    if (funcsScroll_ > 0) {
+      --funcsScroll_;
+      requestUpdate();
+    }
+    return;
+  }
+  int x = 0;
+  int y = 0;
+  if (!mappedInput.wasScreenTapped(x, y)) return;
+  if (c::contains(layout_.historyBack, x, y)) {
+    screen_ = Screen::Main;
+    requestUpdate();
+    return;
+  }
+  if (c::contains(layout_.historyClear, x, y)) {
+    context_.functionCount = 0;
+    funcsScroll_ = 0;
+    requestUpdate();
+    return;
+  }
+  for (int row = 0; row < varsVisibleRows(); ++row) {
+    const c::CalcRect rowRect = funcsRowRect(row);
+    if (!c::contains(rowRect, x, y)) continue;
+    const int index = funcsScroll_ + row;
+    if (index < context_.functionCount && context_.functions[index].used) {
+      const c::CalcRect deleteRect{static_cast<int16_t>(rowRect.x + rowRect.w - 64), rowRect.y, 64, rowRect.h};
+      if (c::contains(deleteRect, x, y)) {
+        for (int i = index; i + 1 < context_.functionCount; ++i) {
+          context_.functions[i] = context_.functions[i + 1];
+        }
+        --context_.functionCount;
+        context_.functions[context_.functionCount] = c::UserFunction{};
+        const int maxScroll =
+            context_.functionCount > varsVisibleRows() ? context_.functionCount - varsVisibleRows() : 0;
+        if (funcsScroll_ > maxScroll) funcsScroll_ = maxScroll;
+        requestUpdate();
+        return;
+      }
+      char token[40];
+      std::snprintf(token, sizeof(token), "%s(", context_.functions[index].name);
+      if (!editor_.insert(token)) showError(c::CalcError::TooComplex);
+      screen_ = Screen::Main;
+      requestUpdate();
+    }
+    return;
+  }
+}
+
+void CalculatorActivity::openTable() {
+  tableScroll_ = 0;
+  screen_ = Screen::Table;
+  requestUpdate();
+}
+
+void CalculatorActivity::traceGraphAt(const int x, const int y) {
+  c::GraphExprSpan spans[3];
+  const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  if (count <= 0) return;
+  if (activeCurve_ >= count) activeCurve_ = 0;
+  c::GraphPlotInfo info;
+  c::CalcError classifyError = c::CalcError::None;
+  if (!c::classifyGraphExpression(graphExpr_ + spans[activeCurve_].start, spans[activeCurve_].length, info,
+                                  classifyError)) {
+    return;
+  }
+  const c::CalcRect& plot = layout_.graphPlot;
+  const int ix = plot.x + 2;
+  const int iy = plot.y + 2;
+  const int iw = plot.w - 4;
+  const int ih = plot.h - 4;
+  const c::GraphWindow window{config_.xmin, config_.xmax, config_.ymin, config_.ymax};
+  if (!c::windowValid(window) || iw <= 2 || ih <= 2) return;
+  const double xValue =
+      window.xmin + (window.xmax - window.xmin) * static_cast<double>(x - ix) / static_cast<double>(iw - 1);
+  const double yValue =
+      window.ymax - (window.ymax - window.ymin) * static_cast<double>(y - iy) / static_cast<double>(ih - 1);
+  c::ParsedStatement statement;
+  if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) ||
+      statement.kind != c::StatementKind::Expression) {
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: SYNTAX");
+    requestUpdate();
+    return;
+  }
+  double result = 0.0;
+  c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
+  c::ErrorInfo error;
+  if (info.kind == c::GraphPlotKind::FunctionY) {
+    if (!c::evaluateGraphExpression(ast_, statement.root, context_, static_cast<uint32_t>('x'), xValue, result, status,
+                                    error)) {
+      std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: UNDEFINED");
+      requestUpdate();
+      return;
+    }
+    char xs[24];
+    char ys[24];
+    c::formatNumber(xValue, xs, sizeof(xs), context_.format);
+    c::formatNumber(result, ys, sizeof(ys), context_.format);
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE  x=%s  y=%s", xs, ys);
+  } else if (info.kind == c::GraphPlotKind::FunctionX) {
+    if (!c::evaluateGraphExpression(ast_, statement.root, context_, static_cast<uint32_t>('y'), yValue, result, status,
+                                    error)) {
+      std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: UNDEFINED");
+      requestUpdate();
+      return;
+    }
+    char xs[24];
+    char ys[24];
+    c::formatNumber(result, xs, sizeof(xs), context_.format);
+    c::formatNumber(yValue, ys, sizeof(ys), context_.format);
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE  x=%s  y=%s", xs, ys);
+  } else if (info.kind == c::GraphPlotKind::Sequence) {
+    char variable[32];
+    double start = 1.0;
+    double end = 1.0;
+    if (!readSequenceSetup(info, graphExpr_, graphAst2_, context_, variable, sizeof(variable), start, end)) {
+      std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: INVALID SEQUENCE");
+      requestUpdate();
+      return;
+    }
+    const double n = std::floor(xValue + 0.5);
+    if (n < start || n > end) {
+      std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: OUTSIDE SEQUENCE");
+      requestUpdate();
+      return;
+    }
+    if (!c::evaluateGraphExpressionNamed(ast_, statement.root, context_, variable,
+                                         static_cast<int>(std::strlen(variable)), n, result, status, error)) {
+      std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: UNDEFINED");
+      requestUpdate();
+      return;
+    }
+    char ns[24];
+    char ys[24];
+    c::formatNumber(n, ns, sizeof(ns), context_.format);
+    c::formatNumber(result, ys, sizeof(ys), context_.format);
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE  n=%s  a(n)=%s", ns, ys);
+  } else {
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: NOT AVAILABLE FOR THIS PLOT");
+  }
+  requestUpdate();
+}
+
+void CalculatorActivity::analyzeCurrentGraph() {
+  c::GraphExprSpan spans[3];
+  const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  if (count <= 0) return;
+  if (activeCurve_ >= count) activeCurve_ = 0;
+  c::GraphPlotInfo info;
+  c::CalcError classifyError = c::CalcError::None;
+  if (!c::classifyGraphExpression(graphExpr_ + spans[activeCurve_].start, spans[activeCurve_].length, info,
+                                  classifyError) ||
+      info.kind != c::GraphPlotKind::FunctionY) {
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "ANALYZE: CURVE Y=F(X) ONLY");
+    requestUpdate();
+    return;
+  }
+  c::ParsedStatement statement;
+  if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) ||
+      statement.kind != c::StatementKind::Expression) {
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "ANALYZE: SYNTAX");
+    requestUpdate();
+    return;
+  }
+  const uint8_t activeRoot = statement.root;
+  const c::GraphWindow window{config_.xmin, config_.xmax, config_.ymin, config_.ymax};
+  c::GraphAnalysisResult analysis;
+  c::ErrorInfo error;
+  if (!c::analyzeFunctionGraph(ast_, activeRoot, context_, window, analysis, error)) {
+    std::snprintf(graphStatus_, sizeof(graphStatus_), "ANALYZE: %s", c::errorText(error.code));
+    requestUpdate();
+    return;
+  }
+  int used = std::snprintf(graphStatus_, sizeof(graphStatus_), "ROOTS:");
+  for (int i = 0; i < analysis.rootCount && i < 3 && used > 0 && static_cast<size_t>(used) < sizeof(graphStatus_);
+       ++i) {
+    char root[24];
+    c::formatNumber(analysis.roots[i], root, sizeof(root), context_.format);
+    const int written = std::snprintf(graphStatus_ + used, sizeof(graphStatus_) - static_cast<size_t>(used), "%s%s",
+                                      i == 0 ? " " : ", ", root);
+    if (written <= 0 || static_cast<size_t>(written) >= sizeof(graphStatus_) - static_cast<size_t>(used)) break;
+    used += written;
+  }
+  if (analysis.rootCount == 0 && used > 0 && static_cast<size_t>(used) < sizeof(graphStatus_)) {
+    const int written = std::snprintf(graphStatus_ + used, sizeof(graphStatus_) - static_cast<size_t>(used), " none");
+    if (written > 0) used += written;
+  }
+  // Intersections with other y=f(x) curves against the active curve.
+  for (int other = 0; other < count; ++other) {
+    if (other == activeCurve_) continue;
+    c::GraphPlotInfo otherInfo;
+    c::CalcError otherError = c::CalcError::None;
+    if (!c::classifyGraphExpression(graphExpr_ + spans[other].start, spans[other].length, otherInfo, otherError) ||
+        otherInfo.kind != c::GraphPlotKind::FunctionY) {
+      continue;
+    }
+    c::ParsedStatement otherStatement;
+    if (!c::parseStatement(graphExpr_ + otherInfo.exprStart[0], otherInfo.exprLength[0], graphAst2_, otherStatement) ||
+        otherStatement.kind != c::StatementKind::Expression) {
+      continue;
+    }
+    c::GraphIntersectionResult intersections;
+    c::ErrorInfo intersectionError;
+    if (!c::findFunctionIntersections(ast_, activeRoot, graphAst2_, otherStatement.root, context_, window,
+                                      intersections, intersectionError)) {
+      continue;
+    }
+    if (intersections.count > 0 && used > 0 && static_cast<size_t>(used) < sizeof(graphStatus_)) {
+      char xs[24];
+      c::formatNumber(intersections.x[0], xs, sizeof(xs), context_.format);
+      const int written =
+          std::snprintf(graphStatus_ + used, sizeof(graphStatus_) - static_cast<size_t>(used), "  X=(%s,%s)", xs, xs);
+      if (written > 0 && static_cast<size_t>(written) < sizeof(graphStatus_) - static_cast<size_t>(used)) {
+        used += written;
+      }
+    }
+    break;
+  }
+  if (analysis.hasIntegral && used > 0 && static_cast<size_t>(used) < sizeof(graphStatus_)) {
+    char integral[24];
+    c::formatNumber(analysis.integral, integral, sizeof(integral), context_.format);
+    const int written =
+        std::snprintf(graphStatus_ + used, sizeof(graphStatus_) - static_cast<size_t>(used), "  INT=%s", integral);
+    if (written > 0 && static_cast<size_t>(written) < sizeof(graphStatus_) - static_cast<size_t>(used)) {
+      used += written;
+    }
+  }
+  if (analysis.extremumCount > 0 && used > 0 && static_cast<size_t>(used) < sizeof(graphStatus_)) {
+    char extrema[24];
+    c::formatNumber(analysis.extremaX[0], extrema, sizeof(extrema), context_.format);
+    std::snprintf(graphStatus_ + used, sizeof(graphStatus_) - static_cast<size_t>(used), "  EXT=%s", extrema);
+  }
+  requestUpdate();
+}
+
+void CalculatorActivity::handleTableInput() {
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe == MappedInputManager::SwipeDir::Up) {
+    if (tableScroll_ < 20) {
+      ++tableScroll_;
+      requestUpdate();
+    }
+    return;
+  }
+  if (swipe == MappedInputManager::SwipeDir::Down) {
+    if (tableScroll_ > 0) {
+      --tableScroll_;
+      requestUpdate();
+    }
+    return;
+  }
+  int x = 0;
+  int y = 0;
+  if (!mappedInput.wasScreenTapped(x, y)) return;
+  if (c::contains(layout_.historyBack, x, y)) {
+    screen_ = Screen::Graph;
+    requestUpdate();
+    return;
+  }
+  if (c::contains(layout_.historyClear, x, y)) {
+    if (tableScroll_ < 24) tableScroll_ += tableVisibleRows();
+    requestUpdate();
     return;
   }
 }
@@ -804,12 +1320,18 @@ void CalculatorActivity::loop() {
     heldArrow_ = 0xFF;
   } else if (screen_ == Screen::Graph) {
     handleGraphInput();
+  } else if (screen_ == Screen::GraphSettings) {
+    handleGraphSettingsInput();
   } else if (screen_ == Screen::History) {
     handleHistoryInput();
   } else if (screen_ == Screen::Vars) {
     handleVarsInput();
+  } else if (screen_ == Screen::Funcs) {
+    handleFuncsInput();
   } else if (screen_ == Screen::Help) {
     handleHelpInput();
+  } else if (screen_ == Screen::Table) {
+    handleTableInput();
   }
 }
 
@@ -922,7 +1444,10 @@ void CalculatorActivity::renderKeypad() {
     const char* label = keyLabel(key, labelBuf, sizeof(labelBuf));
     const bool inverted =
         key.action == c::KeyAction::Evaluate ||
-        (key.action == c::KeyAction::SetAngle && key.value == static_cast<uint8_t>(context_.angleMode));
+        (key.action == c::KeyAction::SetAngle && key.value == static_cast<uint8_t>(context_.angleMode)) ||
+        (key.action == c::KeyAction::SetNumberFormat && key.value == static_cast<uint8_t>(context_.format.mode)) ||
+        (key.action == c::KeyAction::SetNumberBase && key.value == static_cast<uint8_t>(context_.format.base)) ||
+        (key.action == c::KeyAction::ToggleComplex && context_.format.complexPolar);
     if (inverted) {
       renderer.fillRect(box.x, box.y, box.w, box.h, true);
     } else {
@@ -937,7 +1462,17 @@ void CalculatorActivity::renderMain() {
   if (screen_ == Screen::WindowEdit) {
     renderHeader("WINDOW", "4 VALUES");
   } else {
-    renderHeader("CALC", currentAngleLabel());
+    char right[24];
+    const char* baseLabel = context_.format.base == c::NumberBase::Hex   ? "HEX"
+                            : context_.format.base == c::NumberBase::Bin ? "BIN"
+                            : context_.format.base == c::NumberBase::Oct ? "OCT"
+                                                                         : nullptr;
+    if (baseLabel != nullptr) {
+      std::snprintf(right, sizeof(right), "%s %s", currentAngleLabel(), baseLabel);
+    } else {
+      std::snprintf(right, sizeof(right), "%s", currentAngleLabel());
+    }
+    renderHeader("CALC", right);
   }
   renderArrowStrip();
   renderEditor();
@@ -970,28 +1505,44 @@ void CalculatorActivity::renderGraph() {
   const double ySpan = window.ymax - window.ymin;
   const double xStep = c::niceGridStep(xSpan);
   const double yStep = c::niceGridStep(ySpan);
+  const auto toPxX = [&](const double x) {
+    return static_cast<double>(ix) + ((x - window.xmin) / xSpan) * static_cast<double>(iw - 1);
+  };
+  const auto toPxY = [&](const double y) {
+    return static_cast<double>(iy + ih - 1) - ((y - window.ymin) / ySpan) * static_cast<double>(ih - 1);
+  };
+  const auto drawClipped = [&](const double x0, const double y0, const double x1, const double y1, const bool thick) {
+    double ox0 = 0.0;
+    double oy0 = 0.0;
+    double ox1 = 0.0;
+    double oy1 = 0.0;
+    if (!c::clipSegment(x0, y0, x1, y1, ix, ix + iw - 1, iy, iy + ih - 1, ox0, oy0, ox1, oy1)) return;
+    renderer.drawLine(static_cast<int>(std::lround(ox0)), static_cast<int>(std::lround(oy0)),
+                      static_cast<int>(std::lround(ox1)), static_cast<int>(std::lround(oy1)), thick ? 3 : 2, true);
+  };
 
   // Dotted grid.
   int guard = 0;
-  for (double value = std::ceil(window.xmin / xStep) * xStep; value <= window.xmax + xStep * 1e-6 && guard < 64;
-       value += xStep, ++guard) {
-    if (std::fabs(value) < xStep * 1e-6) continue;
-    const double px = ix + (value - window.xmin) / xSpan * (iw - 1);
-    drawDottedLine(renderer, px, iy, px, iy + ih - 1);
-  }
-  guard = 0;
-  for (double value = std::ceil(window.ymin / yStep) * yStep; value <= window.ymax + yStep * 1e-6 && guard < 64;
-       value += yStep, ++guard) {
-    if (std::fabs(value) < yStep * 1e-6) continue;
-    const double py = iy + ih - 1 - (value - window.ymin) / ySpan * (ih - 1);
-    drawDottedLine(renderer, ix, py, ix + iw - 1, py);
+  if (config_.graphGrid) {
+    for (double value = std::ceil(window.xmin / xStep) * xStep; value <= window.xmax + xStep * 1e-6 && guard < 64;
+         value += xStep, ++guard) {
+      if (std::fabs(value) < xStep * 1e-6) continue;
+      const double px = toPxX(value);
+      drawDottedLine(renderer, px, iy, px, iy + ih - 1);
+    }
+    guard = 0;
+    for (double value = std::ceil(window.ymin / yStep) * yStep; value <= window.ymax + yStep * 1e-6 && guard < 64;
+         value += yStep, ++guard) {
+      if (std::fabs(value) < yStep * 1e-6) continue;
+      const double py = toPxY(value);
+      drawDottedLine(renderer, ix, py, ix + iw - 1, py);
+    }
   }
 
   const bool xAxisVisible = window.ymin <= 0.0 && window.ymax >= 0.0;
   const bool yAxisVisible = window.xmin <= 0.0 && window.xmax >= 0.0;
-  const int xAxisY =
-      xAxisVisible ? static_cast<int>(std::lround(iy + ih - 1 - (0.0 - window.ymin) / ySpan * (ih - 1))) : -1;
-  const int yAxisX = yAxisVisible ? static_cast<int>(std::lround(ix + (0.0 - window.xmin) / xSpan * (iw - 1))) : -1;
+  const int xAxisY = xAxisVisible ? static_cast<int>(std::lround(toPxY(0.0))) : -1;
+  const int yAxisX = yAxisVisible ? static_cast<int>(std::lround(toPxX(0.0))) : -1;
   if (xAxisVisible) renderer.drawLine(ix, xAxisY, ix + iw - 1, xAxisY, 2, true);
   if (yAxisVisible) renderer.drawLine(yAxisX, iy, yAxisX, iy + ih - 1, 2, true);
 
@@ -1002,7 +1553,7 @@ void CalculatorActivity::renderGraph() {
     if (std::fabs(value) < xStep * 1e-6) continue;
     char label[24];
     c::formatNumber(value, label, sizeof(label), 3);
-    const int px = static_cast<int>(std::lround(ix + (value - window.xmin) / xSpan * (iw - 1)));
+    const int px = static_cast<int>(std::lround(toPxX(value)));
     const int width = renderer.getTextWidth(c::kFont6, label);
     int labelX = px - width / 2;
     if (labelX < ix) labelX = ix;
@@ -1016,94 +1567,224 @@ void CalculatorActivity::renderGraph() {
     if (std::fabs(value) < yStep * 1e-6) continue;
     char label[24];
     c::formatNumber(value, label, sizeof(label), 3);
-    const int py = static_cast<int>(std::lround(iy + ih - 1 - (value - window.ymin) / ySpan * (ih - 1)));
+    const int py = static_cast<int>(std::lround(toPxY(value)));
     const int width = renderer.getTextWidth(c::kFont6, label);
     int labelX = yAxisVisible ? yAxisX - width - 4 : ix + 4;
     if (labelX < ix) labelX = ix;
     c::drawTextCentered(renderer, c::kFont6, labelX, py - 8, 16, label, true);
   }
 
-  // Curves.
-  c::GraphCurveMode curveModes[3] = {c::GraphCurveMode::YOfX, c::GraphCurveMode::YOfX, c::GraphCurveMode::YOfX};
   bool curveExplicit[3] = {false, false, false};
-  bool curveValid[3] = {false, false, false};
-  for (int i = 0; i < expressionCount; ++i) {
-    c::ParsedStatement statement;
-    if (!c::parseStatement(graphExpr_ + spans[i].start, spans[i].length, ast_, statement)) continue;
-    c::CalcError modeError = c::CalcError::None;
-    if (!c::graphCurveMode(statement, curveModes[i], modeError)) continue;
-    curveExplicit[i] = statement.kind == c::StatementKind::Assignment;
-    curveValid[i] = true;
-  }
-
   for (int curveIndex = 0; curveIndex < expressionCount; ++curveIndex) {
-    if (!curveValid[curveIndex]) continue;
+    c::GraphPlotInfo info;
+    c::CalcError classifyError = c::CalcError::None;
+    if (!c::classifyGraphExpression(graphExpr_ + spans[curveIndex].start, spans[curveIndex].length, info,
+                                    classifyError)) {
+      continue;
+    }
+    const bool thick = curveIndex == 0;
+    const bool dashed = curveIndex > 0;
     c::ParsedStatement statement;
-    if (!c::parseStatement(graphExpr_ + spans[curveIndex].start, spans[curveIndex].length, ast_, statement)) continue;
-    const bool yOfX = curveModes[curveIndex] == c::GraphCurveMode::YOfX;
-    const uint32_t variableSymbol = static_cast<uint32_t>(yOfX ? 'x' : 'y');
-    const int sampleCount = yOfX ? iw : ih;
-    if (sampleCount <= 1) continue;
-    bool prevValid = false;
-    double prevVariableValue = 0.0;
-    double prevPx = 0.0;
-    double prevPy = 0.0;
-    for (int sample = 0; sample < sampleCount; ++sample) {
-      const double t = static_cast<double>(sample) / static_cast<double>(sampleCount - 1);
-      double variableValue = 0.0;
-      if (yOfX) {
-        variableValue = window.xmin + xSpan * t;
-      } else {
-        variableValue = window.ymax - ySpan * t;
+    if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) ||
+        statement.kind != c::StatementKind::Expression) {
+      continue;
+    }
+    curveExplicit[curveIndex] = true;
+    if (info.kind == c::GraphPlotKind::FunctionY || info.kind == c::GraphPlotKind::FunctionX) {
+      const bool yOfX = info.kind == c::GraphPlotKind::FunctionY;
+      const uint32_t variableSymbol = static_cast<uint32_t>(yOfX ? 'x' : 'y');
+      const int sampleCount = yOfX ? iw : ih;
+      bool prevValid = false;
+      double prevPx = 0.0;
+      double prevPy = 0.0;
+      for (int sample = 0; sample < sampleCount; ++sample) {
+        const double t = static_cast<double>(sample) / static_cast<double>(sampleCount - 1);
+        const double variableValue = yOfX ? window.xmin + xSpan * t : window.ymax - ySpan * t;
+        double evaluated = 0.0;
+        c::ErrorInfo error;
+        c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
+        if (!c::evaluateGraphExpression(ast_, statement.root, context_, variableSymbol, variableValue, evaluated,
+                                        status, error)) {
+          prevValid = false;
+          continue;
+        }
+        const double px = yOfX ? static_cast<double>(ix + sample) : toPxX(evaluated);
+        const double py = yOfX ? toPxY(evaluated) : static_cast<double>(iy + sample);
+        if (prevValid && (!dashed || ((sample / 6) % 2) == 0)) drawClipped(prevPx, prevPy, px, py, thick);
+        prevValid = true;
+        prevPx = px;
+        prevPy = py;
       }
-      double evaluated = 0.0;
-      c::ErrorInfo error;
-      c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
-      if (!c::evaluateGraphExpression(ast_, statement.root, context_, variableSymbol, variableValue, evaluated, status,
-                                      error)) {
-        prevValid = false;
-        if (status == c::GraphEvalStatus::Fatal) break;
+      continue;
+    }
+    if (info.kind == c::GraphPlotKind::Parametric || info.kind == c::GraphPlotKind::Polar) {
+      c::ParsedStatement secondStatement;
+      if (info.kind == c::GraphPlotKind::Parametric &&
+          (!c::parseStatement(graphExpr_ + info.exprStart[1], info.exprLength[1], graphAst2_, secondStatement) ||
+           secondStatement.kind != c::StatementKind::Expression)) {
         continue;
       }
-      double px = 0.0;
-      double py = 0.0;
-      if (yOfX) {
-        px = static_cast<double>(ix + sample);
-        py = static_cast<double>(iy + ih - 1) + (-(evaluated - window.ymin) / ySpan) * static_cast<double>(ih - 1);
-      } else {
-        px = static_cast<double>(ix) + ((evaluated - window.xmin) / xSpan) * static_cast<double>(iw - 1);
-        py = static_cast<double>(iy + sample);
+      const bool polar = info.kind == c::GraphPlotKind::Polar;
+      const int samples = polar ? 240 : 160;
+      bool prevValid = false;
+      double prevPx = 0.0;
+      double prevPy = 0.0;
+      for (int sample = 0; sample <= samples; ++sample) {
+        const double t = 6.283185307179586 * static_cast<double>(sample) / static_cast<double>(samples);
+        double pxValue = 0.0;
+        double pyValue = 0.0;
+        c::ErrorInfo error;
+        c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
+        bool ok = false;
+        if (polar) {
+          double radius = 0.0;
+          ok = c::evaluateGraphExpressionNamed(ast_, statement.root, context_, "theta", 5, t, radius, status, error);
+          pxValue = radius * std::cos(t);
+          pyValue = radius * std::sin(t);
+        } else {
+          double xValue = 0.0;
+          double yValue = 0.0;
+          ok = c::evaluateGraphExpressionNamed(ast_, statement.root, context_, "t", 1, t, xValue, status, error) &&
+               c::evaluateGraphExpressionNamed(graphAst2_, secondStatement.root, context_, "t", 1, t, yValue, status,
+                                               error);
+          pxValue = xValue;
+          pyValue = yValue;
+        }
+        if (!ok || !std::isfinite(pxValue) || !std::isfinite(pyValue)) {
+          prevValid = false;
+          continue;
+        }
+        const double px = toPxX(pxValue);
+        const double py = toPxY(pyValue);
+        if (prevValid && (!dashed || ((sample / 6) % 2) == 0)) drawClipped(prevPx, prevPy, px, py, thick);
+        prevValid = true;
+        prevPx = px;
+        prevPy = py;
       }
-      if (prevValid) {
-        const double jump = yOfX ? std::fabs(evaluated - prevVariableValue) : std::fabs(evaluated - prevVariableValue);
-        const double limit = yOfX ? 2.0 * ySpan : 2.0 * xSpan;
-        if (jump <= limit) {
-          double ox0 = 0.0;
-          double oy0 = 0.0;
-          double ox1 = 0.0;
-          double oy1 = 0.0;
-          const bool dashVisible = curveIndex == 0 || ((sample / 4) % 2) == 0;
-          if (dashVisible &&
-              c::clipSegment(prevPx, prevPy, px, py, ix, ix + iw - 1, iy, iy + ih - 1, ox0, oy0, ox1, oy1)) {
-            const int ix0 = static_cast<int>(std::lround(ox0));
-            const int iy0 = static_cast<int>(std::lround(oy0));
-            const int ix1 = static_cast<int>(std::lround(ox1));
-            const int iy1 = static_cast<int>(std::lround(oy1));
-            if (yOfX) {
-              renderer.drawLine(ix0, iy0, ix1, iy1, curveIndex == 0 ? 3 : 2, true);
-            } else {
-              const int half = curveIndex == 0 ? 1 : 0;
-              for (int offset = -half; offset <= half; ++offset) {
-                renderer.drawLine(ix0 + offset, iy0, ix1 + offset, iy1, true);
-              }
-            }
+      continue;
+    }
+    if (info.kind == c::GraphPlotKind::Sequence) {
+      char variable[32];
+      double start = 1.0;
+      double end = 1.0;
+      if (!readSequenceSetup(info, graphExpr_, graphAst2_, context_, variable, sizeof(variable), start, end)) {
+        continue;
+      }
+      const int64_t first = static_cast<int64_t>(std::llround(start));
+      const int64_t last = static_cast<int64_t>(std::llround(end));
+      if (last < first || last - first > 512) continue;
+      for (int64_t n = first; n <= last; ++n) {
+        double value = 0.0;
+        c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
+        c::ErrorInfo error;
+        if (!c::evaluateGraphExpressionNamed(ast_, statement.root, context_, variable,
+                                             static_cast<int>(std::strlen(variable)), static_cast<double>(n), value,
+                                             status, error)) {
+          continue;
+        }
+        const double px = toPxX(static_cast<double>(n));
+        const double py = toPxY(value);
+        if (px < ix || px > ix + iw - 1 || py < iy || py > iy + ih - 1) continue;
+        renderer.fillRect(static_cast<int>(std::lround(px)) - 2, static_cast<int>(std::lround(py)) - 2, 4, 4, true);
+      }
+      continue;
+    }
+    // Implicit equation / inequality.
+    c::ParsedStatement secondStatement;
+    if (!c::parseStatement(graphExpr_ + info.exprStart[1], info.exprLength[1], graphAst2_, secondStatement) ||
+        secondStatement.kind != c::StatementKind::Expression) {
+      continue;
+    }
+    const int grid = info.kind == c::GraphPlotKind::Implicit ? 28 : 32;
+    const double dx = (window.xmax - window.xmin) / static_cast<double>(grid);
+    const double dy = (window.ymax - window.ymin) / static_cast<double>(grid);
+    for (int row = 0; row < grid; ++row) {
+      const double y0 = window.ymin + dy * static_cast<double>(row);
+      const double y1 = y0 + dy;
+      for (int col = 0; col < grid; ++col) {
+        const double x0 = window.xmin + dx * static_cast<double>(col);
+        const double x1 = x0 + dx;
+        if (info.kind == c::GraphPlotKind::Inequality) {
+          double difference = 0.0;
+          bool defined = false;
+          c::ErrorInfo error;
+          if (!c::evaluateGraphRelation(ast_, statement.root, secondStatement.root, context_,
+                                        static_cast<uint32_t>('x'), 0.5 * (x0 + x1), static_cast<uint32_t>('y'),
+                                        0.5 * (y0 + y1), difference, defined, error) ||
+              !defined) {
+            continue;
           }
+          const c::RelationOp op = static_cast<c::RelationOp>(info.relationOp);
+          bool satisfied = false;
+          switch (op) {
+            case c::RelationOp::Less:
+              satisfied = difference < 0.0;
+              break;
+            case c::RelationOp::LessEqual:
+              satisfied = difference <= 0.0;
+              break;
+            case c::RelationOp::Greater:
+              satisfied = difference > 0.0;
+              break;
+            case c::RelationOp::GreaterEqual:
+              satisfied = difference >= 0.0;
+              break;
+            case c::RelationOp::NotEqual:
+              satisfied = std::fabs(difference) > 1e-9;
+              break;
+            default:
+              satisfied = std::fabs(difference) <= 1e-9;
+              break;
+          }
+          if (satisfied) {
+            renderer.fillRect(static_cast<int>(std::lround(toPxX(0.5 * (x0 + x1)))) - 1,
+                              static_cast<int>(std::lround(toPxY(0.5 * (y0 + y1)))) - 1, 3, 3, true);
+          }
+          continue;
+        }
+        double v00 = 0.0;
+        double v10 = 0.0;
+        double v01 = 0.0;
+        double v11 = 0.0;
+        bool d00 = false;
+        bool d10 = false;
+        bool d01 = false;
+        bool d11 = false;
+        c::ErrorInfo error;
+        if (!c::evaluateGraphRelation(ast_, statement.root, secondStatement.root, context_, static_cast<uint32_t>('x'),
+                                      x0, static_cast<uint32_t>('y'), y0, v00, d00, error) ||
+            !c::evaluateGraphRelation(ast_, statement.root, secondStatement.root, context_, static_cast<uint32_t>('x'),
+                                      x1, static_cast<uint32_t>('y'), y0, v10, d10, error) ||
+            !c::evaluateGraphRelation(ast_, statement.root, secondStatement.root, context_, static_cast<uint32_t>('x'),
+                                      x0, static_cast<uint32_t>('y'), y1, v01, d01, error) ||
+            !c::evaluateGraphRelation(ast_, statement.root, secondStatement.root, context_, static_cast<uint32_t>('x'),
+                                      x1, static_cast<uint32_t>('y'), y1, v11, d11, error) ||
+            !d00 || !d10 || !d01 || !d11) {
+          continue;
+        }
+        struct Point {
+          double x;
+          double y;
+        } points[4] = {};
+        int pointCount = 0;
+        const auto addCrossing = [&](const double ax, const double ay, const double av, const double bx,
+                                     const double by, const double bv) {
+          if ((av < 0.0) == (bv < 0.0)) return;
+          const double denominator = av - bv;
+          const double t = std::fabs(denominator) > 1e-15 ? av / denominator : 0.5;
+          if (pointCount < 4) points[pointCount++] = Point{ax + (bx - ax) * t, ay + (by - ay) * t};
+        };
+        addCrossing(x0, y0, v00, x1, y0, v10);
+        addCrossing(x1, y0, v10, x1, y1, v11);
+        addCrossing(x1, y1, v11, x0, y1, v01);
+        addCrossing(x0, y1, v01, x0, y0, v00);
+        if (pointCount == 2) {
+          drawClipped(toPxX(points[0].x), toPxY(points[0].y), toPxX(points[1].x), toPxY(points[1].y), thick);
+        } else if (pointCount == 4) {
+          drawClipped(toPxX(points[0].x), toPxY(points[0].y), toPxX(points[1].x), toPxY(points[1].y), thick);
+          drawClipped(toPxX(points[2].x), toPxY(points[2].y), toPxX(points[3].x), toPxY(points[3].y), thick);
         }
       }
-      prevValid = true;
-      prevVariableValue = evaluated;
-      prevPx = px;
-      prevPy = py;
     }
   }
 
@@ -1118,17 +1799,20 @@ void CalculatorActivity::renderGraph() {
       char line[80];
       char expr[72];
       copySpanBounded(expr, sizeof(expr), graphExpr_, spans[i].start, spans[i].length);
-      if (curveExplicit[i]) {
-        std::snprintf(line, sizeof(line), "%s", expr);
-      } else {
-        std::snprintf(line, sizeof(line), "y = %s", expr);
-      }
+      std::snprintf(line, sizeof(line), "%s%s%s", i == activeCurve_ ? "> " : "  ",
+                    curveExplicit[i] ? "" : "y = ", expr);
       const c::CalcRect lineRect{static_cast<int16_t>(legend.x + 6), static_cast<int16_t>(legend.y + 5 + i * 20),
                                  static_cast<int16_t>(legend.w - 12), 18};
       drawLeftInBox(renderer, lineRect, 0, line, true, kHistoryTextFonts,
                     static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
     }
   }
+
+  // Status strip.
+  renderer.drawRect(layout_.graphStatus.x, layout_.graphStatus.y, layout_.graphStatus.w, layout_.graphStatus.h, 2,
+                    true);
+  drawLeftInBox(renderer, layout_.graphStatus, 8, graphStatus_[0] != '\0' ? graphStatus_ : "TAP PLOT TO TRACE", true,
+                kHistoryTextFonts, static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
 
   char windowLine[96];
   formatWindowLine(config_, windowLine, sizeof(windowLine));
@@ -1137,10 +1821,12 @@ void CalculatorActivity::renderGraph() {
   drawLeftInBox(renderer, layout_.graphWindow, 8, windowLine, true, kResultFonts,
                 static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
 
-  static constexpr const char* kControlLabels[8] = {nullptr,       nullptr,  nullptr,  nullptr,
-                                                    "ZOOM â", "ZOOM +", "WINDOW", "BACK"};
+  static constexpr const char* kControlLabels[16] = {nullptr,    nullptr, nullptr, nullptr, "ZOOM -",  "ZOOM +",
+                                                     "WINDOW",   "FIT",   "TABLE", "TRACE", "ANALYZE", "CURVE",
+                                                     "SETTINGS", "BACK",  nullptr, nullptr};
   static constexpr int kArrowDirections[4] = {2, 3, 0, 1};
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < 16; ++i) {
+    if (i >= 4 && kControlLabels[i] == nullptr) continue;
     const c::CalcRect box = c::graphControlRect(layout_, i);
     renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
     if (i < 4) {
@@ -1194,14 +1880,26 @@ void CalculatorActivity::renderVars() {
     if (index >= context_.variableCount) continue;
     const c::CalcRect box = varsRowRect(row);
     renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
-    char name[8];
-    const int bytes = c::utf8EncodeCodepoint(context_.variables[index].symbol, name);
-    name[bytes] = '\0';
-    char number[40];
-    c::formatNumber(context_.variables[index].value, number, sizeof(number));
-    char line[72];
+    const c::CalcRect deleteBox{static_cast<int16_t>(box.x + box.w - 64), box.y, 64, box.h};
+    renderer.drawRect(deleteBox.x, deleteBox.y, deleteBox.w, deleteBox.h, 1, true);
+    drawCenteredInBox(renderer, deleteBox, "DEL", true, kKeyFonts,
+                      static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+    const c::CalcRect textBox{box.x, box.y, static_cast<int16_t>(box.w - 64), box.h};
+    char name[40];
+    if (context_.variables[index].name[0] != '\0') {
+      std::snprintf(name, sizeof(name), "%s", context_.variables[index].name);
+    } else {
+      const int bytes = c::utf8EncodeCodepoint(context_.variables[index].symbol, name);
+      name[bytes] = '\0';
+    }
+    char number[64];
+    if (c::formatValue(context_.variables[index].value, &context_.workspace, number, sizeof(number), context_.format) <=
+        0) {
+      std::snprintf(number, sizeof(number), "?");
+    }
+    char line[160];
     std::snprintf(line, sizeof(line), "%s = %s", name, number);
-    drawLeftInBox(renderer, box, 10, line, true, kHistoryTextFonts,
+    drawLeftInBox(renderer, textBox, 10, line, true, kHistoryTextFonts,
                   static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
   }
   if (context_.variableCount == 0) {
@@ -1209,9 +1907,241 @@ void CalculatorActivity::renderVars() {
     drawCenteredInBox(renderer, box, "NO VARIABLES", true, kResultFonts,
                       static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
   }
+  renderer.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
+                    true);
+  drawCenteredInBox(renderer, layout_.historyClear, "CLEAR", true, kKeyFonts,
+                    static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
   renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
   drawCenteredInBox(renderer, layout_.historyBack, "BACK", false, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+}
+
+void CalculatorActivity::renderFuncs() {
+  char right[24];
+  std::snprintf(right, sizeof(right), "%d FUNCS", context_.functionCount);
+  renderHeader("FUNCS", right);
+
+  for (int row = 0; row < varsVisibleRows(); ++row) {
+    const int index = funcsScroll_ + row;
+    if (index >= context_.functionCount || !context_.functions[index].used) continue;
+    const c::CalcRect box = funcsRowRect(row);
+    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    const c::CalcRect deleteBox{static_cast<int16_t>(box.x + box.w - 64), box.y, 64, box.h};
+    renderer.drawRect(deleteBox.x, deleteBox.y, deleteBox.w, deleteBox.h, 1, true);
+    drawCenteredInBox(renderer, deleteBox, "DEL", true, kKeyFonts,
+                      static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+    const c::CalcRect textBox{box.x, box.y, static_cast<int16_t>(box.w - 64), box.h};
+    const c::UserFunction& function = context_.functions[index];
+    char line[192];
+    int used = std::snprintf(line, sizeof(line), "%s(", function.name);
+    for (int p = 0; p < function.paramCount && used > 0 && static_cast<size_t>(used) < sizeof(line); ++p) {
+      const int written = std::snprintf(line + used, sizeof(line) - static_cast<size_t>(used), "%s%s",
+                                        p == 0 ? "" : ",", function.params[p]);
+      if (written <= 0 || static_cast<size_t>(written) >= sizeof(line) - static_cast<size_t>(used)) break;
+      used += written;
+    }
+    if (used > 0 && static_cast<size_t>(used) < sizeof(line)) {
+      std::snprintf(line + used, sizeof(line) - static_cast<size_t>(used), ") = %s", function.body);
+    }
+    drawLeftInBox(renderer, textBox, 10, line, true, kHistoryTextFonts,
+                  static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
+  }
+  if (context_.functionCount == 0) {
+    const c::CalcRect box{10, 64, static_cast<int16_t>(layout_.width - 20), 120};
+    drawCenteredInBox(renderer, box, "NO FUNCTIONS", true, kResultFonts,
+                      static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
+  }
+  renderer.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
+                    true);
+  drawCenteredInBox(renderer, layout_.historyClear, "CLEAR", true, kKeyFonts,
+                    static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+  renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
+  drawCenteredInBox(renderer, layout_.historyBack, "BACK", false, kKeyFonts,
+                    static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+}
+
+void CalculatorActivity::renderTable() {
+  char right[24];
+  std::snprintf(right, sizeof(right), "ROW %d", tableScroll_ + 1);
+  renderHeader("TABLE", right);
+  c::GraphExprSpan spans[3];
+  const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  bool functionY = false;
+  bool functionX = false;
+  bool sequence = false;
+  c::ParsedStatement statement;
+  c::GraphPlotInfo info;
+  c::CalcError classifyError = c::CalcError::None;
+  if (count > 0) {
+    if (activeCurve_ >= count) activeCurve_ = 0;
+    if (c::classifyGraphExpression(graphExpr_ + spans[activeCurve_].start, spans[activeCurve_].length, info,
+                                   classifyError)) {
+      if (info.kind == c::GraphPlotKind::FunctionY || info.kind == c::GraphPlotKind::FunctionX) {
+        const bool parsed = c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) &&
+                            statement.kind == c::StatementKind::Expression;
+        functionY = parsed && info.kind == c::GraphPlotKind::FunctionY;
+        functionX = parsed && info.kind == c::GraphPlotKind::FunctionX;
+      } else if (info.kind == c::GraphPlotKind::Sequence) {
+        sequence = c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) &&
+                   statement.kind == c::StatementKind::Expression;
+      }
+    }
+  }
+  const c::GraphWindow window{config_.xmin, config_.xmax, config_.ymin, config_.ymax};
+  char variable[32] = "n";
+  double sequenceStart = 1.0;
+  double sequenceEnd = 0.0;
+  if (sequence) {
+    sequence = readSequenceSetup(info, graphExpr_, graphAst2_, context_, variable, sizeof(variable), sequenceStart,
+                                 sequenceEnd);
+  }
+  int totalRows = 32;
+  if (sequence) {
+    totalRows = static_cast<int>(std::floor(sequenceEnd - sequenceStart + 1.5));
+    if (totalRows < 1) totalRows = 1;
+    if (totalRows > 256) totalRows = 256;
+  }
+  for (int row = 0; row < tableVisibleRows(); ++row) {
+    const int rowIndex = tableScroll_ + row;
+    if (rowIndex >= totalRows) break;
+    const c::CalcRect box = tableRowRect(row);
+    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    if (!functionY && !functionX && !sequence) {
+      drawCenteredInBox(renderer, box, "NO SUPPORTED CURVE", true, kHistoryTextFonts,
+                        static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
+      continue;
+    }
+    char first[24];
+    char second[24];
+    char labelFirst[8] = "x";
+    char labelSecond[8] = "y";
+    bool ok = false;
+    if (functionY) {
+      c::GraphSampleRow sample;
+      c::ErrorInfo error;
+      if (c::sampleGraphFunction(ast_, statement.root, context_, window, rowIndex, totalRows, sample, error)) {
+        c::formatNumber(sample.x, first, sizeof(first), context_.format);
+        c::formatNumber(sample.y, second, sizeof(second), context_.format);
+        ok = true;
+      }
+    } else if (functionX) {
+      const double yValue = window.ymin + (window.ymax - window.ymin) * static_cast<double>(rowIndex) /
+                                              static_cast<double>(totalRows > 1 ? totalRows - 1 : 1);
+      double xValue = 0.0;
+      c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
+      c::ErrorInfo error;
+      if (c::evaluateGraphExpression(ast_, statement.root, context_, static_cast<uint32_t>('y'), yValue, xValue, status,
+                                     error)) {
+        c::formatNumber(xValue, first, sizeof(first), context_.format);
+        c::formatNumber(yValue, second, sizeof(second), context_.format);
+        ok = true;
+      }
+    } else {
+      const double n = sequenceStart + static_cast<double>(rowIndex);
+      double value = 0.0;
+      c::GraphEvalStatus status = c::GraphEvalStatus::Ok;
+      c::ErrorInfo error;
+      if (c::evaluateGraphExpressionNamed(ast_, statement.root, context_, variable,
+                                          static_cast<int>(std::strlen(variable)), n, value, status, error)) {
+        c::formatNumber(n, first, sizeof(first), context_.format);
+        c::formatNumber(value, second, sizeof(second), context_.format);
+        ok = true;
+      }
+      std::snprintf(labelFirst, sizeof(labelFirst), "n");
+      std::snprintf(labelSecond, sizeof(labelSecond), "a(n)");
+    }
+    if (!ok) {
+      std::snprintf(first, sizeof(first), "?");
+      std::snprintf(second, sizeof(second), "?");
+    }
+    char line[96];
+    std::snprintf(line, sizeof(line), "%s = %-12s %s = %s", labelFirst, first, labelSecond, second);
+    drawLeftInBox(renderer, box, 10, line, true, kHistoryTextFonts,
+                  static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
+  }
+  renderer.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
+                    true);
+  drawCenteredInBox(renderer, layout_.historyClear, "NEXT", true, kKeyFonts,
+                    static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+  renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
+  drawCenteredInBox(renderer, layout_.historyBack, "BACK", false, kKeyFonts,
+                    static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+}
+
+void CalculatorActivity::renderGraphSettings() {
+  renderHeader("GRAPH SETTINGS", "");
+  const c::CalcRect infoBox{10, 62, static_cast<int16_t>(layout_.width - 20), 48};
+  renderer.drawRect(infoBox.x, infoBox.y, infoBox.w, infoBox.h, 2, true);
+  char windowLine[96];
+  formatWindowLine(config_, windowLine, sizeof(windowLine));
+  drawLeftInBox(renderer, infoBox, 8, windowLine, true, kHistoryTextFonts,
+                static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
+  const c::CalcRect area{10, 122, static_cast<int16_t>(layout_.width - 20), 320};
+  static constexpr const char* kLabels[8] = {"X IN", "X OUT", "Y IN", "Y OUT", "GRID", "TRIG", "FIT", "BACK"};
+  for (int i = 0; i < 8; ++i) {
+    const c::CalcRect box = c::gridCell(area, 4, 2, 8, i % 4, i / 4);
+    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    drawCenteredInBox(renderer, box, kLabels[i], true, kKeyFonts,
+                      static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
+  }
+  const c::CalcRect status{10, 460, static_cast<int16_t>(layout_.width - 20), 44};
+  char gridLine[64];
+  std::snprintf(gridLine, sizeof(gridLine), "GRID: %s", config_.graphGrid ? "ON" : "OFF");
+  drawLeftInBox(renderer, status, 8, gridLine, true, kHistoryTextFonts,
+                static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
+}
+
+void CalculatorActivity::handleGraphSettingsInput() {
+  int x = 0;
+  int y = 0;
+  if (!mappedInput.wasScreenTapped(x, y)) return;
+  const c::CalcRect area{10, 122, static_cast<int16_t>(layout_.width - 20), 320};
+  int button = -1;
+  for (int i = 0; i < 8; ++i) {
+    if (c::contains(c::gridCell(area, 4, 2, 8, i % 4, i / 4), x, y)) {
+      button = i;
+      break;
+    }
+  }
+  if (button < 0) return;
+  c::GraphWindow window{config_.xmin, config_.xmax, config_.ymin, config_.ymax};
+  switch (button) {
+    case 0:
+      c::zoomWindowX(window, 0.8);
+      break;
+    case 1:
+      c::zoomWindowX(window, 1.25);
+      break;
+    case 2:
+      c::zoomWindowY(window, 0.8);
+      break;
+    case 3:
+      c::zoomWindowY(window, 1.25);
+      break;
+    case 4:
+      config_.graphGrid = !config_.graphGrid;
+      requestUpdate();
+      return;
+    case 5: {
+      const double pi = 3.14159265358979323846;
+      window = c::GraphWindow{-2.0 * pi, 2.0 * pi, -2.0, 2.0};
+      break;
+    }
+    case 6:
+      window = c::GraphWindow{};
+      break;
+    default:
+      screen_ = Screen::Graph;
+      requestUpdate();
+      return;
+  }
+  if (c::windowValid(window)) {
+    config_.xmin = window.xmin;
+    config_.xmax = window.xmax;
+    config_.ymin = window.ymin;
+    config_.ymax = window.ymax;
+  }
+  requestUpdate();
 }
 
 void CalculatorActivity::renderHelp() {
@@ -1244,14 +2174,23 @@ void CalculatorActivity::render(RenderLock&&) {
     case Screen::Graph:
       renderGraph();
       break;
+    case Screen::GraphSettings:
+      renderGraphSettings();
+      break;
     case Screen::History:
       renderHistory();
       break;
     case Screen::Vars:
       renderVars();
       break;
+    case Screen::Funcs:
+      renderFuncs();
+      break;
     case Screen::Help:
       renderHelp();
+      break;
+    case Screen::Table:
+      renderTable();
       break;
   }
   renderer.displayBuffer();

@@ -1,11 +1,28 @@
 # Full-Scale Calculator Math Engine & Keypad Plan
 
-Status: Phase 0 in progress
+Status: Phases 0–8 implemented; host tests and X4 Pro build verified, human hardware checks pending
 Branch: `feat/full-calculator`
 
 Progress:
 - `6895beab` — inner-tab keypad shell and dynamic layout
 - Value/rational/complex tagged types, fixed value workspace arenas, and number-format settings scaffolding added (see `CalcValue.*`, `CalcArena.*`, `CalcFoundationTest`)
+- Phases 1–7: exact rationals, complex numbers, formatting, expanded solver
+  and calculus, named variables/user functions and `calc.vars` persistence,
+  lists/stats/finance, matrices/linear algebra, units/constants, bases/bitwise/
+  number theory, expanded graph plots/analysis/table/trace, bounded CAS
+  (simplify/expand/factor/diff/integrate)
+- Phase 8: inner-tab key pages, Funcs/Vars/Format/Help/Table screens, font
+  symbol additions, `CALCULATOR.md` documentation, host tests and
+  `pio run -e x4pro-gh_release` build
+- Follow-up code-gaps pass: depth-4 nested user functions with 4 AST frames,
+  workspace compaction, per-item Vars/Funcs delete, typed `calc.vars` tags,
+  formatted `hex/bin/oct/dec` text values, A–F/bit-width keys, sequence plots
+  (`seq(expr,n,a,b)`), active-curve trace/table/analyze + intersections,
+  graph settings (independent X/Y zoom, grid toggle, presets), Poisson/geometric
+  distributions + amortization helpers, CAS rational cancellation/more
+  derivative and integral forms/symbolic L’Hôpital limits
+- Memory reduction: 32-byte AST nodes, 96-node/256-byte ASTs, 4 list/matrix
+  slots, 256 CAS nodes (EvalContext ~50 KB; ValueWorkspace ~28 KB)
 Builds on: `docs/plans/scientific-calculator.md` and the shipped calculator commit
 `c027548a` / graph follow-up `8762a8d3`.
 

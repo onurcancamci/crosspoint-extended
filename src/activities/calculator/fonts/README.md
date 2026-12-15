@@ -1,8 +1,10 @@
 # Calculator fonts
 
 These headers are generated 1-bit monospaced cuts from NotoSansMono (SIL OFL
-1.1; notice in `licenses/fonts.txt`), subset to ASCII, Greek, and the math
-symbols the calculator uses. Sizes: 6 regular, 8 regular/bold, 10 regular/bold.
+1.1; notice in `licenses/fonts.txt`), subset to ASCII, Greek, and the math/unit
+symbols the calculator uses (degree, micro sign, plus-minus, multiplication/
+division, prime, ohm sign, arrows, radical, infinity, logical and/or/not,
+relations). Sizes: 6 regular, 8 regular/bold, 10 regular/bold.
 
 Regenerate with:
 

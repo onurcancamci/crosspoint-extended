@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "CalcValue.h"
+
 namespace calc {
 
 enum class TokenKind : uint8_t {
@@ -20,6 +22,7 @@ enum class TokenKind : uint8_t {
   RParen,
   Comma,
   Semicolon,
+  Colon,
   LBrace,
   RBrace,
   LBracket,
@@ -30,16 +33,20 @@ enum class TokenKind : uint8_t {
   LessEqual,
   GreaterEqual,
   NotEqual,
+  ShiftLeft,
+  ShiftRight,
 };
 
 struct Token {
   TokenKind kind = TokenKind::End;
   int position = 0;
   double number = 0.0;
+  RationalNumber rational{0, 1};
+  bool exact = false;
   const char* name = nullptr;
   uint8_t nameLength = 0;
-  // Non-zero only for a single-letter variable (Unicode codepoint, including
-  // ASCII letters). Reserved names are carried through name/nameLength.
+  // Non-zero for a single-letter variable (Unicode codepoint, including
+  // ASCII letters and Greek letters).
   uint32_t symbol = 0;
 };
 

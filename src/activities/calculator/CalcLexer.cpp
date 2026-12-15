@@ -2,8 +2,9 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
-#include "CalcBuiltins.h"
+#include "CalcRational.h"
 
 namespace calc {
 namespace {
@@ -12,7 +13,18 @@ bool isDigit(const char c) { return c >= '0' && c <= '9'; }
 
 bool isAsciiLetter(const char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
+bool isIdentifierStart(const char c) { return isAsciiLetter(c) || c == '_'; }
+
+bool isIdentifierContinue(const char c) { return isAsciiLetter(c) || isDigit(c) || c == '_'; }
+
 bool isSpace(const char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
+int digitValue(const char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
 
 bool decodeUtf8(const char* text, const int length, const int pos, uint32_t& codepoint, int& bytes) {
   if (pos >= length) return false;
@@ -44,6 +56,69 @@ bool decodeUtf8(const char* text, const int length, const int pos, uint32_t& cod
 
 bool isGreekLetter(const uint32_t cp) { return (cp >= 0x0391 && cp <= 0x03A9) || (cp >= 0x03B1 && cp <= 0x03C9); }
 
+bool parseExactDecimal(const char* buffer, const int length, RationalNumber& out) {
+  int i = 0;
+  int digits = 0;
+  uint64_t numerator = 0;
+  bool sawDigit = false;
+  while (i < length && isDigit(buffer[i])) {
+    sawDigit = true;
+    if (numerator > (static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) - 9u) / 10u) return false;
+    numerator = numerator * 10u + static_cast<uint64_t>(buffer[i] - '0');
+    ++digits;
+    ++i;
+  }
+  int fractionalDigits = 0;
+  if (i < length && buffer[i] == '.') {
+    ++i;
+    while (i < length && isDigit(buffer[i])) {
+      sawDigit = true;
+      if (numerator > (static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) - 9u) / 10u) return false;
+      numerator = numerator * 10u + static_cast<uint64_t>(buffer[i] - '0');
+      ++digits;
+      ++fractionalDigits;
+      ++i;
+    }
+  }
+  if (!sawDigit) return false;
+  int exponent = 0;
+  if (i < length && (buffer[i] == 'e' || buffer[i] == 'E')) {
+    ++i;
+    bool negative = false;
+    if (i < length && (buffer[i] == '+' || buffer[i] == '-')) {
+      negative = buffer[i] == '-';
+      ++i;
+    }
+    int value = 0;
+    bool sawExp = false;
+    while (i < length && isDigit(buffer[i])) {
+      sawExp = true;
+      value = value * 10 + (buffer[i] - '0');
+      if (value > 400) return false;
+      ++i;
+    }
+    if (!sawExp) return false;
+    exponent = negative ? -value : value;
+  }
+  if (i != length) return false;
+  if (digits > 18) return false;
+  int scale = fractionalDigits - exponent;
+  int64_t denominator = 1;
+  while (scale > 0) {
+    if (denominator > std::numeric_limits<int64_t>::max() / 10) return false;
+    denominator *= 10;
+    --scale;
+  }
+  while (scale < 0) {
+    if (numerator > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) / 10u) return false;
+    numerator *= 10u;
+    ++scale;
+  }
+  bool overflow = false;
+  out = normalizeRational(static_cast<int64_t>(numerator), denominator, overflow);
+  return !overflow;
+}
+
 }  // namespace
 
 Token Lexer::next() {
@@ -56,6 +131,45 @@ Token Lexer::next() {
   }
 
   const char c = text_[pos_];
+
+  // Base-prefixed integer literals: 0x, 0b, 0o.
+  if (c == '0' && pos_ + 1 < length_) {
+    const char prefix = text_[pos_ + 1];
+    int base = 0;
+    if (prefix == 'x' || prefix == 'X') base = 16;
+    if (prefix == 'b' || prefix == 'B') base = 2;
+    if (prefix == 'o' || prefix == 'O') base = 8;
+    if (base != 0) {
+      int i = pos_ + 2;
+      uint64_t value = 0;
+      int count = 0;
+      bool overflow = false;
+      while (i < length_) {
+        const int digit = digitValue(text_[i]);
+        if (digit < 0 || digit >= base) break;
+        if (value > (static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) - static_cast<uint64_t>(digit)) /
+                        static_cast<uint64_t>(base)) {
+          overflow = true;
+        } else {
+          value = value * static_cast<uint64_t>(base) + static_cast<uint64_t>(digit);
+        }
+        ++count;
+        ++i;
+      }
+      if (count == 0) {
+        pos_ = i;
+        token.kind = TokenKind::Invalid;
+        return token;
+      }
+      token.kind = TokenKind::Number;
+      token.position = pos_;
+      token.number = static_cast<double>(value);
+      token.rational = RationalNumber{static_cast<int64_t>(value), 1};
+      token.exact = !overflow;
+      pos_ = i;
+      return token;
+    }
+  }
 
   // Number: digits, optional decimal point, optional scientific exponent.
   if (isDigit(c) || (c == '.' && pos_ + 1 < length_ && isDigit(text_[pos_ + 1]))) {
@@ -87,22 +201,28 @@ Token Lexer::next() {
     token.kind = TokenKind::Number;
     token.number = std::strtod(buffer, &end);
     token.position = start;
+    token.exact = parseExactDecimal(buffer, numberLength, token.rational);
+    if (!token.exact) token.rational = RationalNumber{0, 1};
     pos_ = i;
     return token;
   }
 
-  if (isAsciiLetter(c)) {
-    int matched = 0;
-    if (matchReservedIdentifier(text_ + pos_, length_ - pos_, matched)) {
-      token.kind = TokenKind::Identifier;
-      token.name = text_ + pos_;
-      token.nameLength = static_cast<uint8_t>(matched);
-      pos_ += matched;
+  if (isIdentifierStart(c)) {
+    const int start = pos_;
+    int i = pos_ + 1;
+    while (i < length_ && isIdentifierContinue(text_[i])) ++i;
+    const int nameLength = i - start;
+    if (nameLength > 31) {
+      pos_ = i;
+      token.kind = TokenKind::Invalid;
       return token;
     }
     token.kind = TokenKind::Identifier;
-    token.symbol = static_cast<uint32_t>(static_cast<unsigned char>(c));
-    ++pos_;
+    token.name = text_ + start;
+    token.nameLength = static_cast<uint8_t>(nameLength);
+    token.position = start;
+    if (nameLength == 1) token.symbol = static_cast<uint32_t>(static_cast<unsigned char>(c));
+    pos_ = i;
     return token;
   }
 
@@ -150,6 +270,11 @@ Token Lexer::next() {
         token.kind = TokenKind::Identifier;
         token.name = "inf";
         token.nameLength = 3;
+        return token;
+      case 0x221A:  // √
+        token.kind = TokenKind::Identifier;
+        token.name = "sqrt";
+        token.nameLength = 4;
         return token;
       default:
         if (isGreekLetter(cp)) {
@@ -202,6 +327,9 @@ Token Lexer::next() {
     case ';':
       token.kind = TokenKind::Semicolon;
       break;
+    case ':':
+      token.kind = TokenKind::Colon;
+      break;
     case '{':
       token.kind = TokenKind::LBrace;
       break;
@@ -221,6 +349,9 @@ Token Lexer::next() {
       if (pos_ < length_ && text_[pos_] == '=') {
         ++pos_;
         token.kind = TokenKind::LessEqual;
+      } else if (pos_ < length_ && text_[pos_] == '<') {
+        ++pos_;
+        token.kind = TokenKind::ShiftLeft;
       } else {
         token.kind = TokenKind::Less;
       }
@@ -229,6 +360,9 @@ Token Lexer::next() {
       if (pos_ < length_ && text_[pos_] == '=') {
         ++pos_;
         token.kind = TokenKind::GreaterEqual;
+      } else if (pos_ < length_ && text_[pos_] == '>') {
+        ++pos_;
+        token.kind = TokenKind::ShiftRight;
       } else {
         token.kind = TokenKind::Greater;
       }

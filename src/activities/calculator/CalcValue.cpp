@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "CalcRational.h"
+
 namespace calc {
 
 RationalNumber normalizeRational(int64_t numerator, int64_t denominator, bool& overflow) {
@@ -65,6 +67,18 @@ const char* errorText(const CalcError code) {
       return "NO UNIQUE SOLUTION";
     case CalcError::InvalidSystem:
       return "INVALID SYSTEM";
+    case CalcError::DimensionMismatch:
+      return "DIMENSION MISMATCH";
+    case CalcError::UnitMismatch:
+      return "UNIT MISMATCH";
+    case CalcError::NotInvertible:
+      return "NOT INVERTIBLE";
+    case CalcError::NotConverged:
+      return "NO CONVERGENCE";
+    case CalcError::InvalidArgument:
+      return "INVALID ARGUMENT";
+    case CalcError::LimitDoesNotExist:
+      return "NO LIMIT";
   }
   return "ERROR";
 }
@@ -98,9 +112,16 @@ int formatNumber(double value, char* out, const size_t size, const NumberFormatS
   if (digits < 1) digits = 1;
   if (digits > 17) digits = 17;
 
+  if (settings.base != NumberBase::Dec && std::isfinite(value) && std::floor(value) == value &&
+      std::fabs(value) <= 9007199254740992.0) {
+    return formatIntegerBase(static_cast<int64_t>(value), settings.base, settings.bitWidth, out, size);
+  }
+
   int written = 0;
   switch (settings.mode) {
     case NumberFormatMode::Auto:
+    case NumberFormatMode::Decimal:
+    case NumberFormatMode::Fraction:
       written = std::snprintf(out, size, "%.*g", digits, value);
       break;
     case NumberFormatMode::Fixed: {
@@ -149,6 +170,92 @@ int formatNumber(double value, char* out, const size_t size, const NumberFormatS
     return 1;
   }
   return written;
+}
+
+int formatRational(const RationalNumber& value, char* out, size_t size, const NumberFormatSettings& settings) {
+  if (out == nullptr || size == 0) return 0;
+  out[0] = '\0';
+  if (settings.mode == NumberFormatMode::Fraction && value.denominator != 0) {
+    if (value.denominator == 1) {
+      return std::snprintf(out, size, "%lld", static_cast<long long>(value.numerator));
+    }
+    return std::snprintf(out, size, "%lld/%lld", static_cast<long long>(value.numerator),
+                         static_cast<long long>(value.denominator));
+  }
+  if (value.denominator == 1 && settings.base != NumberBase::Dec) {
+    return formatIntegerBase(value.numerator, settings.base, settings.bitWidth, out, size);
+  }
+  if (value.denominator == 1 && settings.mode == NumberFormatMode::Decimal) {
+    return std::snprintf(out, size, "%lld", static_cast<long long>(value.numerator));
+  }
+  return formatNumber(rationalToDouble(value), out, size, settings);
+}
+
+int formatComplex(const ComplexNumber& value, char* out, size_t size, const NumberFormatSettings& settings) {
+  if (out == nullptr || size == 0) return 0;
+  out[0] = '\0';
+  if (value.imag == 0.0) return formatNumber(value.real, out, size, settings);
+  if (settings.complexPolar) {
+    const double magnitude = std::hypot(value.real, value.imag);
+    const double angle = std::atan2(value.imag, value.real);
+    char mag[40];
+    char arg[40];
+    if (formatNumber(magnitude, mag, sizeof(mag), settings) == 0) return 0;
+    if (formatNumber(angle, arg, sizeof(arg), settings) == 0) return 0;
+    return std::snprintf(out, size, "%s\xE2\x88\xA0%s", mag, arg);
+  }
+  char realText[40];
+  if (formatNumber(value.real, realText, sizeof(realText), settings) == 0) return 0;
+  char imagAbs[40];
+  if (formatNumber(std::fabs(value.imag), imagAbs, sizeof(imagAbs), settings) == 0) return 0;
+  const char* sign = value.imag < 0.0 ? "-" : "+";
+  const bool unitImag = std::fabs(value.imag) == 1.0;
+  if (unitImag) {
+    return std::snprintf(out, size, "%s%s i", realText, sign);
+  }
+  return std::snprintf(out, size, "%s%s%s i", realText, sign, imagAbs);
+}
+
+int formatIntegerBase(int64_t value, const NumberBase base, const uint8_t bitWidth, char* out, size_t size) {
+  if (out == nullptr || size == 0) return 0;
+  out[0] = '\0';
+  if (base == NumberBase::Dec) return std::snprintf(out, size, "%lld", static_cast<long long>(value));
+  const int width = bitWidth >= 64 ? 64 : 32;
+  uint64_t bits = 0;
+  if (width == 32) {
+    bits = static_cast<uint32_t>(static_cast<int64_t>(value));
+  } else {
+    bits = static_cast<uint64_t>(value);
+  }
+  switch (base) {
+    case NumberBase::Hex:
+      if (width == 32) return std::snprintf(out, size, "0x%llX", static_cast<unsigned long long>(bits));
+      return std::snprintf(out, size, "0x%llX", static_cast<unsigned long long>(bits));
+    case NumberBase::Bin: {
+      char buffer[80];
+      int used = 0;
+      buffer[used++] = '0';
+      buffer[used++] = 'b';
+      bool started = false;
+      for (int bit = width - 1; bit >= 0; --bit) {
+        const bool set = ((bits >> bit) & 1u) != 0u;
+        if (set) started = true;
+        if (started || bit == 0) buffer[used++] = set ? '1' : '0';
+      }
+      if (static_cast<size_t>(used + 1) > size) {
+        out[0] = '\0';
+        return 0;
+      }
+      std::memcpy(out, buffer, static_cast<size_t>(used));
+      out[used] = '\0';
+      return used;
+    }
+    case NumberBase::Oct:
+      return std::snprintf(out, size, "0o%llo", static_cast<unsigned long long>(bits));
+    case NumberBase::Dec:
+      break;
+  }
+  return std::snprintf(out, size, "%lld", static_cast<long long>(value));
 }
 
 }  // namespace calc

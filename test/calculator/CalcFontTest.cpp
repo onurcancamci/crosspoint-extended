@@ -11,6 +11,7 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #endif
 #include "fonts/calc_10_bold.h"
+#include "fonts/calc_10_regular.h"
 #include "fonts/calc_6_regular.h"
 #include "fonts/calc_8_bold.h"
 #include "fonts/calc_8_regular.h"
@@ -107,6 +108,18 @@ TEST(CalcFonts, EveryKeyLabelFitsItsCell) {
         }
         EXPECT_TRUE(fits) << "inner tab label '" << def.label << "' does not fit page " << pageIndex;
       }
+    }
+  }
+}
+
+TEST(CalcFonts, UnitAndParseSymbolsAreCovered) {
+  const EpdFontData* fonts[] = {&calc_6_regular, &calc_8_regular, &calc_8_bold, &calc_10_regular, &calc_10_bold};
+  const uint32_t required[] = {0x00AC, 0x00B0, 0x00B5, 0x00B1, 0x00D7, 0x00F7, 0x03A9, 0x03BC, 0x2032, 0x2126,
+                               0x2190, 0x2192, 0x221A, 0x221E, 0x2227, 0x2228, 0x2260, 0x2264, 0x2265};
+  for (const EpdFontData* font : fonts) {
+    for (const uint32_t cp : required) {
+      const EpdGlyph* glyph = nullptr;
+      EXPECT_TRUE(glyphFor(*font, cp, glyph)) << "missing glyph U+" << std::hex << cp;
     }
   }
 }

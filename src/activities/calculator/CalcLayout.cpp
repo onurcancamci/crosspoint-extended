@@ -51,12 +51,13 @@ CalcLayout makeLayout(const int width, const int height) {
       CalcRect{margin, 436, static_cast<int16_t>(width - 2 * margin), static_cast<int16_t>(height - 10 - 436)};
   layout.keypad = layout.keypadNoInner;
 
-  // Graph screen.
-  layout.graphPlot = CalcRect{margin, 60, static_cast<int16_t>(width - 2 * margin), 560};
+  // Graph screen: plot, status, window summary, 12 analysis control cells.
+  layout.graphPlot = CalcRect{margin, 60, static_cast<int16_t>(width - 2 * margin), 420};
   layout.graphLegend = CalcRect{18, 68, 206, 44};
-  layout.graphWindow = CalcRect{margin, 628, static_cast<int16_t>(width - 2 * margin), 40};
+  layout.graphStatus = CalcRect{margin, 488, static_cast<int16_t>(width - 2 * margin), 36};
+  layout.graphWindow = CalcRect{margin, 532, static_cast<int16_t>(width - 2 * margin), 40};
   layout.graphControls =
-      CalcRect{margin, 676, static_cast<int16_t>(width - 2 * margin), static_cast<int16_t>(height - 10 - 676)};
+      CalcRect{margin, 580, static_cast<int16_t>(width - 2 * margin), static_cast<int16_t>(height - 10 - 580)};
 
   // History screen uses five fixed rows in the current mockup.
   layout.historyList = CalcRect{margin, 64, static_cast<int16_t>(width - 2 * margin), 576};
@@ -153,12 +154,12 @@ int arrowAt(const CalcLayout& layout, const int x, const int y) {
 }
 
 CalcRect graphControlRect(const CalcLayout& layout, const int index) {
-  if (index < 0 || index >= 8) return CalcRect{};
-  return splitCell(layout.graphControls, 4, 2, 6, index % 4, index / 4);
+  if (index < 0 || index >= 16) return CalcRect{};
+  return splitCell(layout.graphControls, 4, 4, 6, index % 4, index / 4);
 }
 
 int graphControlAt(const CalcLayout& layout, const int x, const int y) {
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < 16; ++i) {
     if (contains(graphControlRect(layout, i), x, y)) return i;
   }
   return -1;

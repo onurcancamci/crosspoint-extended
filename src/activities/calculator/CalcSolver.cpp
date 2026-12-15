@@ -1,6 +1,11 @@
 #include "CalcSolver.h"
 
 #include <cmath>
+#include <cstring>
+
+#include "CalcComplex.h"
+#include "CalcEval.h"
+#include "CalcMatrix.h"
 
 namespace calc {
 namespace {
@@ -10,343 +15,548 @@ constexpr double kZeroTolerance = 1e-9;
 constexpr double kRootTolerance = 1e-6;
 constexpr double kDefaultLo = -10.0;
 constexpr double kDefaultHi = 10.0;
+constexpr int kMaxPolynomialDegree = 16;
 
 enum class SampleStatus : uint8_t { Ok = 0, Undefined, Fatal };
 
-bool evaluateAt(const Ast& ast, const uint8_t nodeIndex, EvalContext& context, const uint32_t symbol, const double x,
-                double& out, ErrorInfo& error, SampleStatus& status) {
-  int slot = -1;
-  for (int i = 0; i < context.variableCount; ++i) {
-    if (context.variables[i].symbol == symbol) {
-      slot = i;
-      break;
-    }
-  }
-  bool added = false;
-  double saved = 0.0;
-  if (slot < 0) {
-    if (context.variableCount >= kMaxVariables) {
-      error = ErrorInfo{CalcError::TooManyVariables, -1};
-      status = SampleStatus::Fatal;
-      return false;
-    }
-    slot = context.variableCount++;
-    context.variables[slot].symbol = symbol;
-    context.variables[slot].value = 0.0;
-    added = true;
-  } else {
-    saved = context.variables[slot].value;
-  }
-  context.variables[slot].value = x;
+struct VarKey {
+  uint32_t symbol = 0;
+  char name[kMaxNameLength + 1] = {};
+  uint8_t nameLength = 0;
+};
 
+bool varKeyFromNode(const Ast& ast, const uint8_t nodeIndex, VarKey& out) {
+  if (nodeIndex >= ast.count || ast.nodes[nodeIndex].kind != NodeKind::Variable) return false;
+  const Node& node = ast.nodes[nodeIndex];
+  out = VarKey{};
+  out.symbol = node.symbol;
+  out.nameLength = node.nameLength;
+  if (node.nameLength > 0) {
+    const char* name = astName(ast, node.nameOffset, node.nameLength);
+    if (name == nullptr) return false;
+    std::memcpy(out.name, name, node.nameLength);
+    out.name[node.nameLength] = '\0';
+  }
+  return out.symbol != 0 || out.nameLength > 0;
+}
+
+bool varKeyEquals(const VarKey& a, const VarKey& b) {
+  if (a.nameLength > 0 && b.nameLength > 0) {
+    return a.nameLength == b.nameLength && std::memcmp(a.name, b.name, a.nameLength) == 0;
+  }
+  return a.symbol != 0 && a.symbol == b.symbol;
+}
+
+bool varKeyLess(const VarKey& a, const VarKey& b) {
+  if (a.nameLength > 0 && b.nameLength > 0) {
+    const int length = a.nameLength < b.nameLength ? a.nameLength : b.nameLength;
+    const int cmp = std::memcmp(a.name, b.name, static_cast<size_t>(length));
+    if (cmp != 0) return cmp < 0;
+    return a.nameLength < b.nameLength;
+  }
+  return a.symbol < b.symbol;
+}
+
+struct Binding {
+  int slot = -1;
+  bool added = false;
+  Value saved;
+};
+
+void bindVar(EvalContext& context, const VarKey& key, const Value& value, Binding& binding, bool& ok) {
+  ok = true;
+  Variable* existing = context.findVariable(key.nameLength > 0 ? key.name : nullptr, key.nameLength, key.symbol);
+  if (existing != nullptr) {
+    binding.slot = static_cast<int>(existing - context.variables);
+    binding.added = false;
+    binding.saved = existing->value;
+    existing->value = value;
+    return;
+  }
+  if (context.variableCount >= kMaxVariables) {
+    ok = false;
+    return;
+  }
+  binding.slot = context.variableCount;
+  binding.added = true;
+  Variable& variable = context.variables[context.variableCount++];
+  variable = Variable{};
+  variable.symbol = key.symbol;
+  if (key.nameLength > 0) {
+    std::memcpy(variable.name, key.name, key.nameLength);
+    variable.name[key.nameLength] = '\0';
+  }
+  variable.value = value;
+}
+
+void unbindVar(EvalContext& context, const Binding& binding) {
+  if (binding.slot < 0) return;
+  if (binding.added) {
+    if (binding.slot == context.variableCount - 1) --context.variableCount;
+  } else {
+    context.variables[binding.slot].value = binding.saved;
+  }
+}
+
+bool evaluateAtValue(const Ast& ast, const uint8_t nodeIndex, EvalContext& context, const VarKey& key, const double x,
+                     double& out, ErrorInfo& error, SampleStatus& status) {
+  Binding binding;
+  bool bound = false;
+  bindVar(context, key, Value::real(x), binding, bound);
+  if (!bound) {
+    error = ErrorInfo{CalcError::TooManyVariables, -1};
+    status = SampleStatus::Fatal;
+    return false;
+  }
   ErrorInfo localError;
   bool ok = false;
   const Node& node = ast.nodes[nodeIndex];
   if (node.kind == NodeKind::Relation) {
     if (node.op != static_cast<uint8_t>(RelationOp::Equal)) {
-      localError = ErrorInfo{CalcError::RelationNotAllowed, node.position};
-      ok = false;
-    } else {
-      double lhs = 0.0;
-      double rhs = 0.0;
-      if (evaluateNode(ast, node.a, context, lhs, localError) && evaluateNode(ast, node.b, context, rhs, localError)) {
-        out = lhs - rhs;
-        ok = true;
-      }
-    }
-  } else {
-    ok = evaluateNode(ast, nodeIndex, context, out, localError);
-  }
-
-  if (added) {
-    --context.variableCount;
-  } else {
-    context.variables[slot].value = saved;
-  }
-  if (!ok) {
-    error = localError;
-    if (localError.code == CalcError::Domain || localError.code == CalcError::DivisionByZero ||
-        localError.code == CalcError::Overflow) {
-      status = SampleStatus::Undefined;
-    } else {
       status = SampleStatus::Fatal;
+      error = ErrorInfo{CalcError::RelationNotAllowed, node.position};
+      unbindVar(context, binding);
+      return false;
     }
-    return false;
-  }
-  status = SampleStatus::Ok;
-  return true;
-}
-
-void addRoot(double* roots, int& count, const double candidate) {
-  if (count >= kMaxSolveRoots) return;
-  for (int i = 0; i < count; ++i) {
-    if (std::fabs(roots[i] - candidate) <= kRootTolerance) return;
-  }
-  roots[count++] = candidate;
-}
-
-void sortRoots(double* roots, const int count) {
-  for (int i = 1; i < count; ++i) {
-    const double value = roots[i];
-    int j = i - 1;
-    while (j >= 0 && roots[j] > value) {
-      roots[j + 1] = roots[j];
-      --j;
-    }
-    roots[j + 1] = value;
-  }
-}
-
-void collectVariables(const Ast& ast, const uint8_t nodeIndex, uint32_t* symbols, int& count, bool& overflow) {
-  if (nodeIndex >= ast.count || overflow) return;
-  const Node& node = ast.nodes[nodeIndex];
-  switch (node.kind) {
-    case NodeKind::Number:
-    case NodeKind::Constant:
-      return;
-    case NodeKind::Variable: {
-      for (int i = 0; i < count; ++i) {
-        if (symbols[i] == node.symbol) return;
-      }
-      if (count >= kMaxLinearUnknowns) {
-        overflow = true;
-        return;
-      }
-      symbols[count++] = node.symbol;
-      return;
-    }
-    case NodeKind::Unary:
-      collectVariables(ast, node.a, symbols, count, overflow);
-      return;
-    case NodeKind::Binary:
-    case NodeKind::Relation:
-      collectVariables(ast, node.a, symbols, count, overflow);
-      collectVariables(ast, node.b, symbols, count, overflow);
-      return;
-    case NodeKind::Call:
-      for (uint8_t arg = node.a; arg != kNoNode; arg = ast.nodes[arg].next) {
-        collectVariables(ast, arg, symbols, count, overflow);
-      }
-      return;
-  }
-}
-
-void restoreSystemVariables(EvalContext& context, const int* slots, const double* saved, const bool* added,
-                            const int count) {
-  for (int i = count - 1; i >= 0; --i) {
-    if (added[i]) {
-      --context.variableCount;
-    } else {
-      context.variables[slots[i]].value = saved[i];
-    }
-  }
-}
-
-bool evaluateSystemEquation(const Ast& ast, const uint8_t nodeIndex, EvalContext& context, const uint32_t* symbols,
-                            const double* values, const int symbolCount, double& out, ErrorInfo& error) {
-  error = ErrorInfo{};
-  int slots[kMaxLinearUnknowns] = {};
-  double saved[kMaxLinearUnknowns] = {};
-  bool added[kMaxLinearUnknowns] = {};
-  int prepared = 0;
-  for (int i = 0; i < symbolCount; ++i) {
-    int slot = -1;
-    for (int j = 0; j < context.variableCount; ++j) {
-      if (context.variables[j].symbol == symbols[i]) {
-        slot = j;
-        break;
-      }
-    }
-    if (slot < 0) {
-      if (context.variableCount >= kMaxVariables) {
-        error = ErrorInfo{CalcError::TooManyVariables, -1};
-        restoreSystemVariables(context, slots, saved, added, prepared);
-        return false;
-      }
-      slot = context.variableCount++;
-      context.variables[slot].symbol = symbols[i];
-      context.variables[slot].value = 0.0;
-      added[i] = true;
-    } else {
-      saved[i] = context.variables[slot].value;
-      added[i] = false;
-    }
-    slots[i] = slot;
-    context.variables[slot].value = values[i];
-    ++prepared;
-  }
-
-  ErrorInfo localError;
-  bool ok = false;
-  const Node& node = ast.nodes[nodeIndex];
-  if (node.kind != NodeKind::Relation || node.op != static_cast<uint8_t>(RelationOp::Equal)) {
-    localError = ErrorInfo{CalcError::InvalidSystem, node.position};
-  } else {
     double lhs = 0.0;
     double rhs = 0.0;
     if (evaluateNode(ast, node.a, context, lhs, localError) && evaluateNode(ast, node.b, context, rhs, localError)) {
       out = lhs - rhs;
       ok = true;
     }
+  } else {
+    ok = evaluateNode(ast, nodeIndex, context, out, localError);
   }
-  restoreSystemVariables(context, slots, saved, added, prepared);
+  unbindVar(context, binding);
   if (!ok) {
     error = localError;
+    status = (localError.code == CalcError::Domain || localError.code == CalcError::DivisionByZero ||
+              localError.code == CalcError::Overflow)
+                 ? SampleStatus::Undefined
+                 : SampleStatus::Fatal;
     return false;
   }
+  if (!std::isfinite(out)) {
+    status = SampleStatus::Undefined;
+    error = ErrorInfo{CalcError::Domain, node.position};
+    return false;
+  }
+  status = SampleStatus::Ok;
   return true;
 }
 
-bool solveLinearSystem(const Ast& ast, const uint8_t* args, const int equationCount, EvalContext& context,
-                       EngineResult& result) {
-  if (equationCount < 2 || equationCount > kMaxLinearUnknowns) {
-    result.error = ErrorInfo{CalcError::InvalidSystem, ast.nodes[args[0]].position};
-    return false;
+bool evaluateAt(const Ast& ast, const uint8_t nodeIndex, EvalContext& context, const VarKey& key, const double x,
+                double& out, ErrorInfo& error, SampleStatus& status) {
+  return evaluateAtValue(ast, nodeIndex, context, key, x, out, error, status);
+}
+
+void addRealRoot(EngineResult& result, const double candidate) {
+  if (!std::isfinite(candidate)) return;
+  if (result.rootCount >= kMaxSolveRoots) return;
+  for (int i = 0; i < result.rootCount; ++i) {
+    if (std::fabs(result.roots[i] - candidate) <= kRootTolerance * (1.0 + std::fabs(candidate))) return;
   }
-  uint32_t symbols[kMaxLinearUnknowns] = {};
-  int symbolCount = 0;
-  bool overflow = false;
-  for (int i = 0; i < equationCount; ++i) {
-    const Node& node = ast.nodes[args[i]];
-    if (node.kind != NodeKind::Relation || node.op != static_cast<uint8_t>(RelationOp::Equal)) {
-      result.error = ErrorInfo{CalcError::InvalidSystem, node.position};
-      return false;
+  result.roots[result.rootCount++] = candidate;
+}
+
+void addComplexRoot(EngineResult& result, const ComplexNumber& candidate) {
+  if (!std::isfinite(candidate.real) || !std::isfinite(candidate.imag)) return;
+  if (std::fabs(candidate.imag) <= 1e-7 * (1.0 + std::fabs(candidate.real))) {
+    addRealRoot(result, candidate.real);
+    return;
+  }
+  if (result.complexRootCount >= kMaxSolveRoots) return;
+  for (int i = 0; i < result.complexRootCount; ++i) {
+    if (std::fabs(result.complexRoots[i].real - candidate.real) <= kRootTolerance &&
+        std::fabs(result.complexRoots[i].imag - candidate.imag) <= kRootTolerance) {
+      return;
     }
-    collectVariables(ast, node.a, symbols, symbolCount, overflow);
-    collectVariables(ast, node.b, symbols, symbolCount, overflow);
   }
-  if (overflow || symbolCount != equationCount) {
-    result.error = ErrorInfo{CalcError::InvalidSystem, ast.nodes[args[0]].position};
-    return false;
-  }
-  for (int i = 1; i < symbolCount; ++i) {
-    const uint32_t value = symbols[i];
+  result.complexRoots[result.complexRootCount++] = candidate;
+}
+
+void sortRoots(EngineResult& result) {
+  for (int i = 1; i < result.rootCount; ++i) {
+    const double value = result.roots[i];
     int j = i - 1;
-    while (j >= 0 && symbols[j] > value) {
-      symbols[j + 1] = symbols[j];
+    while (j >= 0 && result.roots[j] > value) {
+      result.roots[j + 1] = result.roots[j];
       --j;
     }
-    symbols[j + 1] = value;
+    result.roots[j + 1] = value;
   }
+}
 
-  double values[kMaxLinearUnknowns] = {};
-  for (int row = 0; row < equationCount; ++row) {
-    for (int j = 0; j < symbolCount; ++j) values[j] = 0.0;
-    double constant = 0.0;
-    ErrorInfo error;
-    if (!evaluateSystemEquation(ast, args[row], context, symbols, values, symbolCount, constant, error)) {
-      result.error = error;
+bool nodeContainsVariable(const Ast& ast, const uint8_t nodeIndex, const VarKey& key, int depth = 0) {
+  if (nodeIndex >= ast.count || depth > kMaxParseDepth) return false;
+  const Node& node = ast.nodes[nodeIndex];
+  switch (node.kind) {
+    case NodeKind::Number:
+    case NodeKind::Constant:
+    case NodeKind::List:
+    case NodeKind::Matrix:
       return false;
+    case NodeKind::Variable: {
+      VarKey nodeKey;
+      return varKeyFromNode(ast, nodeIndex, nodeKey) && varKeyEquals(nodeKey, key);
     }
-    for (int col = 0; col < symbolCount; ++col) {
-      for (int j = 0; j < symbolCount; ++j) values[j] = 0.0;
-      values[col] = 1.0;
-      double atUnit = 0.0;
-      if (!evaluateSystemEquation(ast, args[row], context, symbols, values, symbolCount, atUnit, error)) {
-        result.error = error;
-        return false;
+    case NodeKind::Unary:
+    case NodeKind::Convert:
+      return nodeContainsVariable(ast, node.a, key, depth + 1) ||
+             (node.kind == NodeKind::Convert && nodeContainsVariable(ast, node.b, key, depth + 1));
+    case NodeKind::Binary:
+    case NodeKind::Relation:
+      return nodeContainsVariable(ast, node.a, key, depth + 1) || nodeContainsVariable(ast, node.b, key, depth + 1);
+    case NodeKind::Call:
+    case NodeKind::UserCall:
+      for (uint8_t arg = node.a; arg != kNoNode; arg = ast.nodes[arg].next) {
+        if (nodeContainsVariable(ast, arg, key, depth + 1)) return true;
       }
-      result.linearWork[row][col] = atUnit - constant;
-    }
-    result.linearWork[row][symbolCount] = -constant;
-
-    for (int pass = 0; pass < 2; ++pass) {
-      for (int j = 0; j < symbolCount; ++j) {
-        values[j] = pass == 0 ? 1.0 + 0.25 * j : ((j % 2 == 0 ? 1.0 : -1.0) * (1.25 + 0.1 * j));
-      }
-      double actual = 0.0;
-      if (!evaluateSystemEquation(ast, args[row], context, symbols, values, symbolCount, actual, error)) {
-        result.error = error;
-        return false;
-      }
-      double predicted = constant;
-      double scale = 1.0 + std::fabs(constant);
-      for (int j = 0; j < symbolCount; ++j) {
-        const double term = result.linearWork[row][j] * values[j];
-        predicted += term;
-        scale += std::fabs(term);
-      }
-      if (!std::isfinite(actual) || !std::isfinite(predicted) || std::fabs(actual - predicted) > 1e-6 * scale) {
-        result.error = ErrorInfo{CalcError::NotLinear, ast.nodes[args[row]].position};
-        return false;
-      }
-    }
-  }
-
-  double maxCoefficient = 0.0;
-  for (int row = 0; row < equationCount; ++row) {
-    for (int col = 0; col < symbolCount; ++col) {
-      const double magnitude = std::fabs(result.linearWork[row][col]);
-      if (magnitude > maxCoefficient) maxCoefficient = magnitude;
-    }
-  }
-  if (maxCoefficient == 0.0) {
-    result.error = ErrorInfo{CalcError::SingularSystem, ast.nodes[args[0]].position};
-    return false;
-  }
-
-  for (int col = 0; col < symbolCount; ++col) {
-    int pivot = col;
-    double best = std::fabs(result.linearWork[col][col]);
-    for (int row = col + 1; row < equationCount; ++row) {
-      const double magnitude = std::fabs(result.linearWork[row][col]);
-      if (magnitude > best) {
-        best = magnitude;
-        pivot = row;
-      }
-    }
-    if (best <= 1e-12 * maxCoefficient) {
-      result.error = ErrorInfo{CalcError::SingularSystem, ast.nodes[args[0]].position};
       return false;
-    }
-    if (pivot != col) {
-      for (int k = col; k <= symbolCount; ++k) {
-        const double temp = result.linearWork[col][k];
-        result.linearWork[col][k] = result.linearWork[pivot][k];
-        result.linearWork[pivot][k] = temp;
-      }
-    }
-    for (int row = col + 1; row < equationCount; ++row) {
-      const double factor = result.linearWork[row][col] / result.linearWork[col][col];
-      if (factor == 0.0) continue;
-      for (int k = col; k <= symbolCount; ++k) {
-        result.linearWork[row][k] -= factor * result.linearWork[col][k];
-      }
-      result.linearWork[row][col] = 0.0;
-    }
   }
+  return false;
+}
 
-  double solution[kMaxLinearUnknowns] = {};
-  for (int row = symbolCount - 1; row >= 0; --row) {
-    double sum = result.linearWork[row][symbolCount];
-    for (int col = row + 1; col < symbolCount; ++col) {
-      sum -= result.linearWork[row][col] * solution[col];
-    }
-    const double pivot = result.linearWork[row][row];
-    if (std::fabs(pivot) <= 1e-14 || !std::isfinite(pivot)) {
-      result.error = ErrorInfo{CalcError::SingularSystem, ast.nodes[args[0]].position};
-      return false;
-    }
-    solution[row] = sum / pivot;
-    if (!std::isfinite(solution[row])) {
-      result.error = ErrorInfo{CalcError::Overflow, ast.nodes[args[0]].position};
-      return false;
-    }
-  }
+struct Poly {
+  int degree = 0;
+  double coeff[kMaxPolynomialDegree + 1] = {};
+};
 
-  result.rootCount = symbolCount;
-  result.rootVariableCount = symbolCount;
-  for (int i = 0; i < symbolCount; ++i) {
-    result.rootVariables[i] = symbols[i];
-    result.roots[i] = solution[i];
+Poly polyConstant(const double value) {
+  Poly p;
+  p.degree = 0;
+  p.coeff[0] = value;
+  return p;
+}
+
+void trimPoly(Poly& p) {
+  while (p.degree > 0 && std::fabs(p.coeff[p.degree]) <= 1e-13) --p.degree;
+  if (p.degree == 0 && std::fabs(p.coeff[0]) <= 1e-13) p.coeff[0] = 0.0;
+}
+
+bool polyAdd(const Poly& a, const Poly& b, Poly& out, const double sign = 1.0) {
+  Poly result;
+  result.degree = a.degree > b.degree ? a.degree : b.degree;
+  if (result.degree > kMaxPolynomialDegree) return false;
+  for (int i = 0; i <= result.degree; ++i) {
+    const double av = i <= a.degree ? a.coeff[i] : 0.0;
+    const double bv = i <= b.degree ? b.coeff[i] : 0.0;
+    result.coeff[i] = av + sign * bv;
   }
-  result.solveLo = 0.0;
-  result.solveHi = 0.0;
-  result.ok = true;
+  trimPoly(result);
+  out = result;
   return true;
 }
 
-bool bisect(const Ast& ast, const uint8_t exprNode, EvalContext& context, const uint32_t symbol, double a, double b,
+bool polyMul(const Poly& a, const Poly& b, Poly& out) {
+  Poly result;
+  result.degree = a.degree + b.degree;
+  if (result.degree > kMaxPolynomialDegree) return false;
+  for (int i = 0; i <= a.degree; ++i) {
+    for (int j = 0; j <= b.degree; ++j) result.coeff[i + j] += a.coeff[i] * b.coeff[j];
+  }
+  trimPoly(result);
+  out = result;
+  return true;
+}
+
+bool polyPow(const Poly& base, const int64_t exponent, Poly& out) {
+  if (exponent < 0 || exponent > kMaxPolynomialDegree) return false;
+  Poly result = polyConstant(1.0);
+  Poly factor = base;
+  int64_t power = exponent;
+  while (power > 0) {
+    if ((power & 1) != 0) {
+      if (!polyMul(result, factor, result)) return false;
+    }
+    power >>= 1;
+    if (power > 0 && !polyMul(factor, factor, factor)) return false;
+  }
+  out = result;
+  return true;
+}
+
+bool extractPolynomial(const Ast& ast, const uint8_t nodeIndex, const VarKey& key, EvalContext& context, Poly& out,
+                       ErrorInfo& error, const int depth = 0) {
+  if (nodeIndex >= ast.count || depth > kMaxParseDepth) {
+    error = ErrorInfo{CalcError::TooComplex, 0};
+    return false;
+  }
+  const Node& node = ast.nodes[nodeIndex];
+  if (!nodeContainsVariable(ast, nodeIndex, key)) {
+    double value = 0.0;
+    if (!evaluateNode(ast, nodeIndex, context, value, error)) return false;
+    if (!std::isfinite(value)) {
+      error = ErrorInfo{CalcError::Domain, node.position};
+      return false;
+    }
+    out = polyConstant(value);
+    return true;
+  }
+  switch (node.kind) {
+    case NodeKind::Variable: {
+      VarKey nodeKey;
+      if (varKeyFromNode(ast, nodeIndex, nodeKey) && varKeyEquals(nodeKey, key)) {
+        out = Poly{};
+        out.degree = 1;
+        out.coeff[0] = 0.0;
+        out.coeff[1] = 1.0;
+        return true;
+      }
+      error = ErrorInfo{CalcError::Unsupported, node.position};
+      return false;
+    }
+    case NodeKind::Unary: {
+      if (node.op != static_cast<uint8_t>(UnaryOp::Negate)) {
+        error = ErrorInfo{CalcError::Unsupported, node.position};
+        return false;
+      }
+      Poly child;
+      if (!extractPolynomial(ast, node.a, key, context, child, error, depth + 1)) return false;
+      out = child;
+      for (int i = 0; i <= out.degree; ++i) out.coeff[i] = -out.coeff[i];
+      return true;
+    }
+    case NodeKind::Binary: {
+      Poly left;
+      Poly right;
+      if (!extractPolynomial(ast, node.a, key, context, left, error, depth + 1) ||
+          !extractPolynomial(ast, node.b, key, context, right, error, depth + 1)) {
+        return false;
+      }
+      switch (static_cast<BinaryOp>(node.op)) {
+        case BinaryOp::Add:
+          return polyAdd(left, right, out, 1.0);
+        case BinaryOp::Subtract:
+          return polyAdd(left, right, out, -1.0);
+        case BinaryOp::Multiply:
+          if (!polyMul(left, right, out)) {
+            error = ErrorInfo{CalcError::TooComplex, node.position};
+            return false;
+          }
+          return true;
+        case BinaryOp::Divide: {
+          trimPoly(right);
+          if (right.degree != 0 || right.coeff[0] == 0.0) {
+            error = ErrorInfo{CalcError::Unsupported, node.position};
+            return false;
+          }
+          out = left;
+          for (int i = 0; i <= out.degree; ++i) out.coeff[i] /= right.coeff[0];
+          return true;
+        }
+        case BinaryOp::Power: {
+          trimPoly(right);
+          if (right.degree != 0) {
+            error = ErrorInfo{CalcError::Unsupported, node.position};
+            return false;
+          }
+          const double exponent = right.coeff[0];
+          if (std::floor(exponent) != exponent || exponent < 0.0 || exponent > kMaxPolynomialDegree) {
+            error = ErrorInfo{CalcError::Unsupported, node.position};
+            return false;
+          }
+          if (!polyPow(left, static_cast<int64_t>(exponent), out)) {
+            error = ErrorInfo{CalcError::TooComplex, node.position};
+            return false;
+          }
+          return true;
+        }
+        default:
+          error = ErrorInfo{CalcError::Unsupported, node.position};
+          return false;
+      }
+    }
+    case NodeKind::Relation:
+      if (node.op != static_cast<uint8_t>(RelationOp::Equal)) {
+        error = ErrorInfo{CalcError::RelationNotAllowed, node.position};
+        return false;
+      }
+      {
+        Poly left;
+        Poly right;
+        if (!extractPolynomial(ast, node.a, key, context, left, error, depth + 1) ||
+            !extractPolynomial(ast, node.b, key, context, right, error, depth + 1)) {
+          return false;
+        }
+        return polyAdd(left, right, out, -1.0);
+      }
+    default:
+      error = ErrorInfo{CalcError::Unsupported, node.position};
+      return false;
+  }
+}
+
+double polyEvaluate(const Poly& poly, const double x) {
+  double value = 0.0;
+  for (int i = poly.degree; i >= 0; --i) value = value * x + poly.coeff[i];
+  return value;
+}
+
+bool integerValueClose(const double value, int64_t& out) {
+  if (!std::isfinite(value)) return false;
+  if (std::fabs(value) > 1e12) return false;
+  const double rounded = std::round(value);
+  if (std::fabs(value - rounded) > 1e-8 * (1.0 + std::fabs(rounded))) return false;
+  out = static_cast<int64_t>(rounded);
+  return true;
+}
+
+void factorDivisors(const int64_t n, int64_t* out, int& count, const int capacity) {
+  count = 0;
+  if (n == 0) return;
+  const int64_t absN = n < 0 ? -n : n;
+  for (int64_t d = 1; d * d <= absN && count < capacity - 1; ++d) {
+    if ((absN % d) != 0) continue;
+    out[count++] = d;
+    if (d != absN / d && count < capacity) out[count++] = absN / d;
+  }
+}
+
+void addPolynomialRoots(const Poly& polynomial, EngineResult& result);
+
+bool deflatePolynomial(const Poly& poly, const double root, Poly& out) {
+  if (poly.degree <= 0) return false;
+  out = Poly{};
+  out.degree = poly.degree - 1;
+  double carry = poly.coeff[poly.degree];
+  out.coeff[poly.degree - 1] = carry;
+  for (int i = poly.degree - 1; i >= 1; --i) {
+    carry = poly.coeff[i] + root * carry;
+    out.coeff[i - 1] = carry;
+  }
+  return true;
+}
+
+void durandKerner(const Poly& poly, EngineResult& result) {
+  const int degree = poly.degree;
+  if (degree <= 0) return;
+  const double lead = poly.coeff[degree];
+  if (std::fabs(lead) < 1e-15) return;
+  double monic[kMaxPolynomialDegree + 1] = {};
+  for (int i = 0; i <= degree; ++i) monic[i] = poly.coeff[i] / lead;
+  double radius = 1.0;
+  for (int i = 0; i < degree; ++i) {
+    const double magnitude = std::pow(std::fabs(monic[i]), 1.0 / static_cast<double>(degree - i));
+    if (magnitude > radius) radius = magnitude;
+  }
+  ComplexNumber roots[kMaxPolynomialDegree] = {};
+  for (int i = 0; i < degree; ++i) {
+    const double angle = 2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(degree) + 0.4;
+    roots[i] = ComplexNumber{radius * std::cos(angle), radius * std::sin(angle)};
+  }
+  for (int iteration = 0; iteration < 400; ++iteration) {
+    double maxDelta = 0.0;
+    for (int i = 0; i < degree; ++i) {
+      ComplexNumber value{monic[degree], 0.0};
+      for (int k = degree - 1; k >= 0; --k) {
+        value = complexAdd(complexMul(value, roots[i]), ComplexNumber{monic[k], 0.0});
+      }
+      ComplexNumber denominator{1.0, 0.0};
+      for (int j = 0; j < degree; ++j) {
+        if (j == i) continue;
+        denominator = complexMul(denominator, complexSub(roots[i], roots[j]));
+      }
+      bool byZero = false;
+      const ComplexNumber quotient = complexDiv(value, denominator, byZero);
+      if (byZero) continue;
+      roots[i] = complexSub(roots[i], quotient);
+      const double delta = complexAbs(quotient);
+      if (delta > maxDelta) maxDelta = delta;
+    }
+    if (maxDelta < 1e-11) break;
+  }
+  for (int i = 0; i < degree; ++i) addComplexRoot(result, roots[i]);
+}
+
+void addPolynomialRoots(const Poly& input, EngineResult& result) {
+  Poly poly = input;
+  trimPoly(poly);
+  if (poly.degree <= 0) return;
+  if (poly.degree == 1) {
+    addRealRoot(result, -poly.coeff[0] / poly.coeff[1]);
+    return;
+  }
+  if (poly.degree == 2) {
+    const double a = poly.coeff[2];
+    const double b = poly.coeff[1];
+    const double c = poly.coeff[0];
+    const double discriminant = b * b - 4.0 * a * c;
+    if (discriminant >= 0.0) {
+      const double root = std::sqrt(discriminant);
+      const double q = -0.5 * (b + (b >= 0.0 ? root : -root));
+      if (q != 0.0) {
+        addRealRoot(result, q / a);
+        addRealRoot(result, c / q);
+      } else {
+        addRealRoot(result, 0.0);
+      }
+    } else {
+      const double real = -b / (2.0 * a);
+      const double imag = std::sqrt(-discriminant) / (2.0 * a);
+      addComplexRoot(result, ComplexNumber{real, imag});
+      addComplexRoot(result, ComplexNumber{real, -imag});
+    }
+    return;
+  }
+  // Rational root search for the integer-scaled polynomial.
+  Poly work = poly;
+  for (int pass = 0; pass < kMaxPolynomialDegree && work.degree > 2; ++pass) {
+    double scale = 1.0;
+    bool allInteger = false;
+    int64_t ints[kMaxPolynomialDegree + 1] = {};
+    for (int attempt = 1; attempt <= 5; ++attempt) {
+      bool ok = true;
+      for (int i = 0; i <= work.degree; ++i) {
+        if (!integerValueClose(work.coeff[i] * scale, ints[i])) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        allInteger = true;
+        break;
+      }
+      scale *= 10.0;
+    }
+    if (!allInteger) break;
+    int64_t pDivisors[128] = {};
+    int64_t qDivisors[128] = {};
+    int pCount = 0;
+    int qCount = 0;
+    factorDivisors(ints[0], pDivisors, pCount, 128);
+    factorDivisors(ints[work.degree], qDivisors, qCount, 128);
+    bool found = false;
+    double foundRoot = 0.0;
+    for (int pi = 0; pi < pCount && !found; ++pi) {
+      for (int qi = 0; qi < qCount && !found; ++qi) {
+        for (int signIndex = 0; signIndex < 2 && !found; ++signIndex) {
+          if (qDivisors[qi] == 0) continue;
+          const double candidate =
+              static_cast<double>(signIndex == 0 ? pDivisors[pi] : -pDivisors[pi]) / static_cast<double>(qDivisors[qi]);
+          if (std::fabs(polyEvaluate(work, candidate)) <= 1e-8 * (1.0 + std::fabs(candidate))) {
+            found = true;
+            foundRoot = candidate;
+          }
+        }
+      }
+    }
+    if (!found) break;
+    addRealRoot(result, foundRoot);
+    Poly reduced;
+    if (!deflatePolynomial(work, foundRoot, reduced)) break;
+    work = reduced;
+    trimPoly(work);
+  }
+  if (work.degree <= 0) return;
+  if (work.degree <= 2) {
+    addPolynomialRoots(work, result);
+    return;
+  }
+  durandKerner(work, result);
+}
+
+bool bisect(const Ast& ast, const uint8_t exprNode, EvalContext& context, const VarKey& key, double a, double b,
             double fa, double fb, double& root, ErrorInfo& error) {
   if (fa == 0.0) {
     root = a;
@@ -360,10 +570,7 @@ bool bisect(const Ast& ast, const uint8_t exprNode, EvalContext& context, const 
     const double mid = (a + b) * 0.5;
     double fm = 0.0;
     SampleStatus status = SampleStatus::Ok;
-    if (!evaluateAt(ast, exprNode, context, symbol, mid, fm, error, status)) {
-      if (status == SampleStatus::Undefined) return false;
-      return false;
-    }
+    if (!evaluateAt(ast, exprNode, context, key, mid, fm, error, status)) return false;
     if (std::fabs(fm) <= kZeroTolerance) {
       root = mid;
       return true;
@@ -384,6 +591,437 @@ bool bisect(const Ast& ast, const uint8_t exprNode, EvalContext& context, const 
   return true;
 }
 
+double goldenMinimizeAbs(const Ast& ast, const uint8_t exprNode, EvalContext& context, const VarKey& key, double a,
+                         double b, double& bestValue, ErrorInfo& error, bool& ok) {
+  const double phi = 0.6180339887498949;
+  double c = b - phi * (b - a);
+  double d = a + phi * (b - a);
+  double fc = 0.0;
+  double fd = 0.0;
+  SampleStatus status = SampleStatus::Ok;
+  ok = evaluateAt(ast, exprNode, context, key, c, fc, error, status) &&
+       evaluateAt(ast, exprNode, context, key, d, fd, error, status);
+  if (!ok) return 0.5 * (a + b);
+  fc = std::fabs(fc);
+  fd = std::fabs(fd);
+  for (int i = 0; i < 60; ++i) {
+    if (std::fabs(b - a) <= 1e-12 * (1.0 + std::fabs(a) + std::fabs(b))) break;
+    if (fc < fd) {
+      b = d;
+      d = c;
+      fd = fc;
+      c = b - phi * (b - a);
+      double value = 0.0;
+      ok = evaluateAt(ast, exprNode, context, key, c, value, error, status);
+      if (!ok) return 0.5 * (a + b);
+      fc = std::fabs(value);
+    } else {
+      a = c;
+      c = d;
+      fc = fd;
+      d = a + phi * (b - a);
+      double value = 0.0;
+      ok = evaluateAt(ast, exprNode, context, key, d, value, error, status);
+      if (!ok) return 0.5 * (a + b);
+      fd = std::fabs(value);
+    }
+  }
+  const double mid = 0.5 * (a + b);
+  double value = 0.0;
+  status = SampleStatus::Ok;
+  ok = evaluateAt(ast, exprNode, context, key, mid, value, error, status);
+  bestValue = ok ? std::fabs(value) : std::fabs(fc < fd ? fc : fd);
+  return mid;
+}
+
+void collectVariables(const Ast& ast, const uint8_t nodeIndex, VarKey* keys, int& count, bool& overflow,
+                      const int depth = 0) {
+  if (nodeIndex >= ast.count || overflow || depth > kMaxParseDepth) return;
+  const Node& node = ast.nodes[nodeIndex];
+  switch (node.kind) {
+    case NodeKind::Number:
+    case NodeKind::Constant:
+    case NodeKind::List:
+    case NodeKind::Matrix:
+      return;
+    case NodeKind::Variable: {
+      VarKey key;
+      if (!varKeyFromNode(ast, nodeIndex, key)) return;
+      for (int i = 0; i < count; ++i) {
+        if (varKeyEquals(keys[i], key)) return;
+      }
+      if (count >= kMaxLinearUnknowns) {
+        overflow = true;
+        return;
+      }
+      keys[count++] = key;
+      return;
+    }
+    case NodeKind::Unary:
+      collectVariables(ast, node.a, keys, count, overflow, depth + 1);
+      return;
+    case NodeKind::Convert:
+    case NodeKind::Binary:
+    case NodeKind::Relation:
+      collectVariables(ast, node.a, keys, count, overflow, depth + 1);
+      collectVariables(ast, node.b, keys, count, overflow, depth + 1);
+      return;
+    case NodeKind::Call:
+    case NodeKind::UserCall:
+      for (uint8_t arg = node.a; arg != kNoNode; arg = ast.nodes[arg].next) {
+        collectVariables(ast, arg, keys, count, overflow, depth + 1);
+      }
+      return;
+  }
+}
+
+bool evaluateSystemEquation(const Ast& ast, const uint8_t nodeIndex, EvalContext& context, const VarKey* keys,
+                            const double* values, const int keyCount, double& out, ErrorInfo& error) {
+  error = ErrorInfo{};
+  Binding bindings[kMaxLinearUnknowns] = {};
+  int bound = 0;
+  for (int i = 0; i < keyCount; ++i) {
+    bool ok = false;
+    bindVar(context, keys[i], Value::real(values[i]), bindings[bound], ok);
+    if (!ok) {
+      for (int j = bound - 1; j >= 0; --j) unbindVar(context, bindings[j]);
+      error = ErrorInfo{CalcError::TooManyVariables, -1};
+      return false;
+    }
+    ++bound;
+  }
+  ErrorInfo localError;
+  bool ok = false;
+  const Node& node = ast.nodes[nodeIndex];
+  if (node.kind != NodeKind::Relation || node.op != static_cast<uint8_t>(RelationOp::Equal)) {
+    localError = ErrorInfo{CalcError::InvalidSystem, node.position};
+  } else {
+    double lhs = 0.0;
+    double rhs = 0.0;
+    if (evaluateNode(ast, node.a, context, lhs, localError) && evaluateNode(ast, node.b, context, rhs, localError)) {
+      out = lhs - rhs;
+      ok = true;
+    }
+  }
+  for (int i = bound - 1; i >= 0; --i) unbindVar(context, bindings[i]);
+  if (!ok) {
+    error = localError;
+    return false;
+  }
+  return true;
+}
+
+bool gaussianSolve(double matrix[kMaxLinearUnknowns][kMaxLinearUnknowns + 1], const int n, double* solution) {
+  double maxCoefficient = 0.0;
+  for (int row = 0; row < n; ++row) {
+    for (int col = 0; col < n; ++col) {
+      maxCoefficient = std::fmax(maxCoefficient, std::fabs(matrix[row][col]));
+    }
+  }
+  if (maxCoefficient == 0.0) return false;
+  for (int col = 0; col < n; ++col) {
+    int pivot = col;
+    double best = std::fabs(matrix[col][col]);
+    for (int row = col + 1; row < n; ++row) {
+      const double magnitude = std::fabs(matrix[row][col]);
+      if (magnitude > best) {
+        best = magnitude;
+        pivot = row;
+      }
+    }
+    if (best <= 1e-12 * maxCoefficient) return false;
+    if (pivot != col) {
+      for (int k = col; k <= n; ++k) {
+        const double temp = matrix[col][k];
+        matrix[col][k] = matrix[pivot][k];
+        matrix[pivot][k] = temp;
+      }
+    }
+    for (int row = col + 1; row < n; ++row) {
+      const double factor = matrix[row][col] / matrix[col][col];
+      if (factor == 0.0) continue;
+      for (int k = col; k <= n; ++k) matrix[row][k] -= factor * matrix[col][k];
+      matrix[row][col] = 0.0;
+    }
+  }
+  for (int row = n - 1; row >= 0; --row) {
+    double sum = matrix[row][n];
+    for (int col = row + 1; col < n; ++col) sum -= matrix[row][col] * solution[col];
+    const double pivot = matrix[row][row];
+    if (std::fabs(pivot) <= 1e-14 || !std::isfinite(pivot)) return false;
+    solution[row] = sum / pivot;
+    if (!std::isfinite(solution[row])) return false;
+  }
+  return true;
+}
+
+bool solveLinearSystem(const Ast& ast, const uint8_t* args, const int equationCount, EvalContext& context,
+                       EngineResult& result) {
+  if (equationCount < 2 || equationCount > kMaxLinearUnknowns) {
+    result.error = ErrorInfo{CalcError::InvalidSystem, ast.nodes[args[0]].position};
+    return false;
+  }
+  VarKey keys[kMaxLinearUnknowns] = {};
+  int keyCount = 0;
+  bool overflow = false;
+  for (int i = 0; i < equationCount; ++i) {
+    const Node& node = ast.nodes[args[i]];
+    if (node.kind != NodeKind::Relation || node.op != static_cast<uint8_t>(RelationOp::Equal)) {
+      result.error = ErrorInfo{CalcError::InvalidSystem, node.position};
+      return false;
+    }
+    collectVariables(ast, node.a, keys, keyCount, overflow);
+    collectVariables(ast, node.b, keys, keyCount, overflow);
+  }
+  if (overflow || keyCount != equationCount) {
+    result.error = ErrorInfo{CalcError::InvalidSystem, ast.nodes[args[0]].position};
+    return false;
+  }
+  for (int i = 1; i < keyCount; ++i) {
+    const VarKey value = keys[i];
+    int j = i - 1;
+    while (j >= 0 && varKeyLess(value, keys[j])) {
+      keys[j + 1] = keys[j];
+      --j;
+    }
+    keys[j + 1] = value;
+  }
+
+  double values[kMaxLinearUnknowns] = {};
+  bool linear = true;
+  for (int row = 0; row < equationCount && linear; ++row) {
+    for (int j = 0; j < keyCount; ++j) values[j] = 0.0;
+    double constant = 0.0;
+    ErrorInfo error;
+    if (!evaluateSystemEquation(ast, args[row], context, keys, values, keyCount, constant, error)) {
+      result.error = error;
+      return false;
+    }
+    for (int col = 0; col < keyCount; ++col) {
+      for (int j = 0; j < keyCount; ++j) values[j] = 0.0;
+      values[col] = 1.0;
+      double atUnit = 0.0;
+      if (!evaluateSystemEquation(ast, args[row], context, keys, values, keyCount, atUnit, error)) {
+        result.error = error;
+        return false;
+      }
+      result.linearWork[row][col] = atUnit - constant;
+    }
+    result.linearWork[row][keyCount] = -constant;
+    for (int pass = 0; pass < 2; ++pass) {
+      for (int j = 0; j < keyCount; ++j) {
+        values[j] = pass == 0 ? 1.0 + 0.25 * j : ((j % 2 == 0 ? 1.0 : -1.0) * (1.25 + 0.1 * j));
+      }
+      double actual = 0.0;
+      if (!evaluateSystemEquation(ast, args[row], context, keys, values, keyCount, actual, error)) {
+        result.error = error;
+        return false;
+      }
+      double predicted = constant;
+      double scale = 1.0 + std::fabs(constant);
+      for (int j = 0; j < keyCount; ++j) {
+        const double term = result.linearWork[row][j] * values[j];
+        predicted += term;
+        scale += std::fabs(term);
+      }
+      if (!std::isfinite(actual) || !std::isfinite(predicted) || std::fabs(actual - predicted) > 1e-6 * scale) {
+        linear = false;
+        break;
+      }
+    }
+  }
+
+  if (linear) {
+    double solution[kMaxLinearUnknowns] = {};
+    if (!gaussianSolve(result.linearWork, keyCount, solution)) {
+      result.error = ErrorInfo{CalcError::SingularSystem, ast.nodes[args[0]].position};
+      return false;
+    }
+    result.rootCount = keyCount;
+    result.rootVariableCount = keyCount;
+    for (int i = 0; i < keyCount; ++i) {
+      result.rootVariables[i] = keys[i].symbol;
+      std::memcpy(result.rootVariableNames[i], keys[i].name, sizeof(result.rootVariableNames[i]));
+      result.rootVariableNames[i][kMaxNameLength] = '\0';
+      result.roots[i] = solution[i];
+    }
+    result.solveLo = 0.0;
+    result.solveHi = 0.0;
+    result.ok = true;
+    return true;
+  }
+
+  // Nonlinear systems: Newton with deterministic multi-start seeds.
+  const double seeds[6][kMaxLinearUnknowns] = {
+      {0, 0, 0, 0, 0, 0, 0, 0},        {1, 1, 1, 1, 1, 1, 1, 1},          {-1, 1, -1, 1, -1, 1, -1, 1},
+      {2, -1, 0.5, 2, -1, 0.5, 2, -1}, {-2, 2, -0.5, -2, 2, -0.5, -2, 2}, {0.5, -0.5, 2, -2, 1, -1, 0, 0},
+  };
+  for (int seed = 0; seed < 6; ++seed) {
+    double x[kMaxLinearUnknowns] = {};
+    for (int i = 0; i < keyCount; ++i) x[i] = seeds[seed][i];
+    bool converged = false;
+    for (int iteration = 0; iteration < 40; ++iteration) {
+      double f[kMaxLinearUnknowns] = {};
+      double maxF = 0.0;
+      ErrorInfo error;
+      bool ok = true;
+      for (int row = 0; row < keyCount && ok; ++row) {
+        if (!evaluateSystemEquation(ast, args[row], context, keys, x, keyCount, f[row], error)) {
+          result.error = error;
+          ok = false;
+          break;
+        }
+        maxF = std::fmax(maxF, std::fabs(f[row]));
+      }
+      if (!ok) break;
+      if (maxF < 1e-9) {
+        converged = true;
+        break;
+      }
+      double jacobian[kMaxLinearUnknowns][kMaxLinearUnknowns + 1] = {};
+      for (int col = 0; col < keyCount; ++col) {
+        const double h = 1e-6 * (1.0 + std::fabs(x[col]));
+        const double saved = x[col];
+        x[col] = saved + h;
+        for (int row = 0; row < keyCount; ++row) {
+          double shifted = 0.0;
+          if (!evaluateSystemEquation(ast, args[row], context, keys, x, keyCount, shifted, error)) {
+            ok = false;
+            break;
+          }
+          jacobian[row][col] = (shifted - f[row]) / h;
+        }
+        x[col] = saved;
+        if (!ok) break;
+      }
+      if (!ok) break;
+      for (int row = 0; row < keyCount; ++row) jacobian[row][keyCount] = -f[row];
+      double delta[kMaxLinearUnknowns] = {};
+      if (!gaussianSolve(jacobian, keyCount, delta)) break;
+      double maxStep = 0.0;
+      for (int i = 0; i < keyCount; ++i) {
+        x[i] += delta[i];
+        maxStep = std::fmax(maxStep, std::fabs(delta[i]));
+      }
+      if (maxStep < 1e-12) {
+        converged = true;
+        break;
+      }
+    }
+    if (converged) {
+      result.rootCount = keyCount;
+      result.rootVariableCount = keyCount;
+      for (int i = 0; i < keyCount; ++i) {
+        result.rootVariables[i] = keys[i].symbol;
+        std::memcpy(result.rootVariableNames[i], keys[i].name, sizeof(result.rootVariableNames[i]));
+        result.rootVariableNames[i][kMaxNameLength] = '\0';
+        result.roots[i] = x[i];
+      }
+      result.ok = true;
+      return true;
+    }
+  }
+  result.error = ErrorInfo{CalcError::NotConverged, ast.nodes[args[0]].position};
+  return false;
+}
+
+bool solveInequality(const Ast& ast, const uint8_t relationNode, const VarKey& key, EvalContext& context,
+                     EngineResult& result) {
+  const Node& relation = ast.nodes[relationNode];
+  if (relation.kind != NodeKind::Relation || relation.op == static_cast<uint8_t>(RelationOp::Equal) ||
+      relation.op == static_cast<uint8_t>(RelationOp::NotEqual)) {
+    result.error = ErrorInfo{CalcError::Unsupported, relation.position};
+    return false;
+  }
+  Poly left;
+  Poly right;
+  ErrorInfo error;
+  if (!extractPolynomial(ast, relation.a, key, context, left, error) ||
+      !extractPolynomial(ast, relation.b, key, context, right, error)) {
+    result.error = error;
+    return false;
+  }
+  Poly difference;
+  polyAdd(left, right, difference, -1.0);
+  trimPoly(difference);
+  EngineResult roots;
+  addPolynomialRoots(difference, roots);
+  sortRoots(roots);
+  if (roots.rootCount == 0 && roots.complexRootCount == 0) {
+    const double value = polyEvaluate(difference, 0.0);
+    bool satisfied = false;
+    switch (static_cast<RelationOp>(relation.op)) {
+      case RelationOp::Less:
+        satisfied = value < 0.0;
+        break;
+      case RelationOp::LessEqual:
+        satisfied = value <= 0.0;
+        break;
+      case RelationOp::Greater:
+        satisfied = value > 0.0;
+        break;
+      case RelationOp::GreaterEqual:
+        satisfied = value >= 0.0;
+        break;
+      default:
+        break;
+    }
+    if (satisfied) {
+      result.intervals[0] = SolveInterval{-INFINITY, INFINITY, false, false};
+      result.intervalCount = 1;
+    }
+    result.ok = true;
+    result.rootCount = 0;
+    return true;
+  }
+  double boundaries[kMaxSolveRoots + 2] = {};
+  int boundaryCount = 0;
+  boundaries[boundaryCount++] = -INFINITY;
+  for (int i = 0; i < roots.rootCount; ++i) boundaries[boundaryCount++] = roots.roots[i];
+  boundaries[boundaryCount++] = INFINITY;
+  auto satisfiedValue = [&](const double value) {
+    switch (static_cast<RelationOp>(relation.op)) {
+      case RelationOp::Less:
+        return value < 0.0;
+      case RelationOp::LessEqual:
+        return value <= 0.0;
+      case RelationOp::Greater:
+        return value > 0.0;
+      case RelationOp::GreaterEqual:
+        return value >= 0.0;
+      default:
+        return false;
+    }
+  };
+  for (int i = 0; i + 1 < boundaryCount && result.intervalCount < kMaxSolveRoots + 1; ++i) {
+    const double a = boundaries[i];
+    const double b = boundaries[i + 1];
+    double sample = 0.0;
+    if (std::isinf(a) && std::isinf(b)) {
+      sample = 0.0;
+    } else if (std::isinf(a)) {
+      sample = b - 1.0;
+    } else if (std::isinf(b)) {
+      sample = a + 1.0;
+    } else {
+      sample = 0.5 * (a + b);
+    }
+    if (!satisfiedValue(polyEvaluate(difference, sample))) continue;
+    SolveInterval interval;
+    interval.lo = a;
+    interval.hi = b;
+    interval.loClosed = !std::isinf(a) && static_cast<RelationOp>(relation.op) != RelationOp::Less &&
+                        static_cast<RelationOp>(relation.op) != RelationOp::Greater;
+    interval.hiClosed = !std::isinf(b) && static_cast<RelationOp>(relation.op) != RelationOp::Less &&
+                        static_cast<RelationOp>(relation.op) != RelationOp::Greater;
+    result.intervals[result.intervalCount++] = interval;
+  }
+  result.rootCount = roots.rootCount;
+  for (int i = 0; i < roots.rootCount; ++i) result.roots[i] = roots.roots[i];
+  result.ok = true;
+  return true;
+}
+
 }  // namespace
 
 bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& context, EngineResult& result) {
@@ -400,6 +1038,76 @@ bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& co
     }
     args[argc++] = arg;
   }
+  if (argc < 1) {
+    result.error = ErrorInfo{CalcError::ArgumentCount, ast.nodes[solveCallNode].position};
+    return false;
+  }
+  // Matrix equation solve(A*X = B, X).
+  if (argc == 2 && ast.nodes[args[0]].kind == NodeKind::Relation &&
+      ast.nodes[args[0]].op == static_cast<uint8_t>(RelationOp::Equal) &&
+      ast.nodes[args[1]].kind == NodeKind::Variable) {
+    VarKey target;
+    if (varKeyFromNode(ast, args[1], target)) {
+      const uint8_t relationNode = args[0];
+      const Node& relation = ast.nodes[relationNode];
+      const Node& lhs = ast.nodes[relation.a];
+      if (lhs.kind == NodeKind::Binary && lhs.op == static_cast<uint8_t>(BinaryOp::Multiply)) {
+        bool lhsTarget = false;
+        bool rhsTarget = false;
+        const Node& leftOperand = ast.nodes[lhs.a];
+        const Node& rightOperand = ast.nodes[lhs.b];
+        if (leftOperand.kind == NodeKind::Variable) {
+          VarKey key;
+          lhsTarget = varKeyFromNode(ast, lhs.a, key) && varKeyEquals(key, target);
+        }
+        if (rightOperand.kind == NodeKind::Variable) {
+          VarKey key;
+          rhsTarget = varKeyFromNode(ast, lhs.b, key) && varKeyEquals(key, target);
+        }
+        if (lhsTarget != rhsTarget) {
+          Value coefficient;
+          Value rhsValue;
+          ErrorInfo evalError;
+          const uint8_t otherNode = lhsTarget ? lhs.b : lhs.a;
+          if (evaluateValueNode(ast, otherNode, context, coefficient, evalError) &&
+              evaluateValueNode(ast, relation.b, context, rhsValue, evalError) &&
+              coefficient.kind == ValueKind::Matrix &&
+              (rhsValue.kind == ValueKind::Matrix || rhsValue.kind == ValueKind::List)) {
+            Value solution;
+            CalcError code = CalcError::None;
+            if (matrixSolveLinear(coefficient, rhsValue, context.workspace, solution, code)) {
+              result.resultValue = solution;
+              result.rootVariableCount = 1;
+              result.rootVariables[0] = target.symbol;
+              std::memcpy(result.rootVariableNames[0], target.name, sizeof(result.rootVariableNames[0]));
+              result.ok = true;
+              return true;
+            }
+            result.error = ErrorInfo{code, ast.nodes[relationNode].position};
+            return false;
+          }
+        }
+      }
+    }
+  }
+
+  // Inequality: solve(relation, variable)
+  if (ast.nodes[args[0]].kind == NodeKind::Relation &&
+      ast.nodes[args[0]].op != static_cast<uint8_t>(RelationOp::Equal)) {
+    if (argc != 2) {
+      result.error = ErrorInfo{CalcError::ArgumentCount, ast.nodes[solveCallNode].position};
+      return false;
+    }
+    VarKey key;
+    if (!varKeyFromNode(ast, args[1], key)) {
+      result.error = ErrorInfo{CalcError::InvalidVariable, ast.nodes[args[1]].position};
+      return false;
+    }
+    result.rootVariableCount = 1;
+    result.rootVariables[0] = key.symbol;
+    std::memcpy(result.rootVariableNames[0], key.name, sizeof(result.rootVariableNames[0]));
+    return solveInequality(ast, args[0], key, context, result);
+  }
   if (argc >= 2) {
     bool allRelations = true;
     for (int i = 0; i < argc; ++i) {
@@ -410,20 +1118,77 @@ bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& co
     }
     if (allRelations) return solveLinearSystem(ast, args, argc, context, result);
   }
-  if (argc == 3 || argc < 1 || argc > 4) {
+  if (argc < 1 || argc > 4) {
     result.error = ErrorInfo{CalcError::ArgumentCount, ast.nodes[solveCallNode].position};
     return false;
   }
 
   const uint8_t exprNode = args[0];
-  uint32_t variableSymbol = static_cast<uint32_t>('x');
+  VarKey key;
   if (argc >= 2) {
-    const Node& varNode = ast.nodes[args[1]];
-    if (varNode.kind != NodeKind::Variable) {
-      result.error = ErrorInfo{CalcError::InvalidVariable, varNode.position};
+    if (!varKeyFromNode(ast, args[1], key)) {
+      result.error = ErrorInfo{CalcError::InvalidVariable, ast.nodes[args[1]].position};
       return false;
     }
-    variableSymbol = varNode.symbol;
+  } else {
+    key.symbol = static_cast<uint32_t>('x');
+    key.name[0] = 'x';
+    key.nameLength = 1;
+  }
+  result.rootVariables[0] = key.symbol;
+  std::memcpy(result.rootVariableNames[0], key.name, sizeof(result.rootVariableNames[0]));
+  result.rootVariableCount = 1;
+
+  if (argc == 3) {
+    // Guess mode: Newton from the supplied guess, then a narrow bracket scan.
+    double guess = 0.0;
+    ErrorInfo guessError;
+    if (!evaluateNode(ast, args[2], context, guess, guessError)) {
+      result.error = guessError;
+      return false;
+    }
+    if (!std::isfinite(guess)) {
+      result.error = ErrorInfo{CalcError::Domain, ast.nodes[args[2]].position};
+      return false;
+    }
+    double x = guess;
+    for (int iteration = 0; iteration < 40; ++iteration) {
+      double y = 0.0;
+      double plus = 0.0;
+      double minus = 0.0;
+      ErrorInfo error;
+      SampleStatus status = SampleStatus::Ok;
+      const double h = 1e-6 * (1.0 + std::fabs(x));
+      if (!evaluateAt(ast, exprNode, context, key, x, y, error, status)) break;
+      if (std::fabs(y) <= 1e-8) {
+        addRealRoot(result, x);
+        break;
+      }
+      if (!evaluateAt(ast, exprNode, context, key, x + h, plus, error, status) ||
+          !evaluateAt(ast, exprNode, context, key, x - h, minus, error, status)) {
+        break;
+      }
+      const double derivative = (plus - minus) / (2.0 * h);
+      if (!std::isfinite(derivative) || std::fabs(derivative) < 1e-14) break;
+      const double next = x - y / derivative;
+      if (!std::isfinite(next)) break;
+      if (std::fabs(next - x) <= 1e-12 * (1.0 + std::fabs(x))) {
+        addRealRoot(result, next);
+        break;
+      }
+      x = next;
+    }
+    if (result.rootCount == 0 && result.complexRootCount == 0) {
+      const double lo = guess - 2.0 * (1.0 + std::fabs(guess));
+      const double hi = guess + 2.0 * (1.0 + std::fabs(guess));
+      result.solveLo = lo;
+      result.solveHi = hi;
+    } else {
+      sortRoots(result);
+      result.ok = true;
+      return true;
+    }
+    // Fall through to bracket scanning around the guess.
   }
 
   double lo = kDefaultLo;
@@ -440,15 +1205,28 @@ bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& co
     }
   }
 
+  // Polynomial path: exact coefficients give closed-form/complex roots.
+  Poly polynomial;
+  ErrorInfo polyError;
+  if (extractPolynomial(ast, exprNode, key, context, polynomial, polyError) && polynomial.degree >= 1) {
+    trimPoly(polynomial);
+    addPolynomialRoots(polynomial, result);
+    sortRoots(result);
+    result.ok = true;
+    return true;
+  }
+
   result.solveLo = lo;
   result.solveHi = hi;
-  result.rootVariables[0] = variableSymbol;
-  result.rootVariableCount = 1;
   result.rootCount = 0;
+  result.complexRootCount = 0;
 
   double prevX = 0.0;
   double prevY = 0.0;
+  double prevPrevX = 0.0;
+  double prevPrevY = 0.0;
   bool prevValid = false;
+  bool prevPrevValid = false;
   bool anyDefined = false;
   ErrorInfo lastError;
   bool fatal = false;
@@ -458,30 +1236,42 @@ bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& co
     double y = 0.0;
     ErrorInfo error;
     SampleStatus status = SampleStatus::Ok;
-    if (!evaluateAt(ast, exprNode, context, variableSymbol, x, y, error, status)) {
+    if (!evaluateAt(ast, exprNode, context, key, x, y, error, status)) {
       if (status == SampleStatus::Fatal) {
         fatal = true;
         lastError = error;
         break;
       }
       prevValid = false;
+      prevPrevValid = false;
       lastError = error;
       continue;
     }
     anyDefined = true;
-    if (std::fabs(y) <= kZeroTolerance) {
-      addRoot(result.roots, result.rootCount, x);
-    }
+    if (std::fabs(y) <= kZeroTolerance) addRealRoot(result, x);
     if (prevValid && ((prevY < 0.0 && y > 0.0) || (prevY > 0.0 && y < 0.0))) {
       double root = 0.0;
       ErrorInfo bracketError;
-      if (bisect(ast, exprNode, context, variableSymbol, prevX, x, prevY, y, root, bracketError)) {
-        if (std::isfinite(root)) addRoot(result.roots, result.rootCount, root);
+      if (bisect(ast, exprNode, context, key, prevX, x, prevY, y, root, bracketError)) {
+        addRealRoot(result, root);
       }
     }
-    prevValid = true;
+    // Even-multiplicity/tangent root: local minimum of |f| without a sign change.
+    if (prevPrevValid && prevValid && i >= 2 && ((prevPrevY < 0.0 && y < 0.0) || (prevPrevY > 0.0 && y > 0.0))) {
+      if (std::fabs(prevY) <= std::fabs(prevPrevY) && std::fabs(prevY) <= std::fabs(y)) {
+        double best = 0.0;
+        ErrorInfo minError;
+        bool minOk = false;
+        const double candidate = goldenMinimizeAbs(ast, exprNode, context, key, prevPrevX, x, best, minError, minOk);
+        if (minOk && best <= 1e-7) addRealRoot(result, candidate);
+      }
+    }
+    prevPrevX = prevX;
+    prevPrevY = prevY;
+    prevPrevValid = prevValid;
     prevX = x;
     prevY = y;
+    prevValid = true;
   }
 
   if (fatal) {
@@ -492,7 +1282,7 @@ bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& co
     result.error = lastError.code != CalcError::None ? lastError : ErrorInfo{CalcError::Domain, -1};
     return false;
   }
-  sortRoots(result.roots, result.rootCount);
+  sortRoots(result);
   result.ok = true;
   return true;
 }

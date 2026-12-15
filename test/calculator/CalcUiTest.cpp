@@ -176,9 +176,10 @@ TEST(CalcLayout, TabsArrowsAndGraphControls) {
     EXPECT_EQ(calc::arrowAt(layout, r.x + r.w / 2, r.y + r.h / 2), i);
     EXPECT_GE(r.h, 44);
   }
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < 16; ++i) {
     const calc::CalcRect r = calc::graphControlRect(layout, i);
     EXPECT_EQ(calc::graphControlAt(layout, r.x + r.w / 2, r.y + r.h / 2), i);
+    EXPECT_GE(r.h, 44);
   }
   EXPECT_EQ(calc::tabAt(layout, 470, 800), -1);
   EXPECT_EQ(calc::arrowAt(layout, 200, 100), -1);

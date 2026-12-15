@@ -36,6 +36,7 @@ struct CalcLayout {
   // Graph screen.
   CalcRect graphPlot;
   CalcRect graphLegend;
+  CalcRect graphStatus;
   CalcRect graphWindow;
   CalcRect graphControls;
   // History screen.

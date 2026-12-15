@@ -24,6 +24,12 @@ enum class CalcError : uint8_t {
   NotLinear,
   SingularSystem,
   InvalidSystem,
+  DimensionMismatch,
+  UnitMismatch,
+  NotInvertible,
+  NotConverged,
+  InvalidArgument,
+  LimitDoesNotExist,
 };
 
 struct ErrorInfo {
@@ -33,12 +39,17 @@ struct ErrorInfo {
 
 const char* errorText(CalcError code);
 
-enum class NumberFormatMode : uint8_t { Auto = 0, Fixed, Scientific, Engineering };
+enum class NumberFormatMode : uint8_t { Auto = 0, Fixed, Scientific, Engineering, Decimal, Fraction };
+
+enum class NumberBase : uint8_t { Dec = 0, Hex, Bin, Oct };
 
 struct NumberFormatSettings {
   NumberFormatMode mode = NumberFormatMode::Auto;
   uint8_t significantDigits = 12;
   uint8_t decimalPlaces = 4;
+  NumberBase base = NumberBase::Dec;
+  uint8_t bitWidth = 32;
+  bool complexPolar = false;
 };
 
 enum class ValueKind : uint8_t {
@@ -51,6 +62,7 @@ enum class ValueKind : uint8_t {
   Matrix,
   Unit,
   Symbolic,
+  Text,
 };
 
 struct RationalNumber {
@@ -61,6 +73,19 @@ struct RationalNumber {
 struct ComplexNumber {
   double real;
   double imag;
+};
+
+constexpr int kUnitDimensionCount = 7;
+constexpr int kMaxUnitSlots = 12;
+constexpr int kMaxTextSlots = 4;
+constexpr int kMaxTextLength = 48;
+
+struct UnitQuantity {
+  double siValue = 0.0;
+  double displayScale = 1.0;
+  int8_t dims[kUnitDimensionCount] = {};
+  uint16_t numUnit = 0;  // 1-based unit table id, 0 = none/base dims
+  uint16_t denUnit = 0;
 };
 
 union ValuePayload {
@@ -116,5 +141,8 @@ RationalNumber normalizeRational(int64_t numerator, int64_t denominator, bool& o
 // (excluding the terminator), or 0 if the buffer is too small.
 int formatNumber(double value, char* out, size_t size, int significantDigits = 12);
 int formatNumber(double value, char* out, size_t size, const NumberFormatSettings& settings);
+int formatRational(const RationalNumber& value, char* out, size_t size, const NumberFormatSettings& settings);
+int formatComplex(const ComplexNumber& value, char* out, size_t size, const NumberFormatSettings& settings);
+int formatIntegerBase(int64_t value, NumberBase base, uint8_t bitWidth, char* out, size_t size);
 
 }  // namespace calc
