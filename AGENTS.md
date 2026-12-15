@@ -1,6 +1,8 @@
 # CrossPoint Reader agent guide
 
-CrossPoint Reader is open-source e-reader firmware for Xteink and other FreeInk-supported devices. Its mission is a lightweight, high-performance reading experience focused on EPUB rendering. The X3/X4's ESP32-C3 remains the resource baseline: roughly 380 KB usable RAM, no PSRAM, and a single framebuffer sized for the selected panel. Other board profiles have different CPUs, display sizes, input, and memory capabilities; check the selected profile before assuming them.
+CrossPoint Reader is open-source e-reader firmware for Xteink and other FreeInk-supported devices. Its mission is a lightweight, high-performance reading experience focused on EPUB rendering.
+
+**This fork targets only the Xteink X4 Pro**: ESP32-S3, 16 MB flash, 8 MB PSRAM, 480×800 e-ink panel, GT911 touch, and dual frontlight. Use X4 Pro as the only resource, performance, input, and build baseline. C3/X3/X4-classic and other device profiles do not need to be kept working or build-verified in this fork unless the human explicitly asks; do not spend effort on them. The default PlatformIO environment is `x4pro`; releases and CI build `x4pro-gh_release`. Where guides under `.agents/rules/` describe the upstream C3 baseline, this fork's X4 Pro target takes precedence: PSRAM is available and C3 viability is not required.
 
 ## FreeInk SDK
 

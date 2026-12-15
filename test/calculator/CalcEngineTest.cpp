@@ -800,6 +800,18 @@ TEST(CalcGraphExpansion, ClassificationAndAnalysis) {
   ASSERT_TRUE(calc::evaluateGraphExpressionNamed(sf.ast, seqStatement.root, sf.context, "n", 1, 4.0, seqValue,
                                                  seqStatus, seqError));
   EXPECT_DOUBLE_EQ(seqValue, 16.0);
+  const char* pairText = "x = 10y; y = x^2 + 5";
+  calc::GraphExprSpan pairSpans[3];
+  ASSERT_EQ(calc::splitGraphExpressions(pairText, std::strlen(pairText), pairSpans, 3), 2);
+  for (int i = 0; i < 2; ++i) {
+    const char* segment = pairText + pairSpans[i].start;
+    ASSERT_TRUE(calc::classifyGraphExpression(segment, pairSpans[i].length, info, error)) << i;
+    CalcFixture pairFixture;
+    calc::ParsedStatement pairStatement;
+    ASSERT_TRUE(calc::parseStatement(segment + info.exprStart[0], info.exprLength[0], pairFixture.ast, pairStatement))
+        << i;
+    EXPECT_EQ(pairStatement.kind, calc::StatementKind::Expression);
+  }
   calc::GraphWindow scaled;
   calc::zoomWindowX(scaled, 0.5);
   EXPECT_DOUBLE_EQ(scaled.xmin, -3.0);

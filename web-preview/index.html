@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CrossPoint Sudoku — internal preview</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #161616;
+        --paper: #faf9f6;
+        --muted: #626262;
+        --line: #d8d5cd;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+        padding: 28px 16px 40px;
+        background: var(--paper);
+        color: var(--ink);
+        font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      header { text-align: center; }
+      h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+      p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+      .stage {
+        position: relative;
+        width: min(92vw, 400px);
+        aspect-ratio: 3 / 5;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.08);
+        overflow: hidden;
+      }
+      .stage canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: pointer;
+      }
+      .status {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: #fff;
+        color: var(--muted);
+        text-align: center;
+        font-size: 13px;
+      }
+      .status[hidden] { display: none; }
+      .controls {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .controls button {
+        appearance: none;
+        border: 1px solid var(--line);
+        background: #fff;
+        color: var(--ink);
+        border-radius: 8px;
+        padding: 9px 16px;
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+        touch-action: none;
+        user-select: none;
+      }
+      .controls button:active { background: #eeece6; }
+      .hint { max-width: 420px; text-align: center; color: var(--muted); font-size: 12px; }
+      code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>CrossPoint Sudoku — internal preview</h1>
+      <p>Latest local build, running in the browser. Reload to restart from a clean card.</p>
+    </header>
+
+    <div class="stage" id="stage">
+      <div class="status" id="status">Booting firmware…</div>
+    </div>
+
+    <div class="controls" aria-label="Device controls">
+      <button type="button" data-key="up">Up</button>
+      <button type="button" data-key="down">Down</button>
+      <button type="button" id="back">Back (swipe)</button>
+    </div>
+
+    <div class="hint">
+      Tap or drag on the screen to use the touch panel. The two side keys are Up and Down
+      (also keyboard arrow keys). Back is an edge swipe, like on the device.
+    </div>
+
+    <script src="emulator.js"></script>
+    <script>
+      (async function () {
+        const status = document.getElementById("status");
+        const stage = document.getElementById("stage");
+        try {
+          const device = await window.FirmwarePreview.boot(stage, {
+            onFirstFrame() {
+              status.hidden = true;
+            },
+          });
+
+          document.querySelectorAll("[data-key]").forEach(function (button) {
+            const scancode = device.scancodes[button.dataset.key];
+            if (!scancode) return;
+            device.bindButton(button, scancode);
+          });
+          document.getElementById("back").addEventListener("click", device.swipeBack);
+        } catch (error) {
+          status.textContent = "Could not start the preview: " + (error && error.message ? error.message : error);
+          console.error(error);
+        }
+      })();
+    </script>
+  </body>
+</html>

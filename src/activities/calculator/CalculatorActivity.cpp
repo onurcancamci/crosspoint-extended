@@ -673,15 +673,16 @@ void CalculatorActivity::openGraph() {
     return;
   }
   for (int i = 0; i < count; ++i) {
+    const char* segment = graphExpr_ + spans[i].start;
     c::GraphPlotInfo info;
     c::CalcError classifyError = c::CalcError::None;
-    if (!c::classifyGraphExpression(graphExpr_ + spans[i].start, spans[i].length, info, classifyError)) {
+    if (!c::classifyGraphExpression(segment, spans[i].length, info, classifyError)) {
       showError(classifyError);
       requestUpdate();
       return;
     }
     c::ParsedStatement statement;
-    if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement)) {
+    if (!c::parseStatement(segment + info.exprStart[0], info.exprLength[0], ast_, statement)) {
       showError(statement.error.code);
       requestUpdate();
       return;
@@ -692,7 +693,7 @@ void CalculatorActivity::openGraph() {
       return;
     }
     for (int sub = 1; sub < info.expressionCount; ++sub) {
-      if (!c::parseStatement(graphExpr_ + info.exprStart[sub], info.exprLength[sub], graphAst2_, statement)) {
+      if (!c::parseStatement(segment + info.exprStart[sub], info.exprLength[sub], graphAst2_, statement)) {
         showError(statement.error.code);
         requestUpdate();
         return;
@@ -1079,10 +1080,10 @@ void CalculatorActivity::traceGraphAt(const int x, const int y) {
       c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
   if (count <= 0) return;
   if (activeCurve_ >= count) activeCurve_ = 0;
+  const char* segment = graphExpr_ + spans[activeCurve_].start;
   c::GraphPlotInfo info;
   c::CalcError classifyError = c::CalcError::None;
-  if (!c::classifyGraphExpression(graphExpr_ + spans[activeCurve_].start, spans[activeCurve_].length, info,
-                                  classifyError)) {
+  if (!c::classifyGraphExpression(segment, spans[activeCurve_].length, info, classifyError)) {
     return;
   }
   const c::CalcRect& plot = layout_.graphPlot;
@@ -1097,7 +1098,7 @@ void CalculatorActivity::traceGraphAt(const int x, const int y) {
   const double yValue =
       window.ymax - (window.ymax - window.ymin) * static_cast<double>(y - iy) / static_cast<double>(ih - 1);
   c::ParsedStatement statement;
-  if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) ||
+  if (!c::parseStatement(segment + info.exprStart[0], info.exprLength[0], ast_, statement) ||
       statement.kind != c::StatementKind::Expression) {
     std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: SYNTAX");
     requestUpdate();
@@ -1134,7 +1135,7 @@ void CalculatorActivity::traceGraphAt(const int x, const int y) {
     char variable[32];
     double start = 1.0;
     double end = 1.0;
-    if (!readSequenceSetup(info, graphExpr_, graphAst2_, context_, variable, sizeof(variable), start, end)) {
+    if (!readSequenceSetup(info, segment, graphAst2_, context_, variable, sizeof(variable), start, end)) {
       std::snprintf(graphStatus_, sizeof(graphStatus_), "TRACE: INVALID SEQUENCE");
       requestUpdate();
       return;
@@ -1168,17 +1169,17 @@ void CalculatorActivity::analyzeCurrentGraph() {
       c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
   if (count <= 0) return;
   if (activeCurve_ >= count) activeCurve_ = 0;
+  const char* segment = graphExpr_ + spans[activeCurve_].start;
   c::GraphPlotInfo info;
   c::CalcError classifyError = c::CalcError::None;
-  if (!c::classifyGraphExpression(graphExpr_ + spans[activeCurve_].start, spans[activeCurve_].length, info,
-                                  classifyError) ||
+  if (!c::classifyGraphExpression(segment, spans[activeCurve_].length, info, classifyError) ||
       info.kind != c::GraphPlotKind::FunctionY) {
     std::snprintf(graphStatus_, sizeof(graphStatus_), "ANALYZE: CURVE Y=F(X) ONLY");
     requestUpdate();
     return;
   }
   c::ParsedStatement statement;
-  if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) ||
+  if (!c::parseStatement(segment + info.exprStart[0], info.exprLength[0], ast_, statement) ||
       statement.kind != c::StatementKind::Expression) {
     std::snprintf(graphStatus_, sizeof(graphStatus_), "ANALYZE: SYNTAX");
     requestUpdate();
@@ -1596,16 +1597,16 @@ void CalculatorActivity::renderGraph() {
 
   bool curveExplicit[c::kMaxGraphCurves] = {};
   for (int curveIndex = 0; curveIndex < expressionCount; ++curveIndex) {
+    const char* segment = graphExpr_ + spans[curveIndex].start;
     c::GraphPlotInfo info;
     c::CalcError classifyError = c::CalcError::None;
-    if (!c::classifyGraphExpression(graphExpr_ + spans[curveIndex].start, spans[curveIndex].length, info,
-                                    classifyError)) {
+    if (!c::classifyGraphExpression(segment, spans[curveIndex].length, info, classifyError)) {
       continue;
     }
     const bool thick = curveIndex == 0;
     const bool dashed = curveIndex > 0;
     c::ParsedStatement statement;
-    if (!c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) ||
+    if (!c::parseStatement(segment + info.exprStart[0], info.exprLength[0], ast_, statement) ||
         statement.kind != c::StatementKind::Expression) {
       continue;
     }
@@ -1640,7 +1641,7 @@ void CalculatorActivity::renderGraph() {
     if (info.kind == c::GraphPlotKind::Parametric || info.kind == c::GraphPlotKind::Polar) {
       c::ParsedStatement secondStatement;
       if (info.kind == c::GraphPlotKind::Parametric &&
-          (!c::parseStatement(graphExpr_ + info.exprStart[1], info.exprLength[1], graphAst2_, secondStatement) ||
+          (!c::parseStatement(segment + info.exprStart[1], info.exprLength[1], graphAst2_, secondStatement) ||
            secondStatement.kind != c::StatementKind::Expression)) {
         continue;
       }
@@ -1687,7 +1688,7 @@ void CalculatorActivity::renderGraph() {
       char variable[32];
       double start = 1.0;
       double end = 1.0;
-      if (!readSequenceSetup(info, graphExpr_, graphAst2_, context_, variable, sizeof(variable), start, end)) {
+      if (!readSequenceSetup(info, segment, graphAst2_, context_, variable, sizeof(variable), start, end)) {
         continue;
       }
       const int64_t first = static_cast<int64_t>(std::llround(start));
@@ -1711,7 +1712,7 @@ void CalculatorActivity::renderGraph() {
     }
     // Implicit equation / inequality.
     c::ParsedStatement secondStatement;
-    if (!c::parseStatement(graphExpr_ + info.exprStart[1], info.exprLength[1], graphAst2_, secondStatement) ||
+    if (!c::parseStatement(segment + info.exprStart[1], info.exprLength[1], graphAst2_, secondStatement) ||
         secondStatement.kind != c::StatementKind::Expression) {
       continue;
     }
@@ -1995,17 +1996,18 @@ void CalculatorActivity::renderTable() {
   c::ParsedStatement statement;
   c::GraphPlotInfo info;
   c::CalcError classifyError = c::CalcError::None;
+  const char* tableSegment = graphExpr_;
   if (count > 0) {
     if (activeCurve_ >= count) activeCurve_ = 0;
-    if (c::classifyGraphExpression(graphExpr_ + spans[activeCurve_].start, spans[activeCurve_].length, info,
-                                   classifyError)) {
+    tableSegment = graphExpr_ + spans[activeCurve_].start;
+    if (c::classifyGraphExpression(tableSegment, spans[activeCurve_].length, info, classifyError)) {
       if (info.kind == c::GraphPlotKind::FunctionY || info.kind == c::GraphPlotKind::FunctionX) {
-        const bool parsed = c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) &&
+        const bool parsed = c::parseStatement(tableSegment + info.exprStart[0], info.exprLength[0], ast_, statement) &&
                             statement.kind == c::StatementKind::Expression;
         functionY = parsed && info.kind == c::GraphPlotKind::FunctionY;
         functionX = parsed && info.kind == c::GraphPlotKind::FunctionX;
       } else if (info.kind == c::GraphPlotKind::Sequence) {
-        sequence = c::parseStatement(graphExpr_ + info.exprStart[0], info.exprLength[0], ast_, statement) &&
+        sequence = c::parseStatement(tableSegment + info.exprStart[0], info.exprLength[0], ast_, statement) &&
                    statement.kind == c::StatementKind::Expression;
       }
     }
@@ -2015,7 +2017,7 @@ void CalculatorActivity::renderTable() {
   double sequenceStart = 1.0;
   double sequenceEnd = 0.0;
   if (sequence) {
-    sequence = readSequenceSetup(info, graphExpr_, graphAst2_, context_, variable, sizeof(variable), sequenceStart,
+    sequence = readSequenceSetup(info, tableSegment, graphAst2_, context_, variable, sizeof(variable), sequenceStart,
                                  sequenceEnd);
   }
   int totalRows = 32;
