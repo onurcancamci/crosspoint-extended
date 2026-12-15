@@ -7,7 +7,7 @@ toolchain baked in, so jobs do not reinstall it on every run.
 - Immutable tag pattern: `<full-git-commit-sha>` (for example
   `ghcr.io/onurcancamci/aglio-runner-crossp:<sha>`), never `latest`
 - Dockerfile: [`docker/runner/Dockerfile`](../docker/runner/Dockerfile)
-- Matching worker label: `runner:crossp` (linux/amd64)
+- Matching worker label: `runner:crossp` (multi-arch: `linux/amd64` and `linux/arm64`)
 - Publishing workflow: [`.github/workflows/runner-image.yml`](../.github/workflows/runner-image.yml)
   builds and pushes on changes to `docker/runner/**` on `main`, using
   `GITHUB_TOKEN` with `packages: write`. Pushing a tag matching
