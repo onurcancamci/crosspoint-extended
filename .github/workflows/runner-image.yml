@@ -1,0 +1,33 @@
+name: Publish runner image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docker/runner/**'
+      - '.github/workflows/runner-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+
+      - name: Log in to GitHub Container Registry
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push immutable image
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/aglio-runner-crossp:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t "${IMAGE}" docker/runner
+          docker push "${IMAGE}"
+          echo "Published ${IMAGE}" >> "$GITHUB_STEP_SUMMARY"
