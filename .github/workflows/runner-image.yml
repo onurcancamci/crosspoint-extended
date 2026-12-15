@@ -3,6 +3,8 @@ name: Publish runner image
 on:
   push:
     branches: [main]
+    tags:
+      - 'runner-image-*'
     paths:
       - 'docker/runner/**'
       - '.github/workflows/runner-image.yml'

@@ -10,7 +10,8 @@ toolchain baked in, so jobs do not reinstall it on every run.
 - Matching worker label: `runner:crossp` (linux/amd64)
 - Publishing workflow: [`.github/workflows/runner-image.yml`](../.github/workflows/runner-image.yml)
   builds and pushes on changes to `docker/runner/**` on `main`, using
-  `GITHUB_TOKEN` with `packages: write`
+  `GITHUB_TOKEN` with `packages: write`. Pushing a tag matching
+  `runner-image-*` also publishes the image for that commit.
 
 ## What is baked in
 
