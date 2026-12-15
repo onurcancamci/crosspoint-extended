@@ -1,74 +1,83 @@
-# CrossPoint Reader agent guide
+# CrossPoint fork — X4 Pro agent notes
 
-CrossPoint Reader is open-source e-reader firmware for Xteink and other FreeInk-supported devices. Its mission is a lightweight, high-performance reading experience focused on EPUB rendering.
+CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK. This personal fork adds Calculator, Sudoku and Chess to the upstream reader.
 
-**This fork targets only the Xteink X4 Pro**: ESP32-S3, 16 MB flash, 8 MB PSRAM, 480×800 e-ink panel, GT911 touch, and dual frontlight. Use X4 Pro as the only resource, performance, input, and build baseline. C3/X3/X4-classic and other device profiles do not need to be kept working or build-verified in this fork unless the human explicitly asks; do not spend effort on them. The default PlatformIO environment is `x4pro`; releases and CI build `x4pro-gh_release`. Where guides under `.agents/rules/` describe the upstream C3 baseline, this fork's X4 Pro target takes precedence: PSRAM is available and C3 viability is not required.
+## Target and repository
+
+- Only target: Xteink X4 Pro — ESP32-S3 (dual-core Xtensa LX7), 16 MB flash, 8 MB PSRAM, 480×800 monochrome e-ink panel, GT911 touch, dual frontlight, native 1-bit SDMMC SD card.
+- Upstream device profiles (C3/X3/X4-classic/Sticky/PaperMono/Metalio/Eego/Picco/Onepage/WS397) are not maintained, built or verified in this fork.
+- PlatformIO envs: `x4pro` (default/dev: `LOG_LEVEL=2`, serial test hooks) and `x4pro-gh_release` (CI/releases). Both extend `base` (prebuilt TinyUSB Arduino variant), not `firmware_tuned`.
+- Branch `main` tracks upstream `crosspoint-reader/crosspoint-reader` `develop`; `origin` is the fork remote. `verify.yml` builds `x4pro-gh_release` on PRs to `main`.
+- `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image) and `-full.bin` (USB first install at `0x0`).
+- The SD updater accepts only the app-only image; the full image is for a first USB install.
+
+## Fork additions
+
+- `src/activities/calculator/` — scientific calculator, solver/CAS/grapher; docs `CALCULATOR.md`.
+- `src/activities/sudoku/` — Sudoku; docs `SUDOKU.md`.
+- `src/activities/chess/` — Chess rules, engine and screens; docs `CHESS.md`.
+- `src/components/toybox/` — Toybox/FreeInkUI subset shared by the apps.
+- Apps are compiled into the firmware, listed under Home → APPS (`HomeActivity`), and ship over OTA with the rest of the image.
+- SD state: `/.crosspoint/calc.cfg`, `calc.hist`, `calc.vars`, `sudoku.sav`, `chess.cfg`, `chess.sav`. Saves survive OTA.
+- Calculator, Sudoku, Chess UI/rules and Toybox are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
 
 ## FreeInk SDK
 
-The [FreeInk SDK](freeink-sdk/) supplies the board profiles, hardware drivers,
-and shared UI components. Before adding an API or device-specific code, check
-the firmware HAL and the SDK source at the revision pinned by this repository.
-Use the [SDK documentation](freeink-sdk/docs/README.md) and
-[FreeInk SDK index](https://freeink.org/llms.txt) to find the relevant contract.
-Check `git submodule status`: a different local SDK revision must be accounted
-for, not silently treated as the pinned firmware dependency.
+- `freeink-sdk/` submodule (branch `main`) supplies board profiles, hardware drivers and shared UI components.
+- `lib/hal/` wraps SDK hardware access for firmware; `docs/contributing/architecture.md` maps the layers.
+- SDK capabilities and board contracts: inspect the pinned submodule source, `freeink-sdk/docs/README.md`, and `https://freeink.org/llms.txt`. `git submodule status` shows the local revision.
 
-## Start here
+## Hardware and platform limits
 
-At session start, run `uname -s`, `git branch --show-current`, `git remote -v`, and `git status --short`. Integration work targets `develop`.
+- Flash: two OTA app slots of `0x640000` (6,553,600 bytes) each; the nightly build fails above 6,553,600 bytes. The fork image is ~5.44 MB, so app-slot headroom is small.
+- Memory: 8 MB PSRAM plus internal DRAM. Budget separately with `HalMemory::getInternalHeap()` and `getPsramHeap()` (`freeBytes`, `minFreeBytes`, `largestBlockBytes`). `HalMemory::allocatePsram()` never falls back to internal RAM; `getDefaultHeap()` includes PSRAM. Internal RAM matters for Wi-Fi, DMA and task stacks.
+- Display: single panel-sized framebuffer of 48,000 bytes (480×800÷8); four orientations (portrait, inverted, landscape CW/CCW); slow monochrome e-ink, ~1–2 s full refresh. Geometry comes from `GfxRenderer` screen width/height and `getOrientedViewableTRBL()`.
+- Stack: task stack sizes are in bytes; this codebase keeps local variables under 256 bytes per frame and sizes worker stacks from measured `uxTaskGetStackHighWaterMark()`.
+- Compiler/runtime: C++20, exceptions and RTTI disabled. Bare `new`/`new[]` aborts on OOM; fallible allocations use `makeUniqueNoThrow` in `lib/Memory/Memory.h`.
+- Logging uses `LOG_INF` / `LOG_DBG` / `LOG_ERR` from `Logging.h`, not raw `Serial`.
+- Storage: no SPIFFS. Settings, caches and app saves live on SD under `/.crosspoint/` through `HalStorage`/`HalFile`; all operations take `storageMutex`, and `HalFile` closes at scope exit. Direct `SdFat`/`SDCardManager` access lives only inside the HAL. SdFat uses the block-device API (`USE_BLOCK_DEVICE_INTERFACE=1`) with `scripts/patch_sdfat.py`.
+- Build flags with behavior/security contracts: `XML_GE=0` (XML general entities disabled), `ARDUINO_USB_MODE`, `ARDUINO_USB_CDC_ON_BOOT`, `EINK_DISPLAY_SINGLE_BUFFER_MODE`, `XML_CONTEXT_BYTES`, `USE_UTF8_LONG_NAMES`, `DESTRUCTOR_CLOSES_FILE`.
+- `platformio.local.ini` is ignored and holds personal overrides; a local `build_flags` replaces the env list unless `${base.build_flags}` and the env flags are re-included.
 
-Act as a senior embedded C++ engineer. Base claims on repository evidence: cite the paths and line numbers that justify a proposed change. Explain the mechanism behind performance or memory claims and justify every new heap allocation. For every fix, tell the human how to verify it.
+## Firmware architecture facts
 
-First inspect the relevant code and current behavior to establish whether a change is needed. Before adding an API, setting, task, persistent state, driver change, or scheduling dependency, tie it to the human requirement and check existing mechanisms. Identify unexplained scope inherited from a stash or branch.
+- HAL entry points: `HalDisplay` (wraps `EInkDisplay`), `HalGPIO` (wraps `InputManager`), `HalStorage`/`HalFile`, `HalMemory`, `HalPowerManager`, plus system, time, frontlight and tilt HALs.
+- Shared singletons: `SETTINGS`, `APP_STATE`, `GUI`, `Storage`, `I18N`.
+- Activities are owned by `ActivityManager` via `std::unique_ptr`; `onEnter()` runs after releasing `RenderLock`; replace/pop calls `onExit()` before destruction (free `onEnter()` allocations, stop/delete workers, close member `HalFile`s there). Pushed parents stay alive and count toward peak RAM.
+- `ActivityManager::begin()` owns the single shared render task; workers call `vTaskDelete()` in `onExit()`. Network flows release Wi-Fi and power locks when they end.
+- Input: `main.cpp` updates `MappedInputManager` once per frame before `ActivityManager::loop()`; activities read the snapshot (`wasPressed`, `wasReleased`, `isPressed`, `wasLongPressed`). Physical buttons map to `MappedInputManager::Button`; raw `HalGPIO::BTN_*` indices appear only in `ButtonRemapActivity`. Touch and shared gestures can synthesize press and release in one frame; `wasLongPressed()` already suppresses the following release.
+- UI hosts: `UiListActivity`, `UiTabListActivity` (tab bar occupies list ring position 0, rows stay zero-based), `UiAppHost` (FreeInkUI layouts, interaction tables, `uiReady` handshake), plus existing popup/dialog hosts. `fui::ListNav` separates selection from scrolling; large lists use `ListProps::rowProvider` with reused bounded storage; `ButtonNavigator` owns nav press/hold callbacks.
+- Framebuffer: one BW buffer. Temporary grayscale overlays pair `storeBwBuffer()` with `restoreBwBuffer()`; `restoreBwBuffer(false)` skips restoring an outdated differential baseline. `GfxRenderer::FrameBufferLoan` lends the buffer during builds (no drawing/display while loaned). Temporary scratch comes from `BuildScratch`.
+- Fonts: built-ins are registered in `src/main.cpp` with `lib/EpdFont/builtinFonts/all.h` and `src/fontIds.h`. `.cpfont` SD fonts work on all boards; vector TTF/OTF/TTC needs PSRAM. `FontCacheManager::PrewarmScope` handles scan/prewarm/render; `releaseSdFontCaches()` frees rebuildable caches.
+- USB Drive exports the SD card over MSC with exclusive host ownership; exit restarts the device.
+- Services/plugins: browser `plugin.js` runs in the browser; firmware interprets manifests, request templates, generic endpoints, bounded jobs, catalogs and events. Contracts: `docs/sd-plugins.md`, `docs/plugin-events.md`, `docs/webserver-endpoints.md`. Protected reads live in `Epub` and the pinned SDK `ContentProtection`.
 
-Use the table to find guidance for the decisions being changed. Read relevant sections, not every file associated with a touched subsystem. Load implementation skills when implementation is needed and `firmware-handoff` at final handoff. Reuse guidance already in context unless it changed or a concrete question requires another read.
+## Build, test and tools
 
-| Decision being changed | Relevant guidance |
-| --- | --- |
-| Routine builds or host setup | [existing environment](.agents/rules/environment.md#build-in-an-existing-environment) |
-| Personal build flags or ports | [local overrides](.agents/rules/environment.md#platformiolocalini-personal-overrides) |
-| Allocation size/failure, buffer or cache lifetime, hot-path containers, or hardware limits | [hardware-resources.md](.agents/rules/hardware-resources.md); use `heap-discipline` for allocation decisions |
-| Optional features in shared code, new struct fields or template code, device-specific code, or SDK bumps | [flash size](.agents/rules/hardware-resources.md#flash-size-unused-features-must-cost-nothing) |
-| Hardware/storage access, rendering contracts, input ownership, or SDK boundaries | [HAL contracts](.agents/rules/architecture-hal.md#hardware-abstraction-layer-hal) and relevant sections of `hal-and-abstractions` |
-| Build flags, dependencies, or board profiles | [build environment and flags](.agents/rules/architecture-hal.md#build-environment) |
-| C or C++ implementation | [coding conventions](.agents/rules/coding-standards.md#naming-conventions); consult the relevant pitfall/allocation section and use `control-flow-clarity` for state modeling |
-| Lists, controls, touch routing, or layout | [shared UI](.agents/rules/ui-activities.md#shared-ui-and-input) and [orientation](.agents/rules/ui-activities.md#orientation-aware-logic) |
-| Input edges or activity/popup transitions | [input ownership](.agents/rules/ui-activities.md#input-frames-and-ownership) and its transition/verification sections |
-| Activity resources or worker tasks | [activity lifecycle](.agents/rules/ui-activities.md#activity-lifecycle-and-memory-management) and [workers](.agents/rules/ui-activities.md#freertos-task-guidelines) |
-| Runtime font discovery, rendering, or cache lifetime | [font ownership](.agents/rules/ui-activities.md#runtime-fonts-and-cache-ownership) |
-| Plugin, service, web endpoint, or protected-book contracts | [service contracts](.agents/rules/architecture-hal.md#service-and-plugin-contracts) and the linked contract that applies |
-| Builds, formatting, or verification | [testing workflow](.agents/rules/testing-debugging.md#testing-and-verification-workflow) and [compact build output](.agents/rules/testing-debugging.md#compact-build-output) |
-| Crashes, CI, or serial measurements | [crash diagnosis](.agents/rules/testing-debugging.md#debugging-crashes) or the matching CI/serial section |
-| Branch creation, merges, commits, or publication | [git-workflow.md](.agents/rules/git-workflow.md) |
-| User-facing strings or language metadata | [translation workflow](.agents/rules/generated-files-cache.md#translation-workflow) |
-| Generated HTML/i18n or font assets | [generated sources](.agents/rules/generated-files-cache.md#files-generated-by-build-scripts) or [font generation](.agents/rules/generated-files-cache.md#font-generation) |
-| Cache formats, layout persistence, or invalidation | [versioning](.agents/rules/generated-files-cache.md#cache-file-format-versioning) and [invalidation](.agents/rules/generated-files-cache.md#cache-invalidation-rules) |
-| New features, activities, settings, libraries, or dependencies | `SCOPE.md` and the `scope-discipline` skill |
-| Restructuring, extraction, or separating unrelated cleanup | the `refactor-for-review` skill |
+- Build: `pio run -e x4pro` → `.pio/build/x4pro/firmware.bin`; CI/release use `pio run -e x4pro-gh_release`. Flash: `pio run -e x4pro -t upload`.
+- Host tests: `pio run -t unit-tests` (gtest suites under `test/`; standalone `cmake -S test -B build/test` + CTest works too). App suites include `ChessTest` and `CalcEngineTest`/`CalcUiTest`/`CalcFontTest`/`CalcFoundationTest`.
+- Formatting: `./bin/clang-format-fix -g` (wrapper requires clang-format 21+).
+- Static analysis: `pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high`.
+- Simulator: `platformio.sim.ini`, env `simulator_x4_pro`; run `.pio/build/simulator_x4_pro/program`. Linux needs SDL2 and OpenSSL dev headers.
+- Serial: `python3 scripts/debugging_monitor.py` (enhanced, plots PSRAM) or `pio device monitor`.
+- Code style follows the current codebase; match surrounding code and conventions.
 
-Repository-local skills live under `.agents/skills/`. Their descriptions identify specific procedures to use when needed; a keyword match alone does not require loading a skill.
+## Generated files and persistent formats
 
-## Human ownership
+- Web UI source is `src/network/html/` (HTML/JS/CSS/SVG); `scripts/build_html.py` runs in pre-build and generates `*.generated.h`.
+- i18n source is `lib/I18n/translations/*.yaml`; regenerate with `python3 scripts/gen_i18n.py lib/I18n/translations lib/I18n/` to produce `lib/I18n/I18nKeys.h`, `I18nStrings.h`, `I18nStrings.cpp`. English is the reference/fallback; other languages fall back to English.
+- User-facing strings use `tr(STR_*)` and need a key in `english.yaml`; log messages may stay hardcoded. `_bcp47` orders language enums/menus; saved preferences use `_language_code`. Details: `docs/i18n.md`.
+- Generated/ignored outputs: `*.generated.h`, `lib/I18n/I18nKeys.h`, `lib/I18n/I18nStrings.*`, `.pio/`, `build/`, `compile_commands.json`, `platformio.local.ini`, `lib/EpdFont/fontsrc/`.
+- Book cache: `/.crosspoint/epub_<path-hash>_<size>_<mtime>/{book.bin,progress.bin,cover.bmp,sections/*.bin}`. Renames/moves preserve progress; same-path size/mtime replacement selects a fresh cache. `Epub::makeCachePath()` computes keys; `Epub::findCachePath()` handles lookup and migration from older path-only `epub_<hash>` folders.
+- Bump `BOOK_CACHE_VERSION` (`lib/Epub/Epub/BookMetadataCache.cpp`) or `SECTION_FILE_VERSION` (`lib/Epub/Epub/Section.cpp`; the partial-build version derives from it) when changing serialized structure or layout-affecting behavior, and update `docs/file-formats.md`. `/.crosspoint/library.idx` (CLX1) has its own version in `docs/file-formats.md` and `lib/LibraryIndex/`.
+- Back up SD progress/state before cache checks; deleting all of `.crosspoint/` also deletes settings, credentials and app saves.
 
-A PR is a long-term maintenance commitment. Working code is not enough: prefer the simplest design that meets the real requirement, fits `SCOPE.md`, and can be understood and maintained by its human owner.
+## Reference docs
 
-Fully autonomous end-to-end agents are forbidden. Review subagents inspect code,
-diffs, history, and recorded checks only. The main agent owns verification:
-reviewers may not write files (including temporary diagnostics), run tests/builds,
-commit, publish, deploy, or flash.
+Docs are not authoritative and may lag the code; current source and `platformio.ini` are the source of truth.
 
-The human must write PR descriptions; agents may give concise factual notes and test
-results, never ready-to-paste PR prose. Creating/amending local commits requires
-explicit human approval. Push only on an explicit human instruction to push;
-edit/commit approval does not authorize it. Never open or close a PR.
-
-Repository-facing prose: use plain English for non-native readers and standard
-technical terms when clearest. Code comments must be short and useful after merge; follow the
-[comment rules](.agents/rules/coding-standards.md#comment-style).
-
-## Mandatory firmware handoff
-
-For every logical change that can affect shipped firmware or its build—including C/C++, build configuration, partitions, code-generation sources, translations, and release scripts—the main agent must complete [firmware-handoff](.agents/skills/firmware-handoff/SKILL.md) before declaring the work ready or making an approved local commit. That skill owns the required checks, four independent reviews, bounded follow-up, and explicit human acceptance of behavior, architecture, and maintenance ownership.
-
-Read-only inquiries, audits, and reviewers do not run implementation handoff. Pure tests, diagnostics, documentation, and host-only Python scripts use a lighter review unless they alter firmware output or its build. Hardware testing remains the human's responsibility and is required before a PR is opened.
+- `docs/contributing/` — architecture, development workflow, getting started, testing/debugging, touch and UI.
+- `docs/` — `file-formats.md`, `i18n.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
+- `CALCULATOR.md`, `SUDOKU.md`, `CHESS.md` — fork app behavior, data and verification.
+- `USER_GUIDE.md` — end-user documentation.
+- `SCOPE.md` — upstream scope (says no interactive apps); this fork intentionally adds them, with the fork app docs above as authority.
