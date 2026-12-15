@@ -1,34 +1,61 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 
+#include "CalcAlloc.h"
 #include "CalcCas.h"
 #include "CalcValue.h"
 
 namespace calc {
 
-constexpr int kMaxListLength = 128;
-constexpr int kMaxMatrixDim = 8;
-constexpr int kMaxListSlots = 4;
-constexpr int kMaxMatrixSlots = 4;
+// TI-84-level capacities; list/matrix value storage is allocated per live slot.
+constexpr int kMaxListLength = 999;
+constexpr int kMaxMatrixDim = 99;
+constexpr int kMaxListSlots = 16;
+constexpr int kMaxMatrixSlots = 10;
 
 struct ValueList {
   int length = 0;
-  Value values[kMaxListLength];
+
+  ValueList() = default;
+  ValueList(ValueList&&) noexcept = default;
+  ValueList& operator=(ValueList&&) noexcept = default;
+  ValueList(const ValueList&) = delete;
+  ValueList& operator=(const ValueList&) = delete;
+
+  Value* values() { return storage.data(); }
+  const Value* values() const { return storage.data(); }
+
+ private:
+  friend struct ValueWorkspace;
+  CalcArray<Value> storage;
 };
 
 struct ValueMatrix {
   int rows = 0;
   int cols = 0;
-  Value values[kMaxMatrixDim * kMaxMatrixDim];
+
+  ValueMatrix() = default;
+  ValueMatrix(ValueMatrix&&) noexcept = default;
+  ValueMatrix& operator=(ValueMatrix&&) noexcept = default;
+  ValueMatrix(const ValueMatrix&) = delete;
+  ValueMatrix& operator=(const ValueMatrix&) = delete;
+
+  Value* values() { return storage.data(); }
+  const Value* values() const { return storage.data(); }
+
+ private:
+  friend struct ValueWorkspace;
+  CalcArray<Value> storage;
 };
 
 struct ValueText {
   char text[kMaxTextLength + 1] = {};
 };
 
-// Caller-owned fixed arena for list/matrix values. Lives in the calculator
-// workspace so scalar stack frames stay small and memory caps are explicit.
+// Caller-owned arena for list/matrix values. Live slots allocate their element
+// buffers on demand; scalar stack frames stay small and memory caps are explicit.
 struct ValueWorkspace {
   ValueList lists[kMaxListSlots];
   ValueMatrix matrices[kMaxMatrixSlots];
@@ -41,6 +68,8 @@ struct ValueWorkspace {
   int textCount = 0;
 
   void reset() {
+    for (int i = 0; i < kMaxListSlots; ++i) lists[i] = ValueList{};
+    for (int i = 0; i < kMaxMatrixSlots; ++i) matrices[i] = ValueMatrix{};
     listCount = 0;
     matrixCount = 0;
     unitCount = 0;

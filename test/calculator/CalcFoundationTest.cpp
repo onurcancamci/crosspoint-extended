@@ -85,6 +85,20 @@ TEST(CalcArenaFoundation, AllocatesAndBoundsListsAndMatrices) {
   workspace.reset();
   EXPECT_EQ(workspace.listAt(0), nullptr);
   EXPECT_EQ(workspace.matrixAt(0), nullptr);
+
+  // Maximum capacities allocate on demand and release cleanly.
+  EXPECT_EQ(workspace.makeListValue(calc::kMaxListLength).kind, calc::ValueKind::List);
+  ASSERT_NE(workspace.listAt(0), nullptr);
+  EXPECT_EQ(workspace.listAt(0)->length, calc::kMaxListLength);
+  ASSERT_NE(workspace.listAt(0)->values(), nullptr);
+  EXPECT_EQ(workspace.makeMatrixValue(calc::kMaxMatrixDim, calc::kMaxMatrixDim).kind, calc::ValueKind::Matrix);
+  ASSERT_NE(workspace.matrixAt(0), nullptr);
+  EXPECT_EQ(workspace.matrixAt(0)->rows, calc::kMaxMatrixDim);
+  EXPECT_EQ(workspace.matrixAt(0)->cols, calc::kMaxMatrixDim);
+  ASSERT_NE(workspace.matrixAt(0)->values(), nullptr);
+  workspace.reset();
+  EXPECT_EQ(workspace.listAt(0), nullptr);
+  EXPECT_EQ(workspace.matrixAt(0), nullptr);
 }
 
 }  // namespace

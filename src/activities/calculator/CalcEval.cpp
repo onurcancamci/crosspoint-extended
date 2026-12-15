@@ -18,6 +18,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kE = 2.71828182845904523536;
 constexpr int kMaxEvalDepth = 96;
+constexpr int kMaxEvaluateCallArgs = 8;
 
 bool finiteReal(const double value, CalcError& error) {
   if (std::isnan(value)) {
@@ -715,7 +716,7 @@ bool evaluateList(const Ast& ast, const Node& node, EvalContext& context, Value&
   int index = 0;
   for (uint8_t cursor = node.a; cursor != kNoNode && cursor < ast.count; cursor = ast.nodes[cursor].next) {
     if (index >= list->length) break;
-    if (!evaluateValueNode(ast, cursor, context, list->values[index], error)) return false;
+    if (!evaluateValueNode(ast, cursor, context, list->values()[index], error)) return false;
     ++index;
   }
   return true;
@@ -761,7 +762,7 @@ bool evaluateMatrix(const Ast& ast, const Node& node, EvalContext& context, Valu
     int colIndex = 0;
     for (uint8_t elem = ast.nodes[row].a; elem != kNoNode && elem < ast.count; elem = ast.nodes[elem].next) {
       if (rowIndex >= matrix->rows || colIndex >= matrix->cols) break;
-      if (!evaluateValueNode(ast, elem, context, matrix->values[rowIndex * matrix->cols + colIndex], error)) {
+      if (!evaluateValueNode(ast, elem, context, matrix->values()[rowIndex * matrix->cols + colIndex], error)) {
         return false;
       }
       ++colIndex;
@@ -801,8 +802,8 @@ bool callComplexBuiltin(const FunctionId id, const Value* args, const int argc, 
           return false;
         }
         ValueList* list = context.workspace.listAt(value.payload.handle);
-        list->values[0] = Value::real(complexAbs(z));
-        list->values[1] = Value::real(complexArg(z));
+        list->values()[0] = Value::real(complexAbs(z));
+        list->values()[1] = Value::real(complexArg(z));
         return true;
       }
       default:
@@ -826,7 +827,8 @@ bool callComplexBuiltin(const FunctionId id, const Value* args, const int argc, 
   return makeComplexResult(result, value, error);
 }
 
-bool evaluateCall(const Ast& ast, const Node& node, EvalContext& context, Value& value, ErrorInfo& error) {
+__attribute__((noinline)) bool evaluateCall(const Ast& ast, const Node& node, EvalContext& context, Value& value,
+                                            ErrorInfo& error) {
   const FunctionId id = static_cast<FunctionId>(node.op);
   if (id == FunctionId::Solve) {
     error = ErrorInfo{CalcError::Unsupported, node.position};
@@ -847,10 +849,10 @@ bool evaluateCall(const Ast& ast, const Node& node, EvalContext& context, Value&
     return true;
   }
 
-  uint8_t argNodes[8] = {};
+  uint8_t argNodes[kMaxEvaluateCallArgs] = {};
   int nodeCount = 0;
   for (uint8_t arg = node.a; arg != kNoNode; arg = ast.nodes[arg].next) {
-    if (nodeCount >= 8) {
+    if (nodeCount >= kMaxEvaluateCallArgs) {
       error = ErrorInfo{CalcError::ArgumentCount, node.position};
       return false;
     }
@@ -922,7 +924,7 @@ bool evaluateCall(const Ast& ast, const Node& node, EvalContext& context, Value&
     return true;
   }
 
-  Value args[8];
+  Value args[kMaxEvaluateCallArgs];
   int argc = 0;
   for (int i = 0; i < nodeCount; ++i) {
     if (!evaluateValueNode(ast, argNodes[i], context, args[argc], error)) return false;
@@ -1083,7 +1085,7 @@ bool evaluateCall(const Ast& ast, const Node& node, EvalContext& context, Value&
     }
     return true;
   }
-  double doubles[8] = {};
+  double doubles[kMaxEvaluateCallArgs] = {};
   for (int i = 0; i < argc; ++i) {
     CalcError code = CalcError::None;
     if (!scalarToDouble(args[i], doubles[i], code)) {
@@ -1116,16 +1118,17 @@ bool evaluateCall(const Ast& ast, const Node& node, EvalContext& context, Value&
   return false;
 }
 
-bool evaluateUserCall(const Ast& ast, const Node& node, EvalContext& context, Value& value, ErrorInfo& error) {
+__attribute__((noinline)) bool evaluateUserCall(const Ast& ast, const Node& node, EvalContext& context, Value& value,
+                                                ErrorInfo& error) {
   const char* name = astName(ast, node.nameOffset, node.nameLength);
   if (name == nullptr) {
     error = ErrorInfo{CalcError::UnknownFunction, node.position};
     return false;
   }
-  Value args[8];
+  Value args[kMaxEvaluateCallArgs];
   int argc = 0;
   for (uint8_t arg = node.a; arg != kNoNode; arg = ast.nodes[arg].next) {
-    if (argc >= 8) {
+    if (argc >= kMaxEvaluateCallArgs) {
       error = ErrorInfo{CalcError::ArgumentCount, node.position};
       return false;
     }
@@ -1151,6 +1154,10 @@ bool evaluateUserCall(const Ast& ast, const Node& node, EvalContext& context, Va
     return false;
   }
   if (context.userCallDepth >= kMaxUserCallDepth) {
+    error = ErrorInfo{CalcError::TooComplex, node.position};
+    return false;
+  }
+  if (context.functionFrames.data() == nullptr && !context.functionFrames.allocate(kMaxUserCallDepth)) {
     error = ErrorInfo{CalcError::TooComplex, node.position};
     return false;
   }
@@ -1190,7 +1197,7 @@ bool evaluateUserCall(const Ast& ast, const Node& node, EvalContext& context, Va
   }
   ParsedStatement statement;
   const uint8_t frame = context.userCallDepth++;
-  Ast& frameAst = context.functionFrames[frame];
+  Ast& frameAst = context.functionFrames.data()[frame];
   bool ok = parseStatement(function->body, static_cast<int>(std::strlen(function->body)), frameAst, statement);
   if (ok && statement.kind != StatementKind::Expression) {
     ok = false;
@@ -1513,7 +1520,7 @@ bool evaluateValueNode(const Ast& ast, const uint8_t nodeIndex, EvalContext& con
           error = ErrorInfo{CalcError::Domain, node.position};
           return false;
         }
-        value = list->values[index - 1];
+        value = list->values()[index - 1];
         return true;
       }
       if (container.kind == ValueKind::Matrix) {
@@ -1522,7 +1529,7 @@ bool evaluateValueNode(const Ast& ast, const uint8_t nodeIndex, EvalContext& con
           error = ErrorInfo{CalcError::Domain, node.position};
           return false;
         }
-        value = matrix->values[index - 1];
+        value = matrix->values()[index - 1];
         return true;
       }
       error = ErrorInfo{CalcError::Unsupported, node.position};
@@ -1575,7 +1582,7 @@ bool evaluateValueNode(const Ast& ast, const uint8_t nodeIndex, EvalContext& con
         return false;
       }
       ValueList* result = context.workspace.listAt(value.payload.handle);
-      for (int i = 0; i < count; ++i) result->values[i] = list->values[start - 1 + i];
+      for (int i = 0; i < count; ++i) result->values()[i] = list->values()[start - 1 + i];
       return true;
     }
     case NodeKind::List:

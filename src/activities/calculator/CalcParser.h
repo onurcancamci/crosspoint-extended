@@ -7,9 +7,10 @@
 
 namespace calc {
 
-constexpr int kMaxAstNodes = 96;
+// Node links are uint8_t with kNoNode as sentinel, so the node cap stays below 255.
+constexpr int kMaxAstNodes = 240;
 constexpr int kMaxParseDepth = 32;
-constexpr int kMaxAstNameBytes = 256;
+constexpr int kMaxAstNameBytes = 512;
 constexpr int kMaxNameLength = 31;
 constexpr uint8_t kNoNode = 255;
 

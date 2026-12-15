@@ -117,14 +117,15 @@ solve(x*y = 6; x + y = 5)           -> Newton solution
 solve(A*X = B, X)                   -> matrix/vector linear solve
 ```
 
-Linear systems use Gaussian elimination up to 8 unknowns; singular systems
+Linear systems use Gaussian elimination up to 10 unknowns; singular systems
 report `NO UNIQUE SOLUTION`, nonlinear systems use bounded multi-start Newton
 and report `NO CONVERGENCE` if no root is found.
 
 ### Single-variable solver
 
 - Polynomial extraction solves linear/quadratic equations in closed form and
-  uses rational root search + Durand-Kerner for higher-degree/complex roots.
+  uses rational root search + Durand-Kerner for higher-degree/complex roots up
+  to degree 30.
 - Real roots are found by dense sampling, bisection, tangent/even-multiplicity
   local-minimum detection and optional guess Newton mode (`solve(expr, x,
   guess)` or interval `solve(expr, x, lo, hi)`).
@@ -176,8 +177,8 @@ solve(A*X = B, X)
 ```
 
 Matrix/list operations accept rational/complex elements and enforce dimension
-checks; singular inverses report `NOT INVERTIBLE`. Caps: 8×8 matrices, 128-entry
-lists, 4 live list slots and 4 live matrix slots in the workspace.
+checks; singular inverses report `NOT INVERTIBLE`. Caps: 99×99 matrices,
+999-entry lists, 16 live list slots and 10 live matrix slots in the workspace.
 
 ## CAS-lite (symbolic)
 
@@ -206,7 +207,7 @@ steps before falling back to the numeric limiter, e.g.
 
 Supported integration covers polynomial, linear-inner-function and simple
 power forms; unsupported integrals report `ERR: UNSUPPORTED` rather than a
-wrong result. Limits: fixed CAS tree budget (384 nodes) and no arbitrary
+wrong result. Limits: fixed CAS tree budget (512 nodes) and no arbitrary
 precision.
 
 ## User functions and persistence
@@ -235,12 +236,14 @@ Legacy six-field `calc.cfg` files remain readable; optional trailing format and
 grid fields are validated and invalid values ignored. Variable lines carry a
 type tag (`#d/#r/#c/#b/#l/#m/#u/#s`); untagged older lines still load. Symbolic
 values reload through the CAS simplifier; text values are transient and are not
-persisted. Variables/functions load on entry and save on exit, home gesture and
-sleep. Firmware OTA does not touch the SD card.
+persisted. Variable definition lines are capped at 192 bytes and each value is
+formatted into a 128-byte buffer, so larger list/matrix values are dropped on
+save. Variables/functions load on entry and
+save on exit, home gesture and sleep. Firmware OTA does not touch the SD card.
 
 ## Graph
 
-`FUNC → GRAPH` opens a full-screen plot of curves separated by `;` (up to 3).
+`FUNC → GRAPH` opens a full-screen plot of curves separated by `;` (up to 10).
 Supported plot forms:
 
 ```text
@@ -271,14 +274,22 @@ seq(n^2, n, 1, 12)         # sequence points (n, a_n)
 
 ## Deliberate limits
 
-- Expression buffer is 512 bytes; history expression/result text is bounded.
-- Fixed workspace caps: 64 variables, 16 user functions (4 params, 160-byte
-  body), 384 CAS nodes, 8×8 matrices, 128-entry lists, 4 live list/matrix
-  slots, 12 unit quantities. No heap allocation per AST node or solver step.
+- Expression buffer is 512 bytes; history keeps 50 entries with full 512-byte
+  expressions and 95-character results (96-byte buffer).
+- Workspace caps: 64 variables, 16 user functions (4 params, 160-byte body),
+  512 CAS nodes, 99×99 matrices, 999-entry lists, 16 live list slots, 10 live
+  matrix slots, 12 unit quantities. List/matrix value buffers, large matrix
+  scratch, history entries and user-function AST frames allocate on demand
+  (PSRAM on PSRAM boards, internal RAM otherwise) and fail with `TOO COMPLEX`;
+  if history cannot allocate it is unavailable for the session. No per-AST-node
+  heap allocation; list/matrix buffers and solver/statistics scratch allocate per
+  produced value or operation.
 - No pretty 2D typesetting, LaTeX, 3D graphs, natural-language input,
   arbitrary-precision rationals, full Risch integration or general symbolic CAS.
-- Workspace slots are compacted at statement boundaries; live list/matrix
-  value caps remain fixed (4 list, 4 matrix, 12 unit, 4 text slots).
+- Expression ASTs hold up to 240 nodes; evaluation nesting remains capped at 96
+  levels, so very long flat operator chains report `TOO COMPLEX`.
+- Workspace slots are compacted at statement boundaries; live slot caps remain
+  fixed (16 list, 10 matrix, 12 unit, 4 text slots).
 - Graph analysis/trace/table use the active curve; intersections are reported
   between `y=f(x)` curves. Implicit/inequality analysis is not symbolically
   solved.

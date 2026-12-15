@@ -62,7 +62,7 @@ constexpr FunctionInfo kFunctions[] = {
     {"asech", FunctionId::Asech, 1, 1},
     {"acsch", FunctionId::Acsch, 1, 1},
     {"acoth", FunctionId::Acoth, 1, 1},
-    {"solve", FunctionId::Solve, 1, 8},
+    {"solve", FunctionId::Solve, 1, kMaxLinearUnknowns},
     {"re", FunctionId::Re, 1, 1},
     {"im", FunctionId::Im, 1, 1},
     {"conj", FunctionId::Conj, 1, 1},

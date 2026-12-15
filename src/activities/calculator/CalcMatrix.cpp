@@ -51,31 +51,36 @@ bool invertOrSolve(const ValueMatrix& input, const bool invert, const ValueMatri
     return false;
   }
   const int rhsCols = rhs != nullptr ? rhs->cols : (invert ? n : 0);
-  ComplexNumber augmented[kMaxMatrixDim][kMaxMatrixDim * 2] = {};
+  const int width = n + rhsCols;
+  CalcArray<ComplexNumber> augmented;
+  if (!augmented.allocate(static_cast<size_t>(n) * static_cast<size_t>(width))) {
+    error = CalcError::TooComplex;
+    return false;
+  }
+  const auto aug = [&](const int row, const int col) -> ComplexNumber& { return augmented.data()[row * width + col]; };
   for (int row = 0; row < n; ++row) {
     for (int col = 0; col < n; ++col) {
-      if (!elementToComplex(input.values[row * input.cols + col], augmented[row][col])) {
+      if (!elementToComplex(input.values()[row * input.cols + col], aug(row, col))) {
         error = CalcError::Domain;
         return false;
       }
     }
     if (invert) {
-      for (int col = 0; col < n; ++col) augmented[row][n + col] = ComplexNumber{row == col ? 1.0 : 0.0, 0.0};
+      for (int col = 0; col < n; ++col) aug(row, n + col) = ComplexNumber{row == col ? 1.0 : 0.0, 0.0};
     } else if (rhs != nullptr) {
       for (int col = 0; col < rhsCols; ++col) {
-        if (!elementToComplex(rhs->values[row * rhs->cols + col], augmented[row][n + col])) {
+        if (!elementToComplex(rhs->values()[row * rhs->cols + col], aug(row, n + col))) {
           error = CalcError::Domain;
           return false;
         }
       }
     }
   }
-  const int width = n + rhsCols;
   for (int col = 0; col < n; ++col) {
     int pivot = col;
-    double best = complexAbs(augmented[col][col]);
+    double best = complexAbs(aug(col, col));
     for (int row = col + 1; row < n; ++row) {
-      const double magnitude = complexAbs(augmented[row][col]);
+      const double magnitude = complexAbs(aug(row, col));
       if (magnitude > best) {
         best = magnitude;
         pivot = row;
@@ -86,12 +91,12 @@ bool invertOrSolve(const ValueMatrix& input, const bool invert, const ValueMatri
       return false;
     }
     if (pivot != col) {
-      for (int k = 0; k < width; ++k) complexSwap(augmented[col][k], augmented[pivot][k]);
+      for (int k = 0; k < width; ++k) complexSwap(aug(col, k), aug(pivot, k));
     }
     bool divisionByZero = false;
-    const ComplexNumber pivotValue = augmented[col][col];
+    const ComplexNumber pivotValue = aug(col, col);
     for (int k = col; k < width; ++k) {
-      augmented[col][k] = complexDiv(augmented[col][k], pivotValue, divisionByZero);
+      aug(col, k) = complexDiv(aug(col, k), pivotValue, divisionByZero);
       if (divisionByZero) {
         error = CalcError::NotInvertible;
         return false;
@@ -99,12 +104,12 @@ bool invertOrSolve(const ValueMatrix& input, const bool invert, const ValueMatri
     }
     for (int row = 0; row < n; ++row) {
       if (row == col) continue;
-      const ComplexNumber factor = augmented[row][col];
+      const ComplexNumber factor = aug(row, col);
       if (factor.real == 0.0 && factor.imag == 0.0) continue;
       for (int k = col; k < width; ++k) {
-        augmented[row][k] = complexSub(augmented[row][k], complexMul(factor, augmented[col][k]));
+        aug(row, k) = complexSub(aug(row, k), complexMul(factor, aug(col, k)));
       }
-      augmented[row][col] = ComplexNumber{0.0, 0.0};
+      aug(row, col) = ComplexNumber{0.0, 0.0};
     }
   }
   if (invert) {
@@ -114,9 +119,13 @@ bool invertOrSolve(const ValueMatrix& input, const bool invert, const ValueMatri
       return false;
     }
     ValueMatrix* matrix = workspace.matrixAt(result.payload.handle);
+    if (matrix == nullptr) {
+      error = CalcError::TooComplex;
+      return false;
+    }
     for (int row = 0; row < n; ++row) {
       for (int col = 0; col < n; ++col) {
-        if (!complexToElement(augmented[row][n + col], matrix->values[row * n + col])) {
+        if (!complexToElement(aug(row, n + col), matrix->values()[row * n + col])) {
           error = CalcError::Domain;
           return false;
         }
@@ -132,9 +141,13 @@ bool invertOrSolve(const ValueMatrix& input, const bool invert, const ValueMatri
     return false;
   }
   ValueMatrix* matrix = workspace.matrixAt(result.payload.handle);
+  if (matrix == nullptr) {
+    error = CalcError::TooComplex;
+    return false;
+  }
   for (int row = 0; row < n; ++row) {
     for (int col = 0; col < rhsCols; ++col) {
-      if (!complexToElement(augmented[row][n + col], matrix->values[row * rhsCols + col])) {
+      if (!complexToElement(aug(row, n + col), matrix->values()[row * rhsCols + col])) {
         error = CalcError::Domain;
         return false;
       }
@@ -166,7 +179,7 @@ bool listOrMatrixScalarBinary(const BinaryOp op, const Value& container, const V
     ValueList* result = workspace.listAt(out.payload.handle);
     for (int i = 0; i < list->length; ++i) {
       ComplexNumber item{};
-      if (!elementToComplex(list->values[i], item)) {
+      if (!elementToComplex(list->values()[i], item)) {
         error = CalcError::Domain;
         return false;
       }
@@ -194,7 +207,7 @@ bool listOrMatrixScalarBinary(const BinaryOp op, const Value& container, const V
         error = CalcError::Unsupported;
         return false;
       }
-      if (!complexToElement(combined, result->values[i])) {
+      if (!complexToElement(combined, result->values()[i])) {
         error = CalcError::Domain;
         return false;
       }
@@ -216,7 +229,7 @@ bool listOrMatrixScalarBinary(const BinaryOp op, const Value& container, const V
   for (int row = 0; row < matrix->rows; ++row) {
     for (int col = 0; col < matrix->cols; ++col) {
       ComplexNumber item{};
-      if (!elementToComplex(matrix->values[row * matrix->cols + col], item)) {
+      if (!elementToComplex(matrix->values()[row * matrix->cols + col], item)) {
         error = CalcError::Domain;
         return false;
       }
@@ -244,7 +257,7 @@ bool listOrMatrixScalarBinary(const BinaryOp op, const Value& container, const V
         error = CalcError::Unsupported;
         return false;
       }
-      if (!complexToElement(combined, result->values[row * matrix->cols + col])) {
+      if (!complexToElement(combined, result->values()[row * matrix->cols + col])) {
         error = CalcError::Domain;
         return false;
       }
@@ -270,12 +283,13 @@ bool matrixAddSub(const BinaryOp op, const ValueMatrix& a, const ValueMatrix& b,
     for (int col = 0; col < a.cols; ++col) {
       ComplexNumber x{};
       ComplexNumber y{};
-      if (!elementToComplex(a.values[row * a.cols + col], x) || !elementToComplex(b.values[row * a.cols + col], y)) {
+      if (!elementToComplex(a.values()[row * a.cols + col], x) ||
+          !elementToComplex(b.values()[row * a.cols + col], y)) {
         error = CalcError::Domain;
         return false;
       }
       const ComplexNumber value = op == BinaryOp::Add ? complexAdd(x, y) : complexSub(x, y);
-      if (!complexToElement(value, result->values[row * a.cols + col])) {
+      if (!complexToElement(value, result->values()[row * a.cols + col])) {
         error = CalcError::Domain;
         return false;
       }
@@ -303,13 +317,13 @@ bool matrixMultiply(const ValueMatrix& a, const ValueMatrix& b, ValueWorkspace& 
       for (int k = 0; k < a.cols; ++k) {
         ComplexNumber x{};
         ComplexNumber y{};
-        if (!elementToComplex(a.values[row * a.cols + k], x) || !elementToComplex(b.values[k * b.cols + col], y)) {
+        if (!elementToComplex(a.values()[row * a.cols + k], x) || !elementToComplex(b.values()[k * b.cols + col], y)) {
           error = CalcError::Domain;
           return false;
         }
         sum = complexAdd(sum, complexMul(x, y));
       }
-      if (!complexToElement(sum, result->values[row * b.cols + col])) {
+      if (!complexToElement(sum, result->values()[row * b.cols + col])) {
         error = CalcError::Domain;
         return false;
       }
@@ -332,8 +346,8 @@ bool listElementwise(const BinaryOp op, const ValueList& a, const ValueList& b, 
       return false;
     }
     ValueList* result = workspace.listAt(out.payload.handle);
-    for (int i = 0; i < a.length; ++i) result->values[i] = a.values[i];
-    for (int i = 0; i < b.length; ++i) result->values[a.length + i] = b.values[i];
+    for (int i = 0; i < a.length; ++i) result->values()[i] = a.values()[i];
+    for (int i = 0; i < b.length; ++i) result->values()[a.length + i] = b.values()[i];
     error = CalcError::None;
     return true;
   }
@@ -351,12 +365,12 @@ bool listElementwise(const BinaryOp op, const ValueList& a, const ValueList& b, 
     for (int i = 0; i < a.length; ++i) {
       ComplexNumber x{};
       ComplexNumber y{};
-      if (!elementToComplex(a.values[i], x) || !elementToComplex(b.values[i], y)) {
+      if (!elementToComplex(a.values()[i], x) || !elementToComplex(b.values()[i], y)) {
         error = CalcError::Domain;
         return false;
       }
       const ComplexNumber value = op == BinaryOp::Add ? complexAdd(x, y) : complexSub(x, y);
-      if (!complexToElement(value, result->values[i])) {
+      if (!complexToElement(value, result->values()[i])) {
         error = CalcError::Domain;
         return false;
       }
@@ -374,11 +388,11 @@ bool listElementwise(const BinaryOp op, const ValueList& a, const ValueList& b, 
     for (int i = 0; i < a.length; ++i) {
       ComplexNumber x{};
       ComplexNumber y{};
-      if (!elementToComplex(a.values[i], x) || !elementToComplex(b.values[i], y)) {
+      if (!elementToComplex(a.values()[i], x) || !elementToComplex(b.values()[i], y)) {
         error = CalcError::Domain;
         return false;
       }
-      if (!complexToElement(complexMul(x, y), result->values[i])) {
+      if (!complexToElement(complexMul(x, y), result->values()[i])) {
         error = CalcError::Domain;
         return false;
       }
@@ -390,47 +404,39 @@ bool listElementwise(const BinaryOp op, const ValueList& a, const ValueList& b, 
   return false;
 }
 
-bool extractVector(const Value& value, ValueWorkspace& workspace, ComplexNumber* out, int& count, CalcError& error) {
+struct VectorView {
+  const ValueList* list = nullptr;
+  const ValueMatrix* matrix = nullptr;
+  int count = 0;
+
+  bool get(const int index, ComplexNumber& out) const {
+    if (list != nullptr) return elementToComplex(list->values()[index], out);
+    if (matrix != nullptr) return elementToComplex(matrix->values()[index], out);
+    return false;
+  }
+};
+
+bool makeVectorView(const Value& value, ValueWorkspace& workspace, VectorView& view, CalcError& error) {
   if (value.kind == ValueKind::List) {
-    const ValueList* list = workspace.listAt(value.payload.handle);
-    if (list == nullptr) {
+    view.list = workspace.listAt(value.payload.handle);
+    if (view.list == nullptr) {
       error = CalcError::Domain;
       return false;
     }
-    count = list->length;
-    if (count > kMaxMatrixDim * kMaxMatrixDim) {
-      error = CalcError::TooComplex;
-      return false;
-    }
-    for (int i = 0; i < count; ++i) {
-      if (!elementToComplex(list->values[i], out[i])) {
-        error = CalcError::Domain;
-        return false;
-      }
-    }
+    view.count = view.list->length;
     return true;
   }
   if (value.kind == ValueKind::Matrix) {
-    const ValueMatrix* matrix = workspace.matrixAt(value.payload.handle);
-    if (matrix == nullptr) {
+    view.matrix = workspace.matrixAt(value.payload.handle);
+    if (view.matrix == nullptr) {
       error = CalcError::Domain;
       return false;
     }
-    if (matrix->rows != 1 && matrix->cols != 1) {
+    if (view.matrix->rows != 1 && view.matrix->cols != 1) {
       error = CalcError::DimensionMismatch;
       return false;
     }
-    count = matrix->rows * matrix->cols;
-    if (count > kMaxMatrixDim * kMaxMatrixDim) {
-      error = CalcError::TooComplex;
-      return false;
-    }
-    for (int i = 0; i < count; ++i) {
-      if (!elementToComplex(matrix->values[i], out[i])) {
-        error = CalcError::Domain;
-        return false;
-      }
-    }
+    view.count = view.matrix->rows * view.matrix->cols;
     return true;
   }
   error = CalcError::DimensionMismatch;
@@ -442,21 +448,27 @@ bool matrixDeterminant(const ValueMatrix& matrix, ComplexNumber& out, CalcError&
     error = CalcError::DimensionMismatch;
     return false;
   }
-  ComplexNumber work[kMaxMatrixDim][kMaxMatrixDim] = {};
-  for (int row = 0; row < matrix.rows; ++row) {
-    for (int col = 0; col < matrix.cols; ++col) {
-      if (!elementToComplex(matrix.values[row * matrix.cols + col], work[row][col])) {
+  const int n = matrix.rows;
+  CalcArray<ComplexNumber> work;
+  if (!work.allocate(static_cast<size_t>(n) * static_cast<size_t>(n))) {
+    error = CalcError::TooComplex;
+    return false;
+  }
+  const auto at = [&](const int row, const int col) -> ComplexNumber& { return work.data()[row * n + col]; };
+  for (int row = 0; row < n; ++row) {
+    for (int col = 0; col < n; ++col) {
+      if (!elementToComplex(matrix.values()[row * n + col], at(row, col))) {
         error = CalcError::Domain;
         return false;
       }
     }
   }
   ComplexNumber det{1.0, 0.0};
-  for (int col = 0; col < matrix.cols; ++col) {
+  for (int col = 0; col < n; ++col) {
     int pivot = col;
-    double best = complexAbs(work[col][col]);
-    for (int row = col + 1; row < matrix.rows; ++row) {
-      const double magnitude = complexAbs(work[row][col]);
+    double best = complexAbs(at(col, col));
+    for (int row = col + 1; row < n; ++row) {
+      const double magnitude = complexAbs(at(row, col));
       if (magnitude > best) {
         best = magnitude;
         pivot = row;
@@ -468,16 +480,16 @@ bool matrixDeterminant(const ValueMatrix& matrix, ComplexNumber& out, CalcError&
       return true;
     }
     if (pivot != col) {
-      for (int k = 0; k < matrix.cols; ++k) complexSwap(work[col][k], work[pivot][k]);
+      for (int k = 0; k < n; ++k) complexSwap(at(col, k), at(pivot, k));
       det = complexNeg(det);
     }
-    det = complexMul(det, work[col][col]);
+    det = complexMul(det, at(col, col));
     bool divisionByZero = false;
-    for (int row = col + 1; row < matrix.rows; ++row) {
-      const ComplexNumber factor = complexDiv(work[row][col], work[col][col], divisionByZero);
+    for (int row = col + 1; row < n; ++row) {
+      const ComplexNumber factor = complexDiv(at(row, col), at(col, col), divisionByZero);
       if (divisionByZero) break;
-      for (int k = col; k < matrix.cols; ++k) {
-        work[row][k] = complexSub(work[row][k], complexMul(factor, work[col][k]));
+      for (int k = col; k < n; ++k) {
+        at(row, k) = complexSub(at(row, k), complexMul(factor, at(col, k)));
       }
     }
   }
@@ -489,10 +501,15 @@ bool matrixDeterminant(const ValueMatrix& matrix, ComplexNumber& out, CalcError&
 bool matrixRref(const ValueMatrix& input, int* rankOut, ValueWorkspace* workspace, Value* out, CalcError& error) {
   const int rows = input.rows;
   const int cols = input.cols;
-  ComplexNumber work[kMaxMatrixDim][kMaxMatrixDim] = {};
+  CalcArray<ComplexNumber> work;
+  if (!work.allocate(static_cast<size_t>(rows) * static_cast<size_t>(cols))) {
+    error = CalcError::TooComplex;
+    return false;
+  }
+  const auto at = [&](const int row, const int col) -> ComplexNumber& { return work.data()[row * cols + col]; };
   for (int row = 0; row < rows; ++row) {
     for (int col = 0; col < cols; ++col) {
-      if (!elementToComplex(input.values[row * cols + col], work[row][col])) {
+      if (!elementToComplex(input.values()[row * cols + col], at(row, col))) {
         error = CalcError::Domain;
         return false;
       }
@@ -501,9 +518,9 @@ bool matrixRref(const ValueMatrix& input, int* rankOut, ValueWorkspace* workspac
   int rank = 0;
   for (int col = 0; col < cols && rank < rows; ++col) {
     int pivot = rank;
-    double best = complexAbs(work[rank][col]);
+    double best = complexAbs(at(rank, col));
     for (int row = rank + 1; row < rows; ++row) {
-      const double magnitude = complexAbs(work[row][col]);
+      const double magnitude = complexAbs(at(row, col));
       if (magnitude > best) {
         best = magnitude;
         pivot = row;
@@ -511,17 +528,17 @@ bool matrixRref(const ValueMatrix& input, int* rankOut, ValueWorkspace* workspac
     }
     if (best <= 1e-12) continue;
     if (pivot != rank) {
-      for (int k = 0; k < cols; ++k) complexSwap(work[rank][k], work[pivot][k]);
+      for (int k = 0; k < cols; ++k) complexSwap(at(rank, k), at(pivot, k));
     }
     bool divisionByZero = false;
-    const ComplexNumber pivotValue = work[rank][col];
-    for (int k = 0; k < cols; ++k) work[rank][k] = complexDiv(work[rank][k], pivotValue, divisionByZero);
+    const ComplexNumber pivotValue = at(rank, col);
+    for (int k = 0; k < cols; ++k) at(rank, k) = complexDiv(at(rank, k), pivotValue, divisionByZero);
     for (int row = 0; row < rows; ++row) {
       if (row == rank) continue;
-      const ComplexNumber factor = work[row][col];
+      const ComplexNumber factor = at(row, col);
       if (factor.real == 0.0 && factor.imag == 0.0) continue;
       for (int k = 0; k < cols; ++k) {
-        work[row][k] = complexSub(work[row][k], complexMul(factor, work[rank][k]));
+        at(row, k) = complexSub(at(row, k), complexMul(factor, at(rank, k)));
       }
     }
     ++rank;
@@ -534,9 +551,13 @@ bool matrixRref(const ValueMatrix& input, int* rankOut, ValueWorkspace* workspac
       return false;
     }
     ValueMatrix* matrix = workspace->matrixAt(result.payload.handle);
+    if (matrix == nullptr) {
+      error = CalcError::TooComplex;
+      return false;
+    }
     for (int row = 0; row < rows; ++row) {
       for (int col = 0; col < cols; ++col) {
-        if (!complexToElement(work[row][col], matrix->values[row * cols + col])) {
+        if (!complexToElement(at(row, col), matrix->values()[row * cols + col])) {
           error = CalcError::Domain;
           return false;
         }
@@ -717,7 +738,7 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
     ValueMatrix* matrix = workspace.matrixAt(out.payload.handle);
     for (int row = 0; row < rows; ++row) {
       for (int col = 0; col < cols; ++col) {
-        matrix->values[row * cols + col] = Value::rational(RationalNumber{row == col ? 1 : 0, 1});
+        matrix->values()[row * cols + col] = Value::rational(RationalNumber{row == col ? 1 : 0, 1});
       }
     }
     return true;
@@ -747,8 +768,8 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
         return false;
       }
       ValueList* list = workspace.listAt(out.payload.handle);
-      list->values[0] = Value::rational(RationalNumber{matrix->rows, 1});
-      list->values[1] = Value::rational(RationalNumber{matrix->cols, 1});
+      list->values()[0] = Value::rational(RationalNumber{matrix->rows, 1});
+      list->values()[1] = Value::rational(RationalNumber{matrix->cols, 1});
       return true;
     }
     if (args[0].kind == ValueKind::List) {
@@ -771,8 +792,8 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
         return false;
       }
       ValueList* dims = workspace.listAt(out.payload.handle);
-      dims->values[0] = Value::rational(RationalNumber{1, 1});
-      dims->values[1] = Value::rational(RationalNumber{list->length, 1});
+      dims->values()[0] = Value::rational(RationalNumber{1, 1});
+      dims->values()[1] = Value::rational(RationalNumber{list->length, 1});
       return true;
     }
     error = CalcError::DimensionMismatch;
@@ -783,38 +804,51 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
       error = CalcError::ArgumentCount;
       return false;
     }
-    ComplexNumber left[kMaxMatrixDim * kMaxMatrixDim] = {};
-    ComplexNumber right[kMaxMatrixDim * kMaxMatrixDim] = {};
-    int leftCount = 0;
-    int rightCount = 0;
-    if (!extractVector(args[0], workspace, left, leftCount, error) ||
-        !extractVector(args[1], workspace, right, rightCount, error)) {
+    VectorView left;
+    VectorView right;
+    if (!makeVectorView(args[0], workspace, left, error) || !makeVectorView(args[1], workspace, right, error)) {
       return false;
     }
     if (id == FunctionId::Dot) {
-      if (leftCount != rightCount) {
+      if (left.count != right.count) {
         error = CalcError::DimensionMismatch;
         return false;
       }
       ComplexNumber sum{0.0, 0.0};
-      for (int i = 0; i < leftCount; ++i) sum = complexAdd(sum, complexMul(left[i], right[i]));
+      for (int i = 0; i < left.count; ++i) {
+        ComplexNumber a{};
+        ComplexNumber b{};
+        if (!left.get(i, a) || !right.get(i, b)) {
+          error = CalcError::Domain;
+          return false;
+        }
+        sum = complexAdd(sum, complexMul(a, b));
+      }
       return complexToElement(sum, out);
     }
-    if (leftCount != 3 || rightCount != 3) {
+    if (left.count != 3 || right.count != 3) {
       error = CalcError::DimensionMismatch;
       return false;
     }
-    const ComplexNumber x = complexSub(complexMul(left[1], right[2]), complexMul(left[2], right[1]));
-    const ComplexNumber y = complexSub(complexMul(left[2], right[0]), complexMul(left[0], right[2]));
-    const ComplexNumber z = complexSub(complexMul(left[0], right[1]), complexMul(left[1], right[0]));
+    ComplexNumber l[3] = {};
+    ComplexNumber r[3] = {};
+    for (int i = 0; i < 3; ++i) {
+      if (!left.get(i, l[i]) || !right.get(i, r[i])) {
+        error = CalcError::Domain;
+        return false;
+      }
+    }
+    const ComplexNumber x = complexSub(complexMul(l[1], r[2]), complexMul(l[2], r[1]));
+    const ComplexNumber y = complexSub(complexMul(l[2], r[0]), complexMul(l[0], r[2]));
+    const ComplexNumber z = complexSub(complexMul(l[0], r[1]), complexMul(l[1], r[0]));
     out = workspace.makeListValue(3);
     if (out.kind == ValueKind::Invalid) {
       error = CalcError::TooComplex;
       return false;
     }
     ValueList* list = workspace.listAt(out.payload.handle);
-    if (!complexToElement(x, list->values[0]) || !complexToElement(y, list->values[1]) ||
-        !complexToElement(z, list->values[2])) {
+    if (!complexToElement(x, list->values()[0]) || !complexToElement(y, list->values()[1]) ||
+        !complexToElement(z, list->values()[2])) {
       error = CalcError::Domain;
       return false;
     }
@@ -827,9 +861,8 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
       return false;
     }
     if (id == FunctionId::Norm) {
-      ComplexNumber vector[kMaxMatrixDim * kMaxMatrixDim] = {};
-      int count = 0;
-      if (!extractVector(args[0], workspace, vector, count, error)) return false;
+      VectorView vector;
+      if (!makeVectorView(args[0], workspace, vector, error)) return false;
       double p = 2.0;
       if (argc >= 2) {
         int64_t pInt = 0;
@@ -838,7 +871,14 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
         if (ok && pInt > 0) p = static_cast<double>(pInt);
       }
       double sum = 0.0;
-      for (int i = 0; i < count; ++i) sum += std::pow(complexAbs(vector[i]), p);
+      for (int i = 0; i < vector.count; ++i) {
+        ComplexNumber item{};
+        if (!vector.get(i, item)) {
+          error = CalcError::Domain;
+          return false;
+        }
+        sum += std::pow(complexAbs(item), p);
+      }
       out = Value::real(std::pow(sum, 1.0 / p));
       return true;
     }
@@ -867,7 +907,7 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
       ValueMatrix* result = workspace.matrixAt(out.payload.handle);
       for (int row = 0; row < matrix->rows; ++row) {
         for (int col = 0; col < matrix->cols; ++col) {
-          result->values[col * matrix->rows + row] = matrix->values[row * matrix->cols + col];
+          result->values()[col * matrix->rows + row] = matrix->values()[row * matrix->cols + col];
         }
       }
       return true;
@@ -880,7 +920,7 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
       ComplexNumber sum{0.0, 0.0};
       for (int i = 0; i < matrix->rows; ++i) {
         ComplexNumber value{};
-        if (!elementToComplex(matrix->values[i * matrix->cols + i], value)) {
+        if (!elementToComplex(matrix->values()[i * matrix->cols + i], value)) {
           error = CalcError::Domain;
           return false;
         }
@@ -900,7 +940,7 @@ bool matrixBuiltin(const FunctionId id, const Value* args, const int argc, Value
       double sum = 0.0;
       for (int i = 0; i < matrix->rows * matrix->cols; ++i) {
         ComplexNumber value{};
-        if (!elementToComplex(matrix->values[i], value)) {
+        if (!elementToComplex(matrix->values()[i], value)) {
           error = CalcError::Domain;
           return false;
         }
@@ -941,7 +981,7 @@ bool matrixSolveLinear(const Value& matrixValue, const Value& rhsValue, ValueWor
       return false;
     }
     ValueMatrix* rhsData = workspace.matrixAt(rhsMatrix.payload.handle);
-    for (int i = 0; i < rhsList->length; ++i) rhsData->values[i] = rhsList->values[i];
+    for (int i = 0; i < rhsList->length; ++i) rhsData->values()[i] = rhsList->values()[i];
     Value solutionMatrix;
     if (!invertOrSolve(*matrix, false, rhsData, workspace, solutionMatrix, error)) return false;
     const ValueMatrix* solution = workspace.matrixAt(solutionMatrix.payload.handle);
@@ -951,7 +991,7 @@ bool matrixSolveLinear(const Value& matrixValue, const Value& rhsValue, ValueWor
       return false;
     }
     ValueList* solutionList = workspace.listAt(out.payload.handle);
-    for (int i = 0; i < solution->rows; ++i) solutionList->values[i] = solution->values[i];
+    for (int i = 0; i < solution->rows; ++i) solutionList->values()[i] = solution->values()[i];
     return true;
   }
   error = CalcError::DimensionMismatch;

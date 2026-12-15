@@ -43,7 +43,7 @@ constexpr const char* kHelpPages[kHelpPageCount][5] = {
      "Unsupported integrals report an error."},
     {"GRAPH", "y = f(x); x = g(y); (x(t), y(t))", "r = 1 + cos(theta)", "x^2 + y^2 = 25; x^2 - 4 < 0",
      "TABLE, TRACE, ANALYZE, FIT controls"},
-    {"LIMITS", "Exact rationals use signed 64-bit p/q.", "Matrices up to 8x8, lists up to 128 entries.",
+    {"LIMITS", "Exact rationals use signed 64-bit p/q.", "Matrices up to 99x99, lists up to 999 entries.",
      "CAS trees and solver budgets are bounded.", "Errors never crash the calculator."},
 };
 
@@ -136,7 +136,7 @@ void copyBoundedUtf8(char* destination, const size_t capacity, const char* sourc
   if (source == nullptr) return;
   const int length = static_cast<int>(std::strlen(source));
   size_t used = 0;
-  while (static_cast<int>(used) < length && used + 4 < capacity) {
+  while (static_cast<int>(used) < length) {
     const int bytes = c::utf8CodepointBytes(source, length, static_cast<int>(used));
     if (bytes <= 0 || used + static_cast<size_t>(bytes) >= capacity) break;
     std::memcpy(destination + used, source + used, static_cast<size_t>(bytes));
@@ -151,7 +151,7 @@ void copySpanBounded(char* destination, const size_t capacity, const char* sourc
   if (source == nullptr || length <= 0) return;
   size_t used = 0;
   int pos = 0;
-  while (pos < length && used + 4 < capacity) {
+  while (pos < length) {
     const int bytes = c::utf8CodepointBytes(source, length, pos);
     if (bytes <= 0 || used + static_cast<size_t>(bytes) >= capacity) break;
     std::memcpy(destination + used, source + start + pos, static_cast<size_t>(bytes));
@@ -227,14 +227,25 @@ void CalculatorActivity::onEnter() {
 
   config_ = c::CalcConfig{};
   c::loadConfig(config_);
-  context_ = c::EvalContext{};
+  context_.reset();
   context_.angleMode = config_.angleMode;
   context_.format = config_.format;
   uint32_t seed = static_cast<uint32_t>(millis()) * 2654435761u + 1u;
   context_.rngState = seed != 0 ? seed : 1u;
-  c::loadVars(context_, ast_);
+  c::loadVars(context_, ast_, engineResult_);
 
-  historyCount_ = c::loadHistory(history_, c::kMaxHistoryEntries);
+  history_ = nullptr;
+  historyCount_ = 0;
+  historyLoadFailed_ = false;
+  if (historyStorage_.allocate(c::kMaxHistoryEntries)) {
+    history_ = historyStorage_.data();
+    const int loaded = c::loadHistory(history_, c::kMaxHistoryEntries);
+    if (loaded < 0) {
+      historyLoadFailed_ = true;
+    } else {
+      historyCount_ = loaded;
+    }
+  }
   historyScroll_ = 0;
   varsScroll_ = 0;
   funcsScroll_ = 0;
@@ -252,6 +263,8 @@ void CalculatorActivity::onEnter() {
 
 void CalculatorActivity::onExit() {
   saveNow();
+  historyStorage_.release();
+  history_ = nullptr;
   Activity::onExit();
 }
 
@@ -264,7 +277,7 @@ void CalculatorActivity::saveNow() {
   config_.angleMode = context_.angleMode;
   config_.format = context_.format;
   c::saveConfig(config_);
-  c::saveHistory(history_, historyCount_);
+  if (history_ != nullptr && !historyLoadFailed_) c::saveHistory(history_, historyCount_);
   c::saveVars(context_);
 }
 
@@ -306,6 +319,7 @@ void CalculatorActivity::showError(const c::CalcError code) {
 }
 
 void CalculatorActivity::addHistory(const char* expression, const char* result) {
+  if (history_ == nullptr) return;
   if (historyCount_ < c::kMaxHistoryEntries) ++historyCount_;
   for (int i = historyCount_ - 1; i > 0; --i) history_[i] = history_[i - 1];
   copyBoundedUtf8(history_[0].expression, sizeof(history_[0].expression), expression);
@@ -650,8 +664,9 @@ void CalculatorActivity::openGraph() {
     requestUpdate();
     return;
   }
-  c::GraphExprSpan spans[3];
-  const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  c::GraphExprSpan spans[c::kMaxGraphCurves];
+  const int count =
+      c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
   if (count == 0) {
     std::snprintf(resultLine_, sizeof(resultLine_), "NO EXPRESSION");
     requestUpdate();
@@ -718,8 +733,9 @@ void CalculatorActivity::handleGraphInput() {
     return;
   }
   if (control == 11) {
-    c::GraphExprSpan spans[3];
-    const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+    c::GraphExprSpan spans[c::kMaxGraphCurves];
+    const int count =
+        c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
     if (count > 0) {
       activeCurve_ = (activeCurve_ + 1) % count;
       std::snprintf(graphStatus_, sizeof(graphStatus_), "ACTIVE CURVE %d/%d", activeCurve_ + 1, count);
@@ -901,7 +917,8 @@ void CalculatorActivity::handleHistoryInput() {
   if (c::contains(layout_.historyClear, x, y)) {
     historyCount_ = 0;
     historyScroll_ = 0;
-    c::saveHistory(history_, historyCount_);
+    historyLoadFailed_ = false;
+    c::saveHistory(history_, 0);
     requestUpdate();
     return;
   }
@@ -1057,8 +1074,9 @@ void CalculatorActivity::openTable() {
 }
 
 void CalculatorActivity::traceGraphAt(const int x, const int y) {
-  c::GraphExprSpan spans[3];
-  const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  c::GraphExprSpan spans[c::kMaxGraphCurves];
+  const int count =
+      c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
   if (count <= 0) return;
   if (activeCurve_ >= count) activeCurve_ = 0;
   c::GraphPlotInfo info;
@@ -1145,8 +1163,9 @@ void CalculatorActivity::traceGraphAt(const int x, const int y) {
 }
 
 void CalculatorActivity::analyzeCurrentGraph() {
-  c::GraphExprSpan spans[3];
-  const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  c::GraphExprSpan spans[c::kMaxGraphCurves];
+  const int count =
+      c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
   if (count <= 0) return;
   if (activeCurve_ >= count) activeCurve_ = 0;
   c::GraphPlotInfo info;
@@ -1483,8 +1502,9 @@ void CalculatorActivity::renderMain() {
 }
 
 void CalculatorActivity::renderGraph() {
-  c::GraphExprSpan spans[3];
-  const int expressionCount = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  c::GraphExprSpan spans[c::kMaxGraphCurves];
+  const int expressionCount =
+      c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
   char right[24];
   if (expressionCount == 0) {
     std::snprintf(right, sizeof(right), "NO EXPR");
@@ -1574,7 +1594,7 @@ void CalculatorActivity::renderGraph() {
     c::drawTextCentered(renderer, c::kFont6, labelX, py - 8, 16, label, true);
   }
 
-  bool curveExplicit[3] = {false, false, false};
+  bool curveExplicit[c::kMaxGraphCurves] = {};
   for (int curveIndex = 0; curveIndex < expressionCount; ++curveIndex) {
     c::GraphPlotInfo info;
     c::CalcError classifyError = c::CalcError::None;
@@ -1857,7 +1877,9 @@ void CalculatorActivity::renderHistory() {
   }
   if (historyCount_ == 0) {
     const c::CalcRect list = layout_.historyList;
-    drawCenteredInBox(renderer, list, "NO HISTORY", true, kResultFonts,
+    const char* message =
+        history_ == nullptr ? "HISTORY UNAVAILABLE" : (historyLoadFailed_ ? "HISTORY READ ERROR" : "NO HISTORY");
+    drawCenteredInBox(renderer, list, message, true, kResultFonts,
                       static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
   }
 
@@ -1964,8 +1986,9 @@ void CalculatorActivity::renderTable() {
   char right[24];
   std::snprintf(right, sizeof(right), "ROW %d", tableScroll_ + 1);
   renderHeader("TABLE", right);
-  c::GraphExprSpan spans[3];
-  const int count = c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, 3);
+  c::GraphExprSpan spans[c::kMaxGraphCurves];
+  const int count =
+      c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
   bool functionY = false;
   bool functionX = false;
   bool sequence = false;

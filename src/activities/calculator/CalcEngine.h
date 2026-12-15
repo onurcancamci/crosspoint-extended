@@ -10,8 +10,7 @@
 namespace calc {
 
 constexpr int kMaxVariables = 64;
-constexpr int kMaxSolveRoots = 8;
-constexpr int kMaxLinearUnknowns = 8;
+constexpr int kMaxSolveRoots = 30;
 constexpr int kMaxUserFunctions = 16;
 constexpr int kMaxFunctionParams = 4;
 constexpr int kMaxUserBodyBytes = 160;
@@ -43,7 +42,9 @@ struct EvalContext {
   NumberFormatSettings format;
   UserFunction functions[kMaxUserFunctions];
   int functionCount = 0;
-  Ast functionFrames[kMaxUserCallDepth];
+  // Allocated lazily on the first user-function call so the activity does not
+  // carry four full ASTs while idle.
+  CalcArray<Ast> functionFrames;
   uint8_t userCallDepth = 0;
   uint8_t evalDepth = 0;
 
@@ -57,6 +58,20 @@ struct EvalContext {
     variableCount = 0;
     functionCount = 0;
     workspace.reset();
+  }
+  // Resets in place; avoids materializing a temporary EvalContext on the task stack.
+  void reset() {
+    workspace.reset();
+    functionFrames.release();
+    variableCount = 0;
+    functionCount = 0;
+    ans = 0.0;
+    ansValue = Value{};
+    rngState = 0x12345678u;
+    angleMode = AngleMode::Degrees;
+    format = NumberFormatSettings{};
+    userCallDepth = 0;
+    evalDepth = 0;
   }
   UserFunction* findFunction(const char* name, int length);
   bool defineFunction(const char* name, int length, const char* params[], const int paramCount, const char* body,
@@ -95,7 +110,7 @@ struct EngineResult {
 };
 
 // Parses and evaluates one statement. The AST workspace is owned by the caller
-// (Activity or test) so the engine performs no heap allocation.
+// (Activity or test); list/matrix buffers and scratch allocate on demand.
 bool evaluateStatement(const char* text, int length, EvalContext& context, Ast& ast, EngineResult& result);
 
 // Evaluates a parsed node as a real scalar. Exposed for parser/evaluator tests.

@@ -32,7 +32,7 @@ int formatValue(const Value& value, const ValueWorkspace* workspace, char* out, 
       out[used] = '\0';
       for (int i = 0; i < list->length; ++i) {
         char item[64];
-        if (formatValue(list->values[i], workspace, item, sizeof(item), settings) <= 0) item[0] = '?';
+        if (formatValue(list->values()[i], workspace, item, sizeof(item), settings) <= 0) item[0] = '?';
         const int written = std::snprintf(out + used, size - used, "%s%s", i == 0 ? "" : ", ", item);
         if (written <= 0 || used + static_cast<size_t>(written) >= size) return 0;
         used += static_cast<size_t>(written);
@@ -53,7 +53,7 @@ int formatValue(const Value& value, const ValueWorkspace* workspace, char* out, 
       for (int row = 0; row < matrix->rows; ++row) {
         for (int col = 0; col < matrix->cols; ++col) {
           char item[64];
-          if (formatValue(matrix->values[row * matrix->cols + col], workspace, item, sizeof(item), settings) <= 0) {
+          if (formatValue(matrix->values()[row * matrix->cols + col], workspace, item, sizeof(item), settings) <= 0) {
             item[0] = '?';
           }
           const int written = std::snprintf(out + used, size - used, "%s%s",

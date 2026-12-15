@@ -544,7 +544,7 @@ class Parser {
       }
       lastArg = arg;
       ++argc;
-      if (argc > 8) {
+      if (argc > kMaxCallArgs) {
         fail(CalcError::TooComplex, current_.position);
         return kNoNode;
       }

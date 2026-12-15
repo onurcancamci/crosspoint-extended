@@ -25,7 +25,7 @@ struct WorkspaceLive {
         lists[slot] = true;
         const ValueList* list = workspace.listAt(slot);
         if (list != nullptr) {
-          for (int i = 0; i < list->length; ++i) markValue(list->values[i], workspace, depth + 1);
+          for (int i = 0; i < list->length; ++i) markValue(list->values()[i], workspace, depth + 1);
         }
         return;
       }
@@ -36,7 +36,7 @@ struct WorkspaceLive {
         const ValueMatrix* matrix = workspace.matrixAt(slot);
         if (matrix != nullptr) {
           for (int i = 0; i < matrix->rows * matrix->cols; ++i) {
-            markValue(matrix->values[i], workspace, depth + 1);
+            markValue(matrix->values()[i], workspace, depth + 1);
           }
         }
         return;
@@ -80,17 +80,21 @@ void compactWorkspace(EvalContext& context) {
   for (int i = 0; i < kMaxTextSlots; ++i) textMap[i] = -1;
   int newListCount = 0;
   for (int old = 0; old < workspace.listCount; ++old) {
-    if (!live.lists[old]) continue;
-    if (newListCount != old) std::memmove(&workspace.lists[newListCount], &workspace.lists[old], sizeof(ValueList));
+    if (!live.lists[old]) {
+      workspace.lists[old] = ValueList{};
+      continue;
+    }
+    if (newListCount != old) workspace.lists[newListCount] = std::move(workspace.lists[old]);
     listMap[old] = newListCount++;
   }
   workspace.listCount = newListCount;
   int newMatrixCount = 0;
   for (int old = 0; old < workspace.matrixCount; ++old) {
-    if (!live.matrices[old]) continue;
-    if (newMatrixCount != old) {
-      std::memmove(&workspace.matrices[newMatrixCount], &workspace.matrices[old], sizeof(ValueMatrix));
+    if (!live.matrices[old]) {
+      workspace.matrices[old] = ValueMatrix{};
+      continue;
     }
+    if (newMatrixCount != old) workspace.matrices[newMatrixCount] = std::move(workspace.matrices[old]);
     matrixMap[old] = newMatrixCount++;
   }
   workspace.matrixCount = newMatrixCount;
@@ -132,7 +136,7 @@ void compactWorkspace(EvalContext& context) {
           rewrittenLists[old] = true;
           ValueList* list = workspace.listAt(static_cast<uint16_t>(listMap[old]));
           if (list != nullptr) {
-            for (int i = 0; i < list->length; ++i) rewriteValue(list->values[i], depth + 1);
+            for (int i = 0; i < list->length; ++i) rewriteValue(list->values()[i], depth + 1);
           }
           return;
         }
@@ -145,7 +149,7 @@ void compactWorkspace(EvalContext& context) {
           ValueMatrix* matrix = workspace.matrixAt(static_cast<uint16_t>(matrixMap[old]));
           if (matrix != nullptr) {
             for (int i = 0; i < matrix->rows * matrix->cols; ++i) {
-              rewriteValue(matrix->values[i], depth + 1);
+              rewriteValue(matrix->values()[i], depth + 1);
             }
           }
           return;

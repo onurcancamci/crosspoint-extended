@@ -15,7 +15,7 @@ constexpr double kZeroTolerance = 1e-9;
 constexpr double kRootTolerance = 1e-6;
 constexpr double kDefaultLo = -10.0;
 constexpr double kDefaultHi = 10.0;
-constexpr int kMaxPolynomialDegree = 16;
+constexpr int kMaxPolynomialDegree = kMaxSolveRoots;
 
 enum class SampleStatus : uint8_t { Ok = 0, Undefined, Fatal };
 
@@ -222,6 +222,23 @@ struct Poly {
   double coeff[kMaxPolynomialDegree + 1] = {};
 };
 
+struct PolyScratch {
+  CalcArray<Poly> storage;
+  int used = 0;
+};
+
+struct PolyFrame {
+  PolyScratch& scratch;
+  int mark;
+  Poly* value = nullptr;
+  explicit PolyFrame(PolyScratch& target) : scratch(target), mark(target.used) {
+    if (target.used < static_cast<int>(target.storage.size())) value = &target.storage.data()[target.used++];
+  }
+  ~PolyFrame() { scratch.used = mark; }
+  PolyFrame(const PolyFrame&) = delete;
+  PolyFrame& operator=(const PolyFrame&) = delete;
+};
+
 Poly polyConstant(const double value) {
   Poly p;
   p.degree = 0;
@@ -260,7 +277,7 @@ bool polyMul(const Poly& a, const Poly& b, Poly& out) {
   return true;
 }
 
-bool polyPow(const Poly& base, const int64_t exponent, Poly& out) {
+__attribute__((noinline)) bool polyPow(const Poly& base, const int64_t exponent, Poly& out) {
   if (exponent < 0 || exponent > kMaxPolynomialDegree) return false;
   Poly result = polyConstant(1.0);
   Poly factor = base;
@@ -276,8 +293,9 @@ bool polyPow(const Poly& base, const int64_t exponent, Poly& out) {
   return true;
 }
 
-bool extractPolynomial(const Ast& ast, const uint8_t nodeIndex, const VarKey& key, EvalContext& context, Poly& out,
-                       ErrorInfo& error, const int depth = 0) {
+// Poly helpers build into a local before assigning out, so out may alias the left operand.
+bool extractPolynomialImpl(const Ast& ast, const uint8_t nodeIndex, const VarKey& key, EvalContext& context, Poly& out,
+                           ErrorInfo& error, const int depth, PolyScratch& scratch) {
   if (nodeIndex >= ast.count || depth > kMaxParseDepth) {
     error = ErrorInfo{CalcError::TooComplex, 0};
     return false;
@@ -311,26 +329,26 @@ bool extractPolynomial(const Ast& ast, const uint8_t nodeIndex, const VarKey& ke
         error = ErrorInfo{CalcError::Unsupported, node.position};
         return false;
       }
-      Poly child;
-      if (!extractPolynomial(ast, node.a, key, context, child, error, depth + 1)) return false;
-      out = child;
+      if (!extractPolynomialImpl(ast, node.a, key, context, out, error, depth + 1, scratch)) return false;
       for (int i = 0; i <= out.degree; ++i) out.coeff[i] = -out.coeff[i];
       return true;
     }
     case NodeKind::Binary: {
-      Poly left;
-      Poly right;
-      if (!extractPolynomial(ast, node.a, key, context, left, error, depth + 1) ||
-          !extractPolynomial(ast, node.b, key, context, right, error, depth + 1)) {
+      if (!extractPolynomialImpl(ast, node.a, key, context, out, error, depth + 1, scratch)) return false;
+      PolyFrame frame(scratch);
+      if (frame.value == nullptr) {
+        error = ErrorInfo{CalcError::TooComplex, node.position};
         return false;
       }
+      Poly& right = *frame.value;
+      if (!extractPolynomialImpl(ast, node.b, key, context, right, error, depth + 1, scratch)) return false;
       switch (static_cast<BinaryOp>(node.op)) {
         case BinaryOp::Add:
-          return polyAdd(left, right, out, 1.0);
+          return polyAdd(out, right, out, 1.0);
         case BinaryOp::Subtract:
-          return polyAdd(left, right, out, -1.0);
+          return polyAdd(out, right, out, -1.0);
         case BinaryOp::Multiply:
-          if (!polyMul(left, right, out)) {
+          if (!polyMul(out, right, out)) {
             error = ErrorInfo{CalcError::TooComplex, node.position};
             return false;
           }
@@ -341,7 +359,6 @@ bool extractPolynomial(const Ast& ast, const uint8_t nodeIndex, const VarKey& ke
             error = ErrorInfo{CalcError::Unsupported, node.position};
             return false;
           }
-          out = left;
           for (int i = 0; i <= out.degree; ++i) out.coeff[i] /= right.coeff[0];
           return true;
         }
@@ -356,7 +373,7 @@ bool extractPolynomial(const Ast& ast, const uint8_t nodeIndex, const VarKey& ke
             error = ErrorInfo{CalcError::Unsupported, node.position};
             return false;
           }
-          if (!polyPow(left, static_cast<int64_t>(exponent), out)) {
+          if (!polyPow(out, static_cast<int64_t>(exponent), out)) {
             error = ErrorInfo{CalcError::TooComplex, node.position};
             return false;
           }
@@ -373,18 +390,29 @@ bool extractPolynomial(const Ast& ast, const uint8_t nodeIndex, const VarKey& ke
         return false;
       }
       {
-        Poly left;
-        Poly right;
-        if (!extractPolynomial(ast, node.a, key, context, left, error, depth + 1) ||
-            !extractPolynomial(ast, node.b, key, context, right, error, depth + 1)) {
+        if (!extractPolynomialImpl(ast, node.a, key, context, out, error, depth + 1, scratch)) return false;
+        PolyFrame frame(scratch);
+        if (frame.value == nullptr) {
+          error = ErrorInfo{CalcError::TooComplex, node.position};
           return false;
         }
-        return polyAdd(left, right, out, -1.0);
+        if (!extractPolynomialImpl(ast, node.b, key, context, *frame.value, error, depth + 1, scratch)) return false;
+        return polyAdd(out, *frame.value, out, -1.0);
       }
     default:
       error = ErrorInfo{CalcError::Unsupported, node.position};
       return false;
   }
+}
+
+bool extractPolynomial(const Ast& ast, const uint8_t nodeIndex, const VarKey& key, EvalContext& context, Poly& out,
+                       ErrorInfo& error, const int depth = 0) {
+  PolyScratch scratch;
+  if (!scratch.storage.allocate(kMaxParseDepth + 2)) {
+    error = ErrorInfo{CalcError::TooComplex, 0};
+    return false;
+  }
+  return extractPolynomialImpl(ast, nodeIndex, key, context, out, error, depth, scratch);
 }
 
 double polyEvaluate(const Poly& poly, const double x) {
@@ -413,7 +441,7 @@ void factorDivisors(const int64_t n, int64_t* out, int& count, const int capacit
   }
 }
 
-void addPolynomialRoots(const Poly& polynomial, EngineResult& result);
+bool addPolynomialRoots(const Poly& polynomial, EngineResult& result);
 
 bool deflatePolynomial(const Poly& poly, const double root, Poly& out) {
   if (poly.degree <= 0) return false;
@@ -469,13 +497,13 @@ void durandKerner(const Poly& poly, EngineResult& result) {
   for (int i = 0; i < degree; ++i) addComplexRoot(result, roots[i]);
 }
 
-void addPolynomialRoots(const Poly& input, EngineResult& result) {
+bool addPolynomialRoots(const Poly& input, EngineResult& result) {
   Poly poly = input;
   trimPoly(poly);
-  if (poly.degree <= 0) return;
+  if (poly.degree <= 0) return true;
   if (poly.degree == 1) {
     addRealRoot(result, -poly.coeff[0] / poly.coeff[1]);
-    return;
+    return true;
   }
   if (poly.degree == 2) {
     const double a = poly.coeff[2];
@@ -497,63 +525,69 @@ void addPolynomialRoots(const Poly& input, EngineResult& result) {
       addComplexRoot(result, ComplexNumber{real, imag});
       addComplexRoot(result, ComplexNumber{real, -imag});
     }
-    return;
+    return true;
   }
   // Rational root search for the integer-scaled polynomial.
   Poly work = poly;
-  for (int pass = 0; pass < kMaxPolynomialDegree && work.degree > 2; ++pass) {
-    double scale = 1.0;
-    bool allInteger = false;
-    int64_t ints[kMaxPolynomialDegree + 1] = {};
-    for (int attempt = 1; attempt <= 5; ++attempt) {
-      bool ok = true;
-      for (int i = 0; i <= work.degree; ++i) {
-        if (!integerValueClose(work.coeff[i] * scale, ints[i])) {
-          ok = false;
+  CalcArray<int64_t> pDivisors;
+  CalcArray<int64_t> qDivisors;
+  if (!pDivisors.allocate(128) || !qDivisors.allocate(128)) {
+    result.error = ErrorInfo{CalcError::TooComplex, -1};
+    return false;
+  }
+  {
+    int64_t* pDiv = pDivisors.data();
+    int64_t* qDiv = qDivisors.data();
+    for (int pass = 0; pass < kMaxPolynomialDegree && work.degree > 2; ++pass) {
+      double scale = 1.0;
+      bool allInteger = false;
+      int64_t ints[kMaxPolynomialDegree + 1] = {};
+      for (int attempt = 1; attempt <= 5; ++attempt) {
+        bool ok = true;
+        for (int i = 0; i <= work.degree; ++i) {
+          if (!integerValueClose(work.coeff[i] * scale, ints[i])) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          allInteger = true;
           break;
         }
+        scale *= 10.0;
       }
-      if (ok) {
-        allInteger = true;
-        break;
-      }
-      scale *= 10.0;
-    }
-    if (!allInteger) break;
-    int64_t pDivisors[128] = {};
-    int64_t qDivisors[128] = {};
-    int pCount = 0;
-    int qCount = 0;
-    factorDivisors(ints[0], pDivisors, pCount, 128);
-    factorDivisors(ints[work.degree], qDivisors, qCount, 128);
-    bool found = false;
-    double foundRoot = 0.0;
-    for (int pi = 0; pi < pCount && !found; ++pi) {
-      for (int qi = 0; qi < qCount && !found; ++qi) {
-        for (int signIndex = 0; signIndex < 2 && !found; ++signIndex) {
-          if (qDivisors[qi] == 0) continue;
-          const double candidate =
-              static_cast<double>(signIndex == 0 ? pDivisors[pi] : -pDivisors[pi]) / static_cast<double>(qDivisors[qi]);
-          if (std::fabs(polyEvaluate(work, candidate)) <= 1e-8 * (1.0 + std::fabs(candidate))) {
-            found = true;
-            foundRoot = candidate;
+      if (!allInteger) break;
+      int pCount = 0;
+      int qCount = 0;
+      factorDivisors(ints[0], pDiv, pCount, 128);
+      factorDivisors(ints[work.degree], qDiv, qCount, 128);
+      bool found = false;
+      double foundRoot = 0.0;
+      for (int pi = 0; pi < pCount && !found; ++pi) {
+        for (int qi = 0; qi < qCount && !found; ++qi) {
+          for (int signIndex = 0; signIndex < 2 && !found; ++signIndex) {
+            if (qDiv[qi] == 0) continue;
+            const double candidate =
+                static_cast<double>(signIndex == 0 ? pDiv[pi] : -pDiv[pi]) / static_cast<double>(qDiv[qi]);
+            if (std::fabs(polyEvaluate(work, candidate)) <= 1e-8 * (1.0 + std::fabs(candidate))) {
+              found = true;
+              foundRoot = candidate;
+            }
           }
         }
       }
+      if (!found) break;
+      addRealRoot(result, foundRoot);
+      Poly reduced;
+      if (!deflatePolynomial(work, foundRoot, reduced)) break;
+      work = reduced;
+      trimPoly(work);
     }
-    if (!found) break;
-    addRealRoot(result, foundRoot);
-    Poly reduced;
-    if (!deflatePolynomial(work, foundRoot, reduced)) break;
-    work = reduced;
-    trimPoly(work);
   }
-  if (work.degree <= 0) return;
-  if (work.degree <= 2) {
-    addPolynomialRoots(work, result);
-    return;
-  }
+  if (work.degree <= 0) return true;
+  if (work.degree <= 2) return addPolynomialRoots(work, result);
   durandKerner(work, result);
+  return true;
 }
 
 bool bisect(const Ast& ast, const uint8_t exprNode, EvalContext& context, const VarKey& key, double a, double b,
@@ -755,8 +789,85 @@ bool gaussianSolve(double matrix[kMaxLinearUnknowns][kMaxLinearUnknowns + 1], co
   return true;
 }
 
-bool solveLinearSystem(const Ast& ast, const uint8_t* args, const int equationCount, EvalContext& context,
-                       EngineResult& result) {
+__attribute__((noinline)) bool solveNonlinearSystem(const Ast& ast, const uint8_t* args, const int equationCount,
+                                                    EvalContext& context, const VarKey* keys, const int keyCount,
+                                                    EngineResult& result) {
+  // Nonlinear systems: Newton with deterministic multi-start seeds.
+  const double seeds[6][kMaxLinearUnknowns] = {
+      {0, 0, 0, 0, 0, 0, 0, 0},        {1, 1, 1, 1, 1, 1, 1, 1},          {-1, 1, -1, 1, -1, 1, -1, 1},
+      {2, -1, 0.5, 2, -1, 0.5, 2, -1}, {-2, 2, -0.5, -2, 2, -0.5, -2, 2}, {0.5, -0.5, 2, -2, 1, -1, 0, 0},
+  };
+  for (int seed = 0; seed < 6; ++seed) {
+    double x[kMaxLinearUnknowns] = {};
+    for (int i = 0; i < keyCount; ++i) x[i] = seeds[seed][i];
+    bool converged = false;
+    for (int iteration = 0; iteration < 40; ++iteration) {
+      double f[kMaxLinearUnknowns] = {};
+      double maxF = 0.0;
+      ErrorInfo error;
+      bool ok = true;
+      for (int row = 0; row < keyCount && ok; ++row) {
+        if (!evaluateSystemEquation(ast, args[row], context, keys, x, keyCount, f[row], error)) {
+          result.error = error;
+          ok = false;
+          break;
+        }
+        maxF = std::fmax(maxF, std::fabs(f[row]));
+      }
+      if (!ok) break;
+      if (maxF < 1e-9) {
+        converged = true;
+        break;
+      }
+      double jacobian[kMaxLinearUnknowns][kMaxLinearUnknowns + 1] = {};
+      for (int col = 0; col < keyCount; ++col) {
+        const double h = 1e-6 * (1.0 + std::fabs(x[col]));
+        const double saved = x[col];
+        x[col] = saved + h;
+        for (int row = 0; row < keyCount; ++row) {
+          double shifted = 0.0;
+          if (!evaluateSystemEquation(ast, args[row], context, keys, x, keyCount, shifted, error)) {
+            ok = false;
+            break;
+          }
+          jacobian[row][col] = (shifted - f[row]) / h;
+        }
+        x[col] = saved;
+        if (!ok) break;
+      }
+      if (!ok) break;
+      for (int row = 0; row < keyCount; ++row) jacobian[row][keyCount] = -f[row];
+      double delta[kMaxLinearUnknowns] = {};
+      if (!gaussianSolve(jacobian, keyCount, delta)) break;
+      double maxStep = 0.0;
+      for (int i = 0; i < keyCount; ++i) {
+        x[i] += delta[i];
+        maxStep = std::fmax(maxStep, std::fabs(delta[i]));
+      }
+      if (maxStep < 1e-12) {
+        converged = true;
+        break;
+      }
+    }
+    if (converged) {
+      result.rootCount = keyCount;
+      result.rootVariableCount = keyCount;
+      for (int i = 0; i < keyCount; ++i) {
+        result.rootVariables[i] = keys[i].symbol;
+        std::memcpy(result.rootVariableNames[i], keys[i].name, sizeof(result.rootVariableNames[i]));
+        result.rootVariableNames[i][kMaxNameLength] = '\0';
+        result.roots[i] = x[i];
+      }
+      result.ok = true;
+      return true;
+    }
+  }
+  result.error = ErrorInfo{CalcError::NotConverged, ast.nodes[args[0]].position};
+  return false;
+}
+
+__attribute__((noinline)) bool solveLinearSystem(const Ast& ast, const uint8_t* args, const int equationCount,
+                                                 EvalContext& context, EngineResult& result) {
   if (equationCount < 2 || equationCount > kMaxLinearUnknowns) {
     result.error = ErrorInfo{CalcError::InvalidSystem, ast.nodes[args[0]].position};
     return false;
@@ -851,82 +962,11 @@ bool solveLinearSystem(const Ast& ast, const uint8_t* args, const int equationCo
     return true;
   }
 
-  // Nonlinear systems: Newton with deterministic multi-start seeds.
-  const double seeds[6][kMaxLinearUnknowns] = {
-      {0, 0, 0, 0, 0, 0, 0, 0},        {1, 1, 1, 1, 1, 1, 1, 1},          {-1, 1, -1, 1, -1, 1, -1, 1},
-      {2, -1, 0.5, 2, -1, 0.5, 2, -1}, {-2, 2, -0.5, -2, 2, -0.5, -2, 2}, {0.5, -0.5, 2, -2, 1, -1, 0, 0},
-  };
-  for (int seed = 0; seed < 6; ++seed) {
-    double x[kMaxLinearUnknowns] = {};
-    for (int i = 0; i < keyCount; ++i) x[i] = seeds[seed][i];
-    bool converged = false;
-    for (int iteration = 0; iteration < 40; ++iteration) {
-      double f[kMaxLinearUnknowns] = {};
-      double maxF = 0.0;
-      ErrorInfo error;
-      bool ok = true;
-      for (int row = 0; row < keyCount && ok; ++row) {
-        if (!evaluateSystemEquation(ast, args[row], context, keys, x, keyCount, f[row], error)) {
-          result.error = error;
-          ok = false;
-          break;
-        }
-        maxF = std::fmax(maxF, std::fabs(f[row]));
-      }
-      if (!ok) break;
-      if (maxF < 1e-9) {
-        converged = true;
-        break;
-      }
-      double jacobian[kMaxLinearUnknowns][kMaxLinearUnknowns + 1] = {};
-      for (int col = 0; col < keyCount; ++col) {
-        const double h = 1e-6 * (1.0 + std::fabs(x[col]));
-        const double saved = x[col];
-        x[col] = saved + h;
-        for (int row = 0; row < keyCount; ++row) {
-          double shifted = 0.0;
-          if (!evaluateSystemEquation(ast, args[row], context, keys, x, keyCount, shifted, error)) {
-            ok = false;
-            break;
-          }
-          jacobian[row][col] = (shifted - f[row]) / h;
-        }
-        x[col] = saved;
-        if (!ok) break;
-      }
-      if (!ok) break;
-      for (int row = 0; row < keyCount; ++row) jacobian[row][keyCount] = -f[row];
-      double delta[kMaxLinearUnknowns] = {};
-      if (!gaussianSolve(jacobian, keyCount, delta)) break;
-      double maxStep = 0.0;
-      for (int i = 0; i < keyCount; ++i) {
-        x[i] += delta[i];
-        maxStep = std::fmax(maxStep, std::fabs(delta[i]));
-      }
-      if (maxStep < 1e-12) {
-        converged = true;
-        break;
-      }
-    }
-    if (converged) {
-      result.rootCount = keyCount;
-      result.rootVariableCount = keyCount;
-      for (int i = 0; i < keyCount; ++i) {
-        result.rootVariables[i] = keys[i].symbol;
-        std::memcpy(result.rootVariableNames[i], keys[i].name, sizeof(result.rootVariableNames[i]));
-        result.rootVariableNames[i][kMaxNameLength] = '\0';
-        result.roots[i] = x[i];
-      }
-      result.ok = true;
-      return true;
-    }
-  }
-  result.error = ErrorInfo{CalcError::NotConverged, ast.nodes[args[0]].position};
-  return false;
+  return solveNonlinearSystem(ast, args, equationCount, context, keys, keyCount, result);
 }
 
-bool solveInequality(const Ast& ast, const uint8_t relationNode, const VarKey& key, EvalContext& context,
-                     EngineResult& result) {
+__attribute__((noinline)) bool solveInequality(const Ast& ast, const uint8_t relationNode, const VarKey& key,
+                                               EvalContext& context, EngineResult& result) {
   const Node& relation = ast.nodes[relationNode];
   if (relation.kind != NodeKind::Relation || relation.op == static_cast<uint8_t>(RelationOp::Equal) ||
       relation.op == static_cast<uint8_t>(RelationOp::NotEqual)) {
@@ -944,10 +984,9 @@ bool solveInequality(const Ast& ast, const uint8_t relationNode, const VarKey& k
   Poly difference;
   polyAdd(left, right, difference, -1.0);
   trimPoly(difference);
-  EngineResult roots;
-  addPolynomialRoots(difference, roots);
-  sortRoots(roots);
-  if (roots.rootCount == 0 && roots.complexRootCount == 0) {
+  if (!addPolynomialRoots(difference, result)) return false;
+  sortRoots(result);
+  if (result.rootCount == 0 && result.complexRootCount == 0) {
     const double value = polyEvaluate(difference, 0.0);
     bool satisfied = false;
     switch (static_cast<RelationOp>(relation.op)) {
@@ -977,7 +1016,7 @@ bool solveInequality(const Ast& ast, const uint8_t relationNode, const VarKey& k
   double boundaries[kMaxSolveRoots + 2] = {};
   int boundaryCount = 0;
   boundaries[boundaryCount++] = -INFINITY;
-  for (int i = 0; i < roots.rootCount; ++i) boundaries[boundaryCount++] = roots.roots[i];
+  for (int i = 0; i < result.rootCount; ++i) boundaries[boundaryCount++] = result.roots[i];
   boundaries[boundaryCount++] = INFINITY;
   auto satisfiedValue = [&](const double value) {
     switch (static_cast<RelationOp>(relation.op)) {
@@ -1016,8 +1055,7 @@ bool solveInequality(const Ast& ast, const uint8_t relationNode, const VarKey& k
                         static_cast<RelationOp>(relation.op) != RelationOp::Greater;
     result.intervals[result.intervalCount++] = interval;
   }
-  result.rootCount = roots.rootCount;
-  for (int i = 0; i < roots.rootCount; ++i) result.roots[i] = roots.roots[i];
+  result.complexRootCount = 0;
   result.ok = true;
   return true;
 }
@@ -1029,10 +1067,10 @@ bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& co
     result.error = ErrorInfo{CalcError::Syntax, -1};
     return false;
   }
-  uint8_t args[8] = {};
+  uint8_t args[kMaxCallArgs] = {};
   int argc = 0;
   for (uint8_t arg = ast.nodes[solveCallNode].a; arg != kNoNode; arg = ast.nodes[arg].next) {
-    if (argc >= 8) {
+    if (argc >= kMaxCallArgs) {
       result.error = ErrorInfo{CalcError::ArgumentCount, ast.nodes[solveCallNode].position};
       return false;
     }
@@ -1210,10 +1248,14 @@ bool solveStatement(const Ast& ast, const uint8_t solveCallNode, EvalContext& co
   ErrorInfo polyError;
   if (extractPolynomial(ast, exprNode, key, context, polynomial, polyError) && polynomial.degree >= 1) {
     trimPoly(polynomial);
-    addPolynomialRoots(polynomial, result);
+    if (!addPolynomialRoots(polynomial, result)) return false;
     sortRoots(result);
     result.ok = true;
     return true;
+  }
+  if (polyError.code == CalcError::TooComplex) {
+    result.error = polyError;
+    return false;
   }
 
   result.solveLo = lo;

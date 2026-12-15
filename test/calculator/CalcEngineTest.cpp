@@ -295,8 +295,9 @@ TEST(CalcGraph, WindowAndGridMath) {
 
 TEST(CalcGraph, SplittingClippingAndEvaluation) {
   const char* text = " sin(x) ; 0.15x^2 - 2 ;; 3 ";
-  calc::GraphExprSpan spans[3];
-  const int count = calc::splitGraphExpressions(text, static_cast<int>(std::strlen(text)), spans, 3);
+  calc::GraphExprSpan spans[calc::kMaxGraphCurves];
+  const int count =
+      calc::splitGraphExpressions(text, static_cast<int>(std::strlen(text)), spans, calc::kMaxGraphCurves);
   ASSERT_EQ(count, 3);
   EXPECT_EQ(std::string(text + spans[0].start, spans[0].length), "sin(x)");
   EXPECT_EQ(std::string(text + spans[1].start, spans[1].length), "0.15x^2 - 2");
@@ -711,8 +712,8 @@ TEST(CalcMatrixOperations, MatricesAndLinearAlgebra) {
   ASSERT_EQ(f.result.resultValue.kind, calc::ValueKind::Matrix);
   const calc::ValueMatrix* solution = f.context.workspace.matrixAt(f.result.resultValue.payload.handle);
   ASSERT_NE(solution, nullptr);
-  EXPECT_NEAR(solution->values[0].payload.real, -4.0, 1e-9);
-  EXPECT_NEAR(solution->values[1].payload.real, 4.5, 1e-9);
+  EXPECT_NEAR(solution->values()[0].payload.real, -4.0, 1e-9);
+  EXPECT_NEAR(solution->values()[1].payload.real, 4.5, 1e-9);
 }
 
 TEST(CalcUnitsAndBases, UnitsConstantsAndProgrammer) {
@@ -846,6 +847,111 @@ TEST(CalcGraphExpansion, ClassificationAndAnalysis) {
     EXPECT_NEAR(x * x - 4.0, x, 1e-4);
     EXPECT_NEAR(intersections.y[i], x, 1e-4);
   }
+}
+
+TEST(CalcLimits, MatchesTi84Capacities) {
+  CalcFixture f;
+
+  // AST node capacity above the old 96-node cap, still bounded below the uint8_t sentinel.
+  std::string sum80;
+  for (int i = 0; i < 80; ++i) {
+    if (i > 0) sum80 += '+';
+    sum80 += '1';
+  }
+  EXPECT_DOUBLE_EQ(f.value(sum80.c_str()), 80.0);
+  std::string sum130;
+  for (int i = 0; i < 130; ++i) {
+    if (i > 0) sum130 += '+';
+    sum130 += '1';
+  }
+  EXPECT_EQ(f.error(sum130.c_str()), calc::CalcError::TooComplex);
+
+  // Graph supports 10 curves like the TI-84 Y= editor.
+  std::string curves;
+  for (int i = 0; i < calc::kMaxGraphCurves; ++i) {
+    if (i > 0) curves += ';';
+    curves += 'x';
+  }
+  calc::GraphExprSpan spans[calc::kMaxGraphCurves];
+  EXPECT_EQ(calc::splitGraphExpressions(curves.c_str(), static_cast<int>(curves.size()), spans, calc::kMaxGraphCurves),
+            calc::kMaxGraphCurves);
+
+  // Polynomial root finder handles degree above the old 16-degree cap.
+  ASSERT_TRUE(f.eval("solve(x^17 - 1 = 0, x)")) << calc::errorText(f.result.error.code);
+  EXPECT_EQ(f.result.rootCount + f.result.complexRootCount, 17);
+
+  // Linear systems handle 10 unknowns.
+  std::string system = "solve(";
+  for (int i = 1; i <= calc::kMaxLinearUnknowns; ++i) {
+    if (i > 1) system += ';';
+    system += "x" + std::to_string(i) + "=" + std::to_string(i);
+  }
+  system += ")";
+  ASSERT_TRUE(f.eval(system.c_str())) << calc::errorText(f.result.error.code);
+  ASSERT_EQ(f.result.rootCount, calc::kMaxLinearUnknowns);
+  for (int i = 0; i < f.result.rootCount; ++i) {
+    const std::string name = f.result.rootVariableNames[i];
+    ASSERT_GE(name.size(), 2u) << name;
+    const int index = std::stoi(name.substr(1));
+    EXPECT_NEAR(f.result.roots[i], static_cast<double>(index), 1e-9);
+  }
+
+  // Lists reach 999 elements, including statistics and long-vector kernels.
+  calc::Value data = f.context.workspace.makeListValue(calc::kMaxListLength);
+  ASSERT_EQ(data.kind, calc::ValueKind::List);
+  calc::ValueList* list = f.context.workspace.listAt(data.payload.handle);
+  ASSERT_NE(list, nullptr);
+  for (int i = 0; i < calc::kMaxListLength; ++i) list->values()[i] = calc::Value::real(i + 1);
+  ASSERT_TRUE(f.context.setVariableValue("data", 4, 0, data));
+  EXPECT_DOUBLE_EQ(f.value("mean(data)"), 500.0);
+  EXPECT_DOUBLE_EQ(f.value("median(data)"), 500.0);
+  EXPECT_EQ(f.error("median({})"), calc::CalcError::Domain);
+  EXPECT_EQ(f.error("mode({})"), calc::CalcError::Domain);
+  EXPECT_EQ(formatResult(f, "sort({})"), "{}");
+  EXPECT_DOUBLE_EQ(f.value("norm(data) > 0"), 1.0);
+  ASSERT_TRUE(f.eval("sort(data)"));
+  const calc::ValueList* sorted = f.context.workspace.listAt(f.result.resultValue.payload.handle);
+  ASSERT_NE(sorted, nullptr);
+  ASSERT_EQ(sorted->length, calc::kMaxListLength);
+  EXPECT_DOUBLE_EQ(sorted->values()[0].payload.real, 1.0);
+  EXPECT_DOUBLE_EQ(sorted->values()[calc::kMaxListLength - 1].payload.real, 999.0);
+  ASSERT_TRUE(f.eval("dot(data, data)"));
+  EXPECT_DOUBLE_EQ(f.result.value, 332833500.0);
+  ASSERT_TRUE(f.eval("linreg(data, data)"));
+  const calc::ValueList* regression = f.context.workspace.listAt(f.result.resultValue.payload.handle);
+  ASSERT_NE(regression, nullptr);
+  ASSERT_EQ(regression->length, 2);
+  EXPECT_NEAR(regression->values()[0].payload.real, 1.0, 1e-9);
+  EXPECT_NEAR(regression->values()[1].payload.real, 0.0, 1e-6);
+
+  // Matrices reach the 99-dimension cap without large stack scratch.
+  ASSERT_TRUE(f.eval("identity(99)"));
+  ASSERT_EQ(f.result.resultValue.kind, calc::ValueKind::Matrix);
+  const calc::ValueMatrix* identity = f.context.workspace.matrixAt(f.result.resultValue.payload.handle);
+  ASSERT_NE(identity, nullptr);
+  EXPECT_EQ(identity->rows, calc::kMaxMatrixDim);
+  EXPECT_EQ(identity->cols, calc::kMaxMatrixDim);
+  EXPECT_DOUBLE_EQ(f.value("trace(identity(20))"), 20.0);
+  EXPECT_DOUBLE_EQ(f.value("det(identity(20))"), 1.0);
+  ASSERT_TRUE(f.eval("rref(identity(20))"));
+  ASSERT_EQ(f.result.resultValue.kind, calc::ValueKind::Matrix);
+  ASSERT_TRUE(f.eval("A = identity(20)"));
+  EXPECT_DOUBLE_EQ(f.value("trace(A*A)"), 20.0);
+}
+
+TEST(CalcStorageFormat, LongHistoryEntriesRoundTrip) {
+  calc::HistoryEntry source{};
+  for (int i = 0; i < calc::kMaxExprBytes - 1; ++i) source.expression[i] = static_cast<char>('a' + (i % 26));
+  for (int i = 0; i < calc::kHistoryResultBytes - 1; ++i) source.result[i] = static_cast<char>('0' + (i % 10));
+  std::string text = "CALC1\n";
+  text += source.expression;
+  text += '\t';
+  text += source.result;
+  text += '\n';
+  calc::HistoryEntry parsed{};
+  ASSERT_EQ(calc::parseHistoryText(text.c_str(), text.size(), &parsed, 1), 1);
+  EXPECT_STREQ(parsed.expression, source.expression);
+  EXPECT_STREQ(parsed.result, source.result);
 }
 
 TEST(CalcCasSymbolic, SimplifyExpandFactorDiffIntegrate) {

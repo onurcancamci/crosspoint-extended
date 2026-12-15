@@ -3,6 +3,7 @@
 #include <memory>
 
 #include "../Activity.h"
+#include "CalcAlloc.h"
 #include "CalcEditor.h"
 #include "CalcEngine.h"
 #include "CalcFonts.h"
@@ -87,7 +88,9 @@ class CalculatorActivity final : public Activity {
   calc::Ast graphAst2_;
   calc::EngineResult engineResult_;
   calc::CalcConfig config_;
-  calc::HistoryEntry history_[calc::kMaxHistoryEntries];
+  calc::CalcArray<calc::HistoryEntry> historyStorage_;
+  calc::HistoryEntry* history_ = nullptr;
+  bool historyLoadFailed_ = false;
   int historyCount_ = 0;
   int historyScroll_ = 0;
   int varsScroll_ = 0;

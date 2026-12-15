@@ -6,8 +6,8 @@
 
 namespace calc {
 
-constexpr int kMaxCasNodes = 256;
-constexpr int kMaxCasNameBytes = 256;
+constexpr int kMaxCasNodes = 512;
+constexpr int kMaxCasNameBytes = 512;
 constexpr int kMaxCasPolyDegree = 16;
 constexpr uint16_t kCasInvalid = 0xFFFF;
 

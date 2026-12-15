@@ -33,7 +33,7 @@ bool collectNumbers(const Value* args, const int argc, ValueWorkspace& workspace
       return false;
     }
     for (int i = 0; i < list->length; ++i) {
-      if (!toDouble(list->values[i], out[count++])) {
+      if (!toDouble(list->values()[i], out[count++])) {
         error = CalcError::Domain;
         return false;
       }
@@ -140,7 +140,7 @@ bool makeList(ValueWorkspace& workspace, const double* values, const int count, 
     return false;
   }
   ValueList* list = workspace.listAt(out.payload.handle);
-  for (int i = 0; i < count; ++i) list->values[i] = Value::real(values[i]);
+  for (int i = 0; i < count; ++i) list->values()[i] = Value::real(values[i]);
   error = CalcError::None;
   return true;
 }
@@ -192,7 +192,7 @@ bool extractPair(const Value* args, const int argc, ValueWorkspace& workspace, d
     return false;
   }
   for (int i = 0; i < count; ++i) {
-    if (!toDouble(xs->values[i], x[i]) || !toDouble(ys->values[i], y[i])) {
+    if (!toDouble(xs->values()[i], x[i]) || !toDouble(ys->values()[i], y[i])) {
       error = CalcError::Domain;
       return false;
     }
@@ -300,6 +300,15 @@ bool makeIntValue(const int64_t value, Value& out) {
 
 bool statsBuiltin(const FunctionId id, const Value* args, const int argc, ValueWorkspace& workspace, Value& out,
                   CalcError& error) {
+  const auto inputCapacity = [&workspace](const Value& value) -> int {
+    if (value.kind != ValueKind::List) return 0;
+    const ValueList* list = workspace.listAt(value.payload.handle);
+    return list == nullptr ? 0 : list->length;
+  };
+  const auto numbersCapacity = [&inputCapacity](const Value* values, const int count) -> int {
+    if (count == 1 && values[0].kind == ValueKind::List) return inputCapacity(values[0]);
+    return count;
+  };
   switch (id) {
     case FunctionId::Mean:
     case FunctionId::Median:
@@ -311,58 +320,72 @@ bool statsBuiltin(const FunctionId id, const Value* args, const int argc, ValueW
     case FunctionId::Sort:
     case FunctionId::Sum:
     case FunctionId::Prod: {
-      double data[kMaxDataCount] = {};
+      CalcArray<double> data;
+      const int capacity = numbersCapacity(args, argc);
+      if (capacity < 0 || !data.allocate(static_cast<size_t>(capacity))) {
+        error = CalcError::TooComplex;
+        return false;
+      }
+      double* values = data.data();
       int count = 0;
-      if (!collectNumbers(args, argc, workspace, data, count, error)) return false;
+      if (!collectNumbers(args, argc, workspace, values, count, error)) return false;
       if (id == FunctionId::Mean) {
-        out = Value::real(meanOf(data, count));
+        out = Value::real(meanOf(values, count));
         return true;
       }
       if (id == FunctionId::Sort) {
-        std::sort(data, data + count);
-        return makeList(workspace, data, count, out, error);
+        if (count > 1) std::sort(values, values + count);
+        return makeList(workspace, values, count, out, error);
       }
       if (id == FunctionId::Sum) {
         double sum = 0.0;
-        for (int i = 0; i < count; ++i) sum += data[i];
+        for (int i = 0; i < count; ++i) sum += values[i];
         out = Value::real(sum);
         return true;
       }
       if (id == FunctionId::Prod) {
         double product = 1.0;
-        for (int i = 0; i < count; ++i) product *= data[i];
+        for (int i = 0; i < count; ++i) product *= values[i];
         out = Value::real(product);
         return true;
       }
       if (id == FunctionId::Median) {
-        std::sort(data, data + count);
-        const double value = (count % 2 == 1) ? data[count / 2] : 0.5 * (data[count / 2 - 1] + data[count / 2]);
+        if (count <= 0) {
+          error = CalcError::Domain;
+          return false;
+        }
+        std::sort(values, values + count);
+        const double value = (count % 2 == 1) ? values[count / 2] : 0.5 * (values[count / 2 - 1] + values[count / 2]);
         out = Value::real(value);
         return true;
       }
       if (id == FunctionId::Mode) {
-        std::sort(data, data + count);
-        double bestValue = data[0];
+        if (count <= 0) {
+          error = CalcError::Domain;
+          return false;
+        }
+        std::sort(values, values + count);
+        double bestValue = values[0];
         int bestCount = 1;
         int currentCount = 1;
         for (int i = 1; i < count; ++i) {
-          if (std::fabs(data[i] - data[i - 1]) <= 1e-12) {
+          if (std::fabs(values[i] - values[i - 1]) <= 1e-12) {
             ++currentCount;
           } else {
             if (currentCount > bestCount) {
               bestCount = currentCount;
-              bestValue = data[i - 1];
+              bestValue = values[i - 1];
             }
             currentCount = 1;
           }
         }
-        if (currentCount > bestCount) bestValue = data[count - 1];
+        if (currentCount > bestCount) bestValue = values[count - 1];
         out = Value::real(bestValue);
         return true;
       }
       bool ok = false;
       const bool sample = id == FunctionId::Stdev || id == FunctionId::Variance;
-      const double variance = varianceOf(data, count, sample, ok);
+      const double variance = varianceOf(values, count, sample, ok);
       if (!ok) {
         error = CalcError::Domain;
         return false;
@@ -376,19 +399,26 @@ bool statsBuiltin(const FunctionId id, const Value* args, const int argc, ValueW
     case FunctionId::LogReg:
     case FunctionId::Correlation:
     case FunctionId::Covariance: {
-      double xs[kMaxDataCount] = {};
-      double ys[kMaxDataCount] = {};
+      CalcArray<double> xs;
+      CalcArray<double> ys;
+      const int capacity = argc == 2 ? inputCapacity(args[0]) : 0;
+      if (capacity < 0 || !xs.allocate(static_cast<size_t>(capacity)) || !ys.allocate(static_cast<size_t>(capacity))) {
+        error = CalcError::TooComplex;
+        return false;
+      }
+      double* xsData = xs.data();
+      double* ysData = ys.data();
       int count = 0;
-      if (!extractPair(args, argc, workspace, xs, ys, count, error)) return false;
-      const double meanX = meanOf(xs, count);
-      const double meanY = meanOf(ys, count);
+      if (!extractPair(args, argc, workspace, xsData, ysData, count, error)) return false;
+      const double meanX = meanOf(xsData, count);
+      const double meanY = meanOf(ysData, count);
       if (id == FunctionId::Covariance || id == FunctionId::Correlation) {
         double sxy = 0.0;
         double sxx = 0.0;
         double syy = 0.0;
         for (int i = 0; i < count; ++i) {
-          const double dx = xs[i] - meanX;
-          const double dy = ys[i] - meanY;
+          const double dx = xsData[i] - meanX;
+          const double dy = ysData[i] - meanY;
           sxy += dx * dy;
           sxx += dx * dx;
           syy += dy * dy;
@@ -406,29 +436,29 @@ bool statsBuiltin(const FunctionId id, const Value* args, const int argc, ValueW
       }
       if (id == FunctionId::LogReg) {
         for (int i = 0; i < count; ++i) {
-          if (xs[i] <= 0.0) {
+          if (xsData[i] <= 0.0) {
             error = CalcError::Domain;
             return false;
           }
-          xs[i] = std::log(xs[i]);
+          xsData[i] = std::log(xsData[i]);
         }
       } else if (id == FunctionId::ExpReg) {
         for (int i = 0; i < count; ++i) {
-          if (ys[i] <= 0.0) {
+          if (ysData[i] <= 0.0) {
             error = CalcError::Domain;
             return false;
           }
-          ys[i] = std::log(ys[i]);
+          ysData[i] = std::log(ysData[i]);
         }
       }
       if (id == FunctionId::QuadReg) {
         double matrix[4][5] = {};
         for (int i = 0; i < count; ++i) {
-          const double x = xs[i];
+          const double x = xsData[i];
           const double powers[5] = {1.0, x, x * x, x * x * x, x * x * x * x};
           for (int row = 0; row < 3; ++row) {
             for (int col = 0; col < 3; ++col) matrix[row][col] += powers[row + col];
-            matrix[row][3] += powers[row] * ys[i];
+            matrix[row][3] += powers[row] * ysData[i];
           }
         }
         double solution[3] = {};
@@ -442,8 +472,8 @@ bool statsBuiltin(const FunctionId id, const Value* args, const int argc, ValueW
       double sxx = 0.0;
       double sxy = 0.0;
       for (int i = 0; i < count; ++i) {
-        const double dx = xs[i] - meanX;
-        const double dy = ys[i] - meanY;
+        const double dx = xsData[i] - meanX;
+        const double dy = ysData[i] - meanY;
         sxx += dx * dx;
         sxy += dx * dy;
       }
@@ -705,11 +735,16 @@ bool statsBuiltin(const FunctionId id, const Value* args, const int argc, ValueW
         error = CalcError::Domain;
         return false;
       }
-      double values[kMaxDataCount] = {};
+      CalcArray<double> values;
+      const int capacity = numbersCapacity(args + 1, argc - 1);
+      if (capacity < 0 || !values.allocate(static_cast<size_t>(capacity))) {
+        error = CalcError::TooComplex;
+        return false;
+      }
       int count = 0;
-      if (!collectNumbers(args + 1, argc - 1, workspace, values, count, error)) return false;
+      if (!collectNumbers(args + 1, argc - 1, workspace, values.data(), count, error)) return false;
       double sum = 0.0;
-      for (int i = 0; i < count; ++i) sum += values[i] / std::pow(1.0 + rate, i + 1);
+      for (int i = 0; i < count; ++i) sum += values.data()[i] / std::pow(1.0 + rate, i + 1);
       out = Value::real(sum);
       return true;
     }
@@ -718,17 +753,23 @@ bool statsBuiltin(const FunctionId id, const Value* args, const int argc, ValueW
         error = CalcError::ArgumentCount;
         return false;
       }
-      double values[kMaxDataCount] = {};
+      CalcArray<double> values;
+      const int capacity = numbersCapacity(args, 1);
+      if (capacity < 0 || !values.allocate(static_cast<size_t>(capacity))) {
+        error = CalcError::TooComplex;
+        return false;
+      }
       int count = 0;
-      if (!collectNumbers(args, 1, workspace, values, count, error)) return false;
+      if (!collectNumbers(args, 1, workspace, values.data(), count, error)) return false;
       double guess = 0.1;
       if (argc == 2 && !toDouble(args[1], guess)) {
         error = CalcError::Domain;
         return false;
       }
+      const double* cashflows = values.data();
       auto npvAt = [&](const double rate) {
         double sum = 0.0;
-        for (int i = 0; i < count; ++i) sum += values[i] / std::pow(1.0 + rate, i);
+        for (int i = 0; i < count; ++i) sum += cashflows[i] / std::pow(1.0 + rate, i);
         return sum;
       };
       double x = guess;
@@ -1139,7 +1180,7 @@ bool numberTheoryBuiltin(const FunctionId id, const Value* args, const int argc,
           return false;
         }
         ValueList* list = workspace.listAt(out.payload.handle);
-        for (int i = 0; i < factorCount; ++i) list->values[i] = Value::rational(RationalNumber{factors[i], 1});
+        for (int i = 0; i < factorCount; ++i) list->values()[i] = Value::rational(RationalNumber{factors[i], 1});
         return true;
       }
       int64_t divisors[256] = {};
@@ -1157,7 +1198,7 @@ bool numberTheoryBuiltin(const FunctionId id, const Value* args, const int argc,
         return false;
       }
       ValueList* list = workspace.listAt(out.payload.handle);
-      for (int i = 0; i < divisorCount; ++i) list->values[i] = Value::rational(RationalNumber{divisors[i], 1});
+      for (int i = 0; i < divisorCount; ++i) list->values()[i] = Value::rational(RationalNumber{divisors[i], 1});
       return true;
     }
   }

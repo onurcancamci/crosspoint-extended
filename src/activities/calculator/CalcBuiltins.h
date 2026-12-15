@@ -8,6 +8,10 @@ namespace calc {
 
 enum class AngleMode : uint8_t { Degrees = 0, Radians = 1, Gradians = 2 };
 
+constexpr int kMaxLinearUnknowns = 10;
+// Call frames are sized for the widest call (solve system arguments).
+constexpr int kMaxCallArgs = kMaxLinearUnknowns;
+
 enum class FunctionId : uint8_t {
   Abs = 0,
   Sign,

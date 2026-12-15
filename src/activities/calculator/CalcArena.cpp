@@ -6,22 +6,21 @@ namespace calc {
 
 int ValueWorkspace::allocateList(const int length) {
   if (length < 0 || length > kMaxListLength || listCount >= kMaxListSlots) return -1;
-  const int slot = listCount++;
-  lists[slot].length = length;
-  for (int i = 0; i < length; ++i) lists[slot].values[i] = Value{};
-  return slot;
+  ValueList& slot = lists[listCount];
+  if (!slot.storage.allocate(static_cast<size_t>(length))) return -1;
+  slot.length = length;
+  return listCount++;
 }
 
 int ValueWorkspace::allocateMatrix(const int rows, const int cols) {
   if (rows < 1 || rows > kMaxMatrixDim || cols < 1 || cols > kMaxMatrixDim || matrixCount >= kMaxMatrixSlots) {
     return -1;
   }
-  const int slot = matrixCount++;
-  matrices[slot].rows = rows;
-  matrices[slot].cols = cols;
-  const int total = rows * cols;
-  for (int i = 0; i < total; ++i) matrices[slot].values[i] = Value{};
-  return slot;
+  ValueMatrix& slot = matrices[matrixCount];
+  if (!slot.storage.allocate(static_cast<size_t>(rows) * static_cast<size_t>(cols))) return -1;
+  slot.rows = rows;
+  slot.cols = cols;
+  return matrixCount++;
 }
 
 ValueList* ValueWorkspace::listAt(const uint16_t slot) {

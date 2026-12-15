@@ -6,6 +6,8 @@
 
 namespace calc {
 
+constexpr int kMaxGraphCurves = 10;
+
 struct GraphWindow {
   double xmin = -6.0;
   double xmax = 6.0;

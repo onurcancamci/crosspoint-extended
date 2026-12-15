@@ -17,7 +17,7 @@ namespace {
 constexpr char kConfigPath[] = "/.crosspoint/calc.cfg";
 constexpr char kHistoryPath[] = "/.crosspoint/calc.hist";
 constexpr char kVarsPath[] = "/.crosspoint/calc.vars";
-constexpr int kHistoryReadCap = 16384;
+constexpr int kHistoryReadCap = 32768;
 
 void writeText(HalFile& file, const char* text) {
   if (text == nullptr) return;
@@ -44,7 +44,11 @@ int loadHistory(HistoryEntry* entries, const int capacity) {
   if (entries == nullptr || capacity <= 0) return 0;
   if (!Storage.exists(kHistoryPath)) return 0;
   std::string saved;
-  if (!Storage.readFileToString("CALC", kHistoryPath, kHistoryReadCap, saved) || saved.empty()) return 0;
+  if (!Storage.readFileToString("CALC", kHistoryPath, kHistoryReadCap, saved) || saved.empty()) return -1;
+  size_t header = 5;
+  if (saved.size() < header || std::memcmp(saved.data(), "CALC1", header) != 0) return -1;
+  if (header < saved.size() && saved[header] == '\r') ++header;
+  if (header >= saved.size() || saved[header] != '\n') return -1;
   return parseHistoryText(saved.data(), saved.size(), entries, capacity);
 }
 
@@ -61,7 +65,7 @@ void saveHistory(const HistoryEntry* entries, const int count) {
   }
 }
 
-bool loadVars(EvalContext& context, Ast& ast) {
+bool loadVars(EvalContext& context, Ast& ast, EngineResult& scratch) {
   if (!Storage.exists(kVarsPath)) return false;
   std::string saved;
   if (!Storage.readFileToString("CALC", kVarsPath, 24576, saved) || saved.empty()) return false;
@@ -69,8 +73,7 @@ bool loadVars(EvalContext& context, Ast& ast) {
   if (!parseVarsText(saved.data(), saved.size(), view)) return false;
   for (int i = 0; i < view.count; ++i) {
     if (view.function[i]) {
-      EngineResult result;
-      evaluateStatement(saved.data() + view.start[i], view.length[i], context, ast, result);
+      evaluateStatement(saved.data() + view.start[i], view.length[i], context, ast, scratch);
       continue;
     }
     char raw[kMaxSavedDefinitionBytes + 1];
@@ -96,13 +99,11 @@ bool loadVars(EvalContext& context, Ast& ast) {
       char wrapped[kMaxSavedDefinitionBytes + 32];
       const int written = std::snprintf(wrapped, sizeof(wrapped), "%s = simplify(%s)", name, value);
       if (written <= 0 || static_cast<size_t>(written) >= sizeof(wrapped)) continue;
-      EngineResult result;
-      evaluateStatement(wrapped, written, context, ast, result);
+      evaluateStatement(wrapped, written, context, ast, scratch);
     } else if (kind == 't') {
       continue;
     } else {
-      EngineResult result;
-      evaluateStatement(raw, static_cast<int>(std::strlen(raw)), context, ast, result);
+      evaluateStatement(raw, static_cast<int>(std::strlen(raw)), context, ast, scratch);
     }
   }
   return view.count > 0;

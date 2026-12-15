@@ -23,6 +23,10 @@ Progress:
   derivative and integral forms/symbolic L’Hôpital limits
 - Memory reduction: 32-byte AST nodes, 96-node/256-byte ASTs, 4 list/matrix
   slots, 256 CAS nodes (EvalContext ~50 KB; ValueWorkspace ~28 KB)
+- TI-84 capacity pass: 240-node ASTs, degree-30 polynomial solver, 10 linear
+  unknowns, 10 graph curves, 512 CAS nodes, 999-entry lists (16 slots), 99×99
+  matrices (10 slots), full-length 50-entry history; list/matrix buffers and
+  matrix scratch allocate on demand from PSRAM when available.
 Builds on: `docs/plans/scientific-calculator.md` and the shipped calculator commit
 `c027548a` / graph follow-up `8762a8d3`.
 
@@ -470,19 +474,25 @@ Value = { kind: Real | Rational | Complex | List | Matrix | Unit | Bool | Symbol
 ```
 
 Large payloads (lists/matrices/unit quantities/symbolic expressions) live in
-caller-owned fixed arenas in the evaluation workspace, not inside every Value.
-This keeps scalar stack frames small and makes memory caps visible:
+caller-owned arenas in the evaluation workspace, not inside every Value.
+This keeps scalar stack frames small and makes memory caps visible. Current
+caps after the TI-84 capacity pass:
 
-- `kMaxMatrixDim = 8` (8×8; element Value/Number)
-- `kMaxListLength = 128`
+- `kMaxMatrixDim = 99` (99×99), 10 live matrix slots
+- `kMaxListLength = 999`, 16 live list slots
 - `kMaxVariables = 64`, `kMaxUserFunctions = 16`
-- `kMaxSymbolicNodes = 512` per active expression/workspace (tune after
-  measurements)
+- `kMaxCasNodes = 512` per active expression/workspace
+- `kMaxGraphCurves = 10`, `kMaxSolveRoots = 30`, `kMaxLinearUnknowns = 10`
 - `kMaxRewriteSteps`, `kMaxSolverNodes` fixed budgets to prevent freezes.
 
-Arena pools live in the calculator Activity/workspace heap (freed on exit) and
-are never reallocated in loops. C3 compatibility remains a goal; if a feature
-needs PSRAM it must be gated/measured, not silently allocated.
+Live list/matrix value buffers and large matrix scratch allocate on demand from
+PSRAM when the board has it, otherwise from internal RAM with reserved headroom;
+allocation failure reports `TOO COMPLEX` (history allocation failure leaves
+history unavailable for the session). History entries and user-function AST
+frames also allocate on demand so the idle Activity stays small. Measured on
+x4pro: Activity 49,880 B, EvalContext 27,320 B, ValueWorkspace 17,960 B. C3
+compatibility remains a goal; hardware heap and stack high-water measurements are
+still needed.
 
 ### 6.3 Type coercion rules
 
@@ -608,7 +618,9 @@ Planned caps (measure and tune):
 - Engine/value arenas: target < 32 KB active workspace (lists/matrices/CAS/
   solver scratch) on X4 Pro; keep C3 baseline viable by compile-time caps and
   gating if needed.
-- Activity heap: target < 64 KB total while open; release on exit.
+- Activity heap: target < 64 KB total while open; release on exit. Measured
+  49,880 B on x4pro (history 30,450 B and function frames 32,800 B are on-demand;
+  C3/X4 measurement pending).
 - Flash: new code/functions/unit/CAS/help strings/fonts likely hundreds of KB;
   measure after each milestone against the 6.55 MB slot; drop/trim least valuable
   features or make tables compact; no new tasks.

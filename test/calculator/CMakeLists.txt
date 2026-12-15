@@ -4,6 +4,7 @@ set(CALC_CORE_SOURCES
   ${REPO_ROOT}/src/activities/calculator/CalcCas.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcComplex.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcUnit.cpp
+  ${REPO_ROOT}/src/activities/calculator/CalcAlloc.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcArena.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcFormat.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcLexer.cpp
@@ -78,6 +79,7 @@ add_executable(CalcFoundationTest
   ${REPO_ROOT}/src/activities/calculator/CalcCas.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcComplex.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcUnit.cpp
+  ${REPO_ROOT}/src/activities/calculator/CalcAlloc.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcArena.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcFormat.cpp
   ${REPO_ROOT}/src/activities/calculator/CalcLexer.cpp

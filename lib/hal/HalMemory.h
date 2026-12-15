@@ -20,6 +20,11 @@ class HalMemory {
   // Never falls back to internal RAM. Null on allocation failure or absent PSRAM.
   static PsramBuffer allocatePsram(size_t bytes);
 
+  // Aligned block from PSRAM when available, otherwise internal RAM after
+  // checking largest block and leaving internalReserveBytes free. Null on failure.
+  static void* allocateAligned(size_t bytes, size_t alignment, size_t internalReserveBytes);
+  static void freeAligned(void* pointer);
+
   // Default-capability memory includes PSRAM when registered with the allocator.
   static HeapStats getDefaultHeap();
   static HeapStats getInternalHeap();
