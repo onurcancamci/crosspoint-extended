@@ -46,6 +46,7 @@ ADDED_SOURCES = [
 
 EXPORTED_FUNCTIONS = [
     "_main",
+    "_firmware_start",
     "_firmware_frame_ptr",
     "_firmware_frame_width",
     "_firmware_frame_height",
@@ -295,7 +296,8 @@ def main() -> int:
         "-sMODULARIZE=1",
         "-sEXPORT_NAME=createFirmware",
         "-sEXPORTED_FUNCTIONS=" + ",".join(EXPORTED_FUNCTIONS),
-        "-sEXPORTED_RUNTIME_METHODS=cwrap,HEAPU32",
+        "-sEXPORTED_RUNTIME_METHODS=FS,cwrap,HEAPU32",
+        "-lidbfs.js",
         "-sALLOW_MEMORY_GROWTH=1",
         "-sINITIAL_MEMORY=134217728",
         "-sMAXIMUM_MEMORY=2147483648",
@@ -305,7 +307,7 @@ def main() -> int:
         "-sENVIRONMENT=web,worker",
         "-sFORCE_FILESYSTEM=1",
         "--preload-file",
-        f"{BUILD_DIR / 'sdcard'}@/fs_",
+        f"{BUILD_DIR / 'sdcard'}@/fs_seed",
     ]
     print(f"Linking {out_js.relative_to(ROOT)} ...")
     link_result = subprocess.run(link_command, cwd=str(ROOT), text=True, capture_output=True)

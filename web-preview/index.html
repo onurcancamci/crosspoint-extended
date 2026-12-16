@@ -12,26 +12,48 @@
         --paper: #faf9f6;
         --muted: #626262;
         --line: #d8d5cd;
+        --accent: #245a42;
+        --accent-ink: #fff;
       }
       * { box-sizing: border-box; }
       body {
         margin: 0;
         min-height: 100vh;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 18px;
-        padding: 28px 16px 40px;
+        padding: 24px 16px 40px;
         background: var(--paper);
         color: var(--ink);
         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
-      header { text-align: center; }
+      header {
+        max-width: 900px;
+        margin: 0 auto 20px;
+        text-align: center;
+      }
       h1 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
-      p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+      header p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+      .page {
+        display: grid;
+        grid-template-columns: minmax(300px, 400px) minmax(320px, 420px);
+        gap: 22px;
+        justify-content: center;
+        align-items: start;
+        max-width: 900px;
+        margin: 0 auto;
+      }
+      @media (max-width: 780px) {
+        .page { grid-template-columns: minmax(0, 400px); }
+      }
+      .device-column {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        min-width: 0;
+      }
       .stage {
         position: relative;
-        width: min(92vw, 400px);
+        width: 100%;
+        max-width: 400px;
         aspect-ratio: 3 / 5;
         background: #fff;
         border: 1px solid var(--line);
@@ -60,56 +82,350 @@
       .status[hidden] { display: none; }
       .controls {
         display: flex;
-        gap: 10px;
         flex-wrap: wrap;
         justify-content: center;
+        gap: 10px 12px;
+        width: 100%;
+        max-width: 420px;
       }
-      .controls button {
+      .control-group {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+      }
+      .control-label {
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 650;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .control-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+      .controls button,
+      .sd-actions button,
+      .sd-actions .file-button,
+      .sd-row-actions button,
+      .sd-head button,
+      .dialog-actions button {
         appearance: none;
         border: 1px solid var(--line);
         background: #fff;
         color: var(--ink);
         border-radius: 8px;
-        padding: 9px 16px;
         font: inherit;
-        font-size: 13px;
         cursor: pointer;
         touch-action: none;
         user-select: none;
       }
+      .controls button {
+        padding: 7px 11px;
+        font-size: 12px;
+      }
       .controls button:active { background: #eeece6; }
-      .hint { max-width: 420px; text-align: center; color: var(--muted); font-size: 12px; }
+      .hint { max-width: 420px; text-align: center; color: var(--muted); font-size: 11px; }
+      .hint kbd {
+        font: 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+        background: #f1efe9;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1px 4px;
+      }
+      .sd-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+        padding: 16px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.05);
+      }
+      .sd-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 10px;
+      }
+      .sd-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+      .sd-status { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+      .sd-head button {
+        flex-shrink: 0;
+        padding: 6px 9px;
+        font-size: 11px;
+        color: var(--accent);
+        border-color: #b9d1c4;
+        background: #f4faf7;
+      }
+      .sd-head button:hover { background: #e8f4ee; }
+      .sd-toolbar {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+      .sd-breadcrumb {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 2px;
+        min-height: 24px;
+        font-size: 12px;
+      }
+      .sd-breadcrumb button {
+        appearance: none;
+        border: none;
+        background: none;
+        color: var(--accent);
+        padding: 2px 4px;
+        border-radius: 4px;
+        font: inherit;
+        cursor: pointer;
+      }
+      .sd-breadcrumb button:hover:not(:disabled) { background: #f1f5f2; }
+      .sd-breadcrumb button:disabled { color: var(--ink); font-weight: 600; cursor: default; }
+      .sd-crumb-sep { color: var(--muted); }
+      .sd-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+      .sd-actions button,
+      .sd-actions .file-button {
+        padding: 6px 10px;
+        font-size: 12px;
+      }
+      .sd-actions button:hover,
+      .sd-actions .file-button:hover { background: #f4f2ec; }
+      .sd-actions button:disabled { color: #aaa; cursor: default; background: #fff; }
+      .sd-actions .file-button { display: inline-flex; align-items: center; }
+      .sd-actions .file-button input { display: none; }
+      .sd-message {
+        min-height: 17px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .sd-message.error { color: #8a1f1f; }
+      .sd-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 360px;
+        overflow: auto;
+        background: #fcfbf8;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .sd-row {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 9px 10px;
+        border-bottom: 1px solid #ece9e1;
+      }
+      .sd-row:last-child { border-bottom: none; }
+      .sd-row-main {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .sd-icon {
+        display: inline-flex;
+        flex-shrink: 0;
+        color: #7a6c4d;
+      }
+      .sd-icon.file { color: #6d7680; }
+      .sd-name {
+        display: inline-flex;
+        align-items: center;
+        min-width: 0;
+        flex: 1;
+        border: none;
+        background: none;
+        padding: 0;
+        color: var(--ink);
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+      }
+      button.sd-name { cursor: pointer; }
+      button.sd-name:hover .sd-name-text { text-decoration: underline; }
+      .sd-name-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .sd-meta { flex-shrink: 0; color: var(--muted); font-size: 11px; }
+      .sd-row-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 4px;
+        padding-left: 23px;
+      }
+      .sd-row-actions button {
+        padding: 3px 6px;
+        border-radius: 5px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .sd-row-actions button:hover { color: var(--ink); background: #f4f2ec; }
+      .sd-row-actions button.danger:hover { color: #8a1f1f; border-color: #e3b9b9; }
+      .sd-empty {
+        padding: 20px 14px;
+        color: var(--muted);
+        font-size: 12px;
+        text-align: center;
+      }
+      .sd-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+      dialog {
+        width: min(92vw, 360px);
+        padding: 0;
+        color: var(--ink);
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.22);
+      }
+      dialog::backdrop { background: rgba(22, 22, 22, 0.28); }
+      .dialog-body {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 18px;
+      }
+      .dialog-body h3 { margin: 0; font-size: 16px; }
+      .dialog-message { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+      .dialog-body input {
+        width: 100%;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        font: inherit;
+        font-size: 14px;
+      }
+      .dialog-body input:focus { outline: 2px solid #b9d1c4; outline-offset: 1px; }
+      .dialog-error { margin: 0; color: #8a1f1f; font-size: 12px; }
+      .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+      .dialog-actions button { padding: 7px 12px; font-size: 13px; }
+      .dialog-actions button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-ink);
+      }
+      .dialog-actions button.danger {
+        background: #8a1f1f;
+        border-color: #8a1f1f;
+        color: #fff;
+      }
       code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
     </style>
   </head>
   <body>
     <header>
       <h1>CrossPoint X4 Pro — browser preview</h1>
-      <p>Browser build of the X4 Pro firmware simulator. Reload to restart from a clean card.</p>
+      <p>Browser build of the X4 Pro firmware simulator. The virtual SD card stays in this browser between reloads.</p>
     </header>
 
-    <div class="stage" id="stage">
-      <div class="status" id="status">Booting firmware…</div>
-    </div>
+    <main class="page">
+      <section class="device-column" aria-label="Device">
+        <div class="stage" id="stage">
+          <div class="status" id="status">Booting firmware…</div>
+        </div>
 
-    <div class="controls" aria-label="Device controls">
-      <button type="button" data-key="up">Up</button>
-      <button type="button" data-key="down">Down</button>
-      <button type="button" id="back">Back (swipe)</button>
-    </div>
+        <div class="controls" aria-label="Device controls">
+          <div class="control-group" role="group" aria-label="Directional keys">
+            <span class="control-label">Direction</span>
+            <div class="control-row">
+              <button type="button" data-key="left" title="Left (←)">Left</button>
+              <button type="button" data-key="up" title="Up (↑)">Up</button>
+              <button type="button" data-key="down" title="Down (↓)">Down</button>
+              <button type="button" data-key="right" title="Right (→)">Right</button>
+            </div>
+          </div>
+          <div class="control-group" role="group" aria-label="Front and touch keys">
+            <span class="control-label">Touch / front</span>
+            <div class="control-row">
+              <button type="button" data-key="back" title="Back (Esc)">Back</button>
+              <button type="button" data-key="confirm" title="Confirm (Enter)">Confirm</button>
+              <button type="button" id="back-swipe" title="Left-edge back swipe">Back swipe</button>
+            </div>
+          </div>
+          <div class="control-group" role="group" aria-label="Power and Home keys">
+            <span class="control-label">Power / Home</span>
+            <div class="control-row">
+              <button type="button" data-key="power" title="Power (P; hold to sleep)">Power</button>
+              <button type="button" data-key="home" title="Capacitive Home key (H)">Home</button>
+            </div>
+          </div>
+        </div>
 
-    <div class="hint">
-      Tap or drag on the screen to use the touch panel. The two side keys are Up and Down
-      (also keyboard arrow keys). Back is an edge swipe, like on the device.
-    </div>
+        <div class="hint">
+          Tap or drag on the panel for touch input. Keyboard: <kbd>←</kbd> <kbd>↑</kbd>
+          <kbd>↓</kbd> <kbd>→</kbd>, <kbd>Esc</kbd> Back, <kbd>Enter</kbd> Confirm,
+          <kbd>P</kbd> Power, <kbd>H</kbd> Home. Back swipe is a left-edge swipe.
+        </div>
+      </section>
+
+      <aside class="sd-panel" aria-labelledby="sd-title">
+        <div class="sd-head">
+          <div>
+            <h2 id="sd-title">Virtual SD card</h2>
+            <p class="sd-status" id="sd-status">Checking browser storage…</p>
+          </div>
+          <button type="button" id="sd-persist" hidden title="Ask the browser to keep preview files on this device">
+            Keep files
+          </button>
+        </div>
+
+        <div class="sd-toolbar">
+          <nav class="sd-breadcrumb" id="sd-breadcrumb" aria-label="SD card path"></nav>
+          <div class="sd-actions">
+            <label class="file-button" title="Upload files into the current folder">
+              Upload files
+              <input id="sd-upload" type="file" multiple />
+            </label>
+            <button type="button" id="sd-new-folder">New folder</button>
+            <button type="button" id="sd-up" disabled>Up</button>
+            <button type="button" id="sd-refresh">Refresh</button>
+          </div>
+        </div>
+
+        <div class="sd-message" id="sd-message" role="status" aria-live="polite"></div>
+        <ul class="sd-list" id="sd-list" aria-label="SD card files"></ul>
+
+        <p class="sd-note">
+          Files live in this browser's persistent storage (IndexedDB), survive reloads, and are
+          visible to the firmware at the same paths as a physical SD card. Clear site data to
+          reset the card; the bundled seed is restored on a fresh browser profile.
+        </p>
+      </aside>
+    </main>
+
+    <dialog id="sd-dialog" aria-labelledby="sd-dialog-title">
+      <form class="dialog-body" id="sd-dialog-form">
+        <h3 id="sd-dialog-title"></h3>
+        <p class="dialog-message" id="sd-dialog-message"></p>
+        <input id="sd-dialog-input" type="text" autocomplete="off" spellcheck="false" />
+        <p class="dialog-error" id="sd-dialog-error" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" id="sd-dialog-cancel">Cancel</button>
+          <button type="submit" id="sd-dialog-confirm" class="primary">OK</button>
+        </div>
+      </form>
+    </dialog>
 
     <script src="emulator.js"></script>
+    <script src="sdcard.js"></script>
     <script>
       (async function () {
         const status = document.getElementById("status");
         const stage = document.getElementById("stage");
         try {
           const device = await window.FirmwarePreview.boot(stage, {
+            onStatus(text) {
+              status.textContent = text;
+            },
             onFirstFrame() {
               status.hidden = true;
             },
@@ -120,8 +436,10 @@
             if (!scancode) return;
             device.bindButton(button, scancode);
           });
-          document.getElementById("back").addEventListener("click", device.swipeBack);
+          document.getElementById("back-swipe").addEventListener("click", device.swipeBack);
+          window.SdCardUI.mount(device);
         } catch (error) {
+          status.hidden = false;
           status.textContent = "Could not start the preview: " + (error && error.message ? error.message : error);
           console.error(error);
         }
