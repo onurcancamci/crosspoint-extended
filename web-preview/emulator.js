@@ -1,18 +1,256 @@
 // Minimal browser front end for web-preview/emulator/firmware.{js,wasm,data}.
 //
-// The module exports one framebuffer, its rotation, and input injection. This
-// file owns the canvas, converts pointer/touch coordinates to logical panel
-// pixels and feeds the firmware. It has no device code and no dependencies.
+// The module exports one framebuffer, its rotation, input injection and a
+// persistent virtual SD card backed by IndexedDB. This file owns the canvas,
+// converts pointer/touch coordinates to logical panel pixels and feeds the
+// firmware. It has no device code and no dependencies.
 
 (function () {
   var PANEL_W = 800;
   var PANEL_H = 480;
 
-  // SDL scancodes the simulator's HalGPIO maps to the X4 Pro page keys.
+  // SDL scancodes the simulator's HalGPIO maps to the X4 Pro keys and touch key.
   var SCANCODE = {
+    back: 41,
+    confirm: 40,
+    left: 80,
+    right: 79,
     up: 82,
     down: 81,
+    power: 19,
+    home: 11,
   };
+
+  var SD_ROOT = "/fs_";
+  var SD_SEED = "/fs_seed";
+  var SD_SEED_MARKER = "crosspoint-webpreview-sd-seeded-v1";
+
+  function fsJoin(parent, name) {
+    return parent === "/" ? "/" + name : parent + "/" + name;
+  }
+
+  function fsHas(FS, path) {
+    return FS.analyzePath(path).exists;
+  }
+
+  function fsRemoveTree(FS, path) {
+    if (!fsHas(FS, path)) return;
+    var stat = FS.lstat(path);
+    if (FS.isDir(stat.mode)) {
+      FS.readdir(path).forEach(function (name) {
+        if (name !== "." && name !== "..") fsRemoveTree(FS, fsJoin(path, name));
+      });
+      FS.rmdir(path);
+    } else {
+      FS.unlink(path);
+    }
+  }
+
+  function fsCopyTree(FS, source, destination) {
+    var stat = FS.lstat(source);
+    if (FS.isDir(stat.mode)) {
+      if (!fsHas(FS, destination)) FS.mkdir(destination);
+      FS.readdir(source).forEach(function (name) {
+        if (name !== "." && name !== "..") {
+          fsCopyTree(FS, fsJoin(source, name), fsJoin(destination, name));
+        }
+      });
+    } else {
+      FS.writeFile(destination, FS.readFile(source));
+    }
+  }
+
+  function hasSeedMarker() {
+    try {
+      return window.localStorage.getItem(SD_SEED_MARKER) === "1";
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function markSeeded() {
+    try {
+      window.localStorage.setItem(SD_SEED_MARKER, "1");
+    } catch (err) {
+      // Private browsing may reject localStorage; IndexedDB still works for the session.
+    }
+  }
+
+  // IDBFS with autoPersist batches writes behind setTimeout(0), so wait until
+  // its queued persistence pass has drained before starting firmware or
+  // reporting a file operation complete.
+  function waitForPersist(mount) {
+    return new Promise(function (resolve) {
+      var checks = 0;
+      function poll() {
+        if (!mount || !mount.idbPersistState || ++checks > 3000) {
+          resolve();
+          return;
+        }
+        setTimeout(poll, 10);
+      }
+      setTimeout(poll, 0);
+    });
+  }
+
+  function initVirtualSd(mod) {
+    var FS = mod.FS;
+    if (!FS || !FS.filesystems || !FS.filesystems.IDBFS) {
+      return Promise.reject(new Error("Persistent browser storage is not available"));
+    }
+    try {
+      if (!fsHas(FS, SD_ROOT)) FS.mkdir(SD_ROOT);
+      FS.mount(FS.filesystems.IDBFS, { autoPersist: true }, SD_ROOT);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    var mount = FS.lookupPath(SD_ROOT, { follow_mount: false }).node.mounted;
+    return new Promise(function (resolve, reject) {
+      FS.syncfs(true, function (err) {
+        if (err) {
+          reject(err);
+          return;
+        }
+        var seeded = false;
+        try {
+          var entries = FS.readdir(SD_ROOT).filter(function (name) {
+            return name !== "." && name !== "..";
+          });
+          if (!hasSeedMarker() && entries.length === 0 && fsHas(FS, SD_SEED)) {
+            fsCopyTree(FS, SD_SEED, SD_ROOT);
+            seeded = true;
+          }
+          if (fsHas(FS, SD_SEED)) fsRemoveTree(FS, SD_SEED);
+        } catch (seedErr) {
+          reject(seedErr);
+          return;
+        }
+        waitForPersist(mount).then(function () {
+          if (seeded || !hasSeedMarker()) markSeeded();
+          resolve(mount);
+        }, reject);
+      });
+    });
+  }
+
+  function validateName(name) {
+    if (!name) throw new Error("Name cannot be empty");
+    if (name === "." || name === "..") throw new Error("Name is reserved");
+    if (/[/\\\0]/.test(name)) throw new Error("Name cannot contain / or \\");
+    return name;
+  }
+
+  function userPathToFs(path) {
+    if (!path || path === "/") return SD_ROOT;
+    if (path.charAt(0) !== "/") throw new Error("Path must start with /");
+    var parts = path.split("/").filter(function (part) {
+      return part.length > 0;
+    });
+    for (var i = 0; i < parts.length; i++) {
+      validateName(parts[i]);
+    }
+    return SD_ROOT + "/" + parts.join("/");
+  }
+
+  function fsPathToUser(path) {
+    if (path === SD_ROOT) return "/";
+    if (path.indexOf(SD_ROOT + "/") !== 0) throw new Error("Path is outside the SD card");
+    return path.slice(SD_ROOT.length);
+  }
+
+  function makeFsApi(mod, mount) {
+    var FS = mod.FS;
+
+    function list(path) {
+      var fsPath = userPathToFs(path);
+      var stat = FS.stat(fsPath);
+      if (!FS.isDir(stat.mode)) throw new Error("Not a directory: " + path);
+      var entries = [];
+      FS.readdir(fsPath).forEach(function (name) {
+        if (name === "." || name === "..") return;
+        var childFsPath = fsJoin(fsPath, name);
+        var childStat;
+        try {
+          childStat = FS.stat(childFsPath);
+        } catch (err) {
+          return;
+        }
+        entries.push({
+          name: name,
+          path: fsPathToUser(childFsPath),
+          isDir: FS.isDir(childStat.mode),
+          size: FS.isFile(childStat.mode) ? childStat.size : 0,
+          mtime: childStat.mtime ? childStat.mtime.getTime() : 0,
+        });
+      });
+      entries.sort(function (a, b) {
+        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+      });
+      return entries;
+    }
+
+    return {
+      root: "/",
+      list: list,
+      readFile: function (path) {
+        return FS.readFile(userPathToFs(path));
+      },
+      writeFile: function (path, data) {
+        var target = userPathToFs(path);
+        var bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+        FS.writeFile(target, bytes);
+        return waitForPersist(mount);
+      },
+      mkdir: function (path) {
+        var target = userPathToFs(path);
+        if (fsHas(FS, target)) throw new Error("A file or folder with that name already exists");
+        FS.mkdir(target);
+        return waitForPersist(mount);
+      },
+      rename: function (fromPath, toPath) {
+        var source = userPathToFs(fromPath);
+        var target = userPathToFs(toPath);
+        if (source === SD_ROOT) throw new Error("Cannot rename the card root");
+        if (fsHas(FS, target)) throw new Error("A file or folder with that name already exists");
+        FS.rename(source, target);
+        return waitForPersist(mount);
+      },
+      remove: function (path) {
+        var target = userPathToFs(path);
+        if (target === SD_ROOT) throw new Error("Cannot delete the card root");
+        fsRemoveTree(FS, target);
+        return waitForPersist(mount);
+      },
+      usage: function () {
+        var total = { bytes: 0, files: 0, folders: 0 };
+        function walk(path) {
+          FS.readdir(path).forEach(function (name) {
+            if (name === "." || name === "..") return;
+            var child = fsJoin(path, name);
+            var stat;
+            try {
+              stat = FS.stat(child);
+            } catch (err) {
+              return;
+            }
+            if (FS.isDir(stat.mode)) {
+              total.folders += 1;
+              walk(child);
+            } else {
+              total.files += 1;
+              total.bytes += stat.size;
+            }
+          });
+        }
+        walk(SD_ROOT);
+        return total;
+      },
+      flush: function () {
+        return waitForPersist(mount);
+      },
+    };
+  }
 
   function boot(mount, options) {
     options = options || {};
@@ -23,6 +261,10 @@
             "Serve it with web-preview/serve.py (it sends COOP/COEP headers).",
         ),
       );
+    }
+
+    function status(text) {
+      if (options.onStatus) options.onStatus(text);
     }
 
     var canvas = document.createElement("canvas");
@@ -160,35 +402,63 @@
     canvas.addEventListener("pointerup", lift);
     canvas.addEventListener("pointercancel", lift);
 
-    function hasFocus() {
-      var a = document.activeElement;
-      return a === canvas || (a !== mount && mount.contains(a));
+    function isEditableTarget(target) {
+      if (!target || !target.tagName) return false;
+      var tag = target.tagName.toUpperCase();
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
     }
 
     var KEYS = {
       ArrowDown: SCANCODE.down,
       ArrowUp: SCANCODE.up,
+      ArrowLeft: SCANCODE.left,
+      ArrowRight: SCANCODE.right,
+      Escape: SCANCODE.back,
+      Enter: SCANCODE.confirm,
+      KeyP: SCANCODE.power,
+      KeyH: SCANCODE.home,
     };
+    var heldKeys = {};
 
     function keyHandler(down) {
       return function (e) {
+        if (isEditableTarget(e.target)) return;
         var sc = KEYS[e.code] || KEYS[e.key];
-        if (!sc || !injectKey || !hasFocus()) return;
+        if (!sc || !injectKey) return;
         e.preventDefault();
-        if (down && e.repeat) return;
-        injectKey(sc, down ? 1 : 0);
+        if (down) {
+          if (e.repeat || heldKeys[e.code]) return;
+          heldKeys[e.code] = sc;
+          injectKey(sc, 1);
+        } else {
+          var heldScancode = heldKeys[e.code];
+          if (heldScancode) {
+            delete heldKeys[e.code];
+            injectKey(heldScancode, 0);
+          } else {
+            injectKey(sc, 0);
+          }
+        }
       };
     }
     window.addEventListener("keydown", keyHandler(true));
     window.addEventListener("keyup", keyHandler(false));
+    window.addEventListener("blur", function () {
+      if (!injectKey) return;
+      Object.keys(heldKeys).forEach(function (code) {
+        injectKey(heldKeys[code], 0);
+      });
+      heldKeys = {};
+    });
 
     function bindButton(el, scancode) {
       var held = false;
       var press = function (e) {
         if (held || !injectKey) return;
+        if (e.type === "pointerdown" && e.button !== undefined && e.button !== 0) return;
         e.preventDefault();
         held = true;
-        if (el.setPointerCapture) el.setPointerCapture(e.pointerId);
+        if (el.setPointerCapture && e.pointerId !== undefined) el.setPointerCapture(e.pointerId);
         injectKey(scancode, 1);
       };
       var release = function (e) {
@@ -201,6 +471,7 @@
       el.addEventListener("pointerup", release);
       el.addEventListener("pointercancel", release);
       el.addEventListener("pointerleave", release);
+      el.addEventListener("blur", release);
     }
 
     function swipeBack() {
@@ -245,14 +516,22 @@
             frameRotation = mod.cwrap("firmware_frame_rotation", "number", []);
             injectTouch = mod.cwrap("firmware_touch", null, ["number", "number", "number"]);
             injectKey = mod.cwrap("firmware_key", null, ["number", "number"]);
+            var startFirmware = mod.cwrap("firmware_start", null, []);
 
-            sizeCanvas();
-            requestAnimationFrame(frame);
-            resolve({
-              canvas: canvas,
-              bindButton: bindButton,
-              swipeBack: swipeBack,
-              scancodes: SCANCODE,
+            status("Mounting virtual SD card…");
+            return initVirtualSd(mod).then(function (sdMount) {
+              var files = makeFsApi(mod, sdMount);
+              status("Starting firmware…");
+              startFirmware();
+              sizeCanvas();
+              requestAnimationFrame(frame);
+              resolve({
+                canvas: canvas,
+                bindButton: bindButton,
+                swipeBack: swipeBack,
+                scancodes: SCANCODE,
+                fs: files,
+              });
             });
           })
           .catch(reject);

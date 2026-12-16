@@ -111,7 +111,7 @@ def make_s3_client(bucket: str, region: str | None, endpoint: str | None):
 
 def copy_build(source_root: pathlib.Path, dest_root: pathlib.Path) -> None:
     dest_root.mkdir(parents=True, exist_ok=True)
-    for name in ("index.html", "emulator.js"):
+    for name in ("index.html", "emulator.js", "sdcard.js"):
         shutil.copy2(source_root / name, dest_root / name)
     emulator_dir = dest_root / "emulator"
     emulator_dir.mkdir(parents=True, exist_ok=True)

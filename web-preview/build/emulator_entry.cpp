@@ -15,7 +15,30 @@
 extern void setup();
 extern void loop();
 
+namespace {
+
+void firmwareLoop() {
+  while (!display.shouldQuit()) {
+    gpio.beginFrame();
+    loop();
+    display.presentIfNeeded();
+  }
+}
+
+bool firmwareStarted = false;
+
+}  // namespace
+
 extern "C" {
+
+// Called from emulator.js after the browser has mounted the persistent virtual
+// SD card at /fs_, so firmware setup never observes a half-initialized card.
+void firmware_start() {
+  if (firmwareStarted) return;
+  firmwareStarted = true;
+  setup();
+  std::thread(firmwareLoop).detach();
+}
 
 uint32_t* firmware_frame_ptr() { return web_preview_sdl::frame_pixels(); }
 int firmware_frame_width() { return web_preview_sdl::frame_width(); }
@@ -27,22 +50,8 @@ void firmware_key(int scancode, int down) { web_preview_sdl::push_key(scancode, 
 
 }  // extern "C"
 
-namespace {
-
-void firmwareLoop() {
-  while (!display.shouldQuit()) {
-    gpio.beginFrame();
-    loop();
-    display.presentIfNeeded();
-  }
-}
-
-}  // namespace
-
 int main(int argc, char** argv) {
   SimulatorLifecycle::initProcessArgs(argv);
-  setup();
-  std::thread(firmwareLoop).detach();
   emscripten_exit_with_live_runtime();
   return 0;
 }

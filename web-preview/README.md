@@ -38,8 +38,12 @@ python3 web-preview/serve.py 8099
 ```
 
 Open <http://127.0.0.1:8099/>. The page runs the firmware from
-`web-preview/emulator/`; reloading starts from a clean in-memory SD card seeded
-from `web-preview/build/sdcard/`.
+`web-preview/emulator/`. Its virtual SD card lives in browser IndexedDB and
+survives reloads; a fresh browser profile is seeded from
+`web-preview/build/sdcard/`. The preview requests persistent browser storage
+(`navigator.storage.persist()`) so large files are not evicted, and exposes a
+file manager for upload/download, folders, rename and delete. Clear site data
+for the preview origin to reset the card.
 
 To preview a staged/published tree (including the switcher), point `--dir` at it:
 
@@ -53,9 +57,13 @@ python3 web-preview/serve.py 8099 --dir path/to/published/web-preview
 
 ## Controls
 
-- Tap / drag the panel: touch input.
-- Up / Down buttons (or arrow keys): the X4 Pro side keys.
-- Back (swipe) or the device's header-back tap: go back.
+- Tap / drag the panel: touch input (including the device's header-back tap).
+- Left / Right / Up / Down buttons (or arrow keys): directional and side keys.
+- Back (Esc) and Confirm (Enter): front-button roles; Back swipe is a
+  left-edge touch swipe.
+- Power (P; hold to sleep) and Home (H): power button and capacitive Home key.
+- The virtual SD card panel browses the same files the firmware sees at `/`,
+  with upload, download, new folder, rename and delete actions.
 
 ## What is in here
 
@@ -64,10 +72,13 @@ python3 web-preview/serve.py 8099 --dir path/to/published/web-preview
   firmware with Emscripten.
 - `build/stubs/` — browser SDL input/display shim, no-op network stubs and
   portable crypto shims needed by Emscripten.
-- `build/sdcard/` — seeded SD card contents (`--preload-file ... @/fs_`).
+- `build/sdcard/` — first-run SD card seed (`--preload-file ... @/fs_seed`),
+  copied into the persistent IDBFS mount at `/fs_` when the browser profile has
+  no card yet.
 - `switcher/index.html` — static switcher page published alongside builds.
-- `emulator.js`, `index.html` — the preview page; they load
-  `emulator/firmware.{js,wasm,data}` with relative URLs.
+- `emulator.js`, `sdcard.js`, `index.html` — the preview page, input/storage
+  runtime and SD card file manager; they load `emulator/firmware.{js,wasm,data}`
+  with relative URLs.
 - `serve.py` — local HTTP server with COOP/COEP, content types and no-store
   cache headers.
 - `publish.py` — stages a build and uploads the switcher, manifest, immutable
@@ -108,6 +119,7 @@ firmwares/web-preview/
   <build-id>/                   immutable self-contained build
     index.html
     emulator.js
+    sdcard.js
     emulator/firmware.js
     emulator/firmware.wasm
     emulator/firmware.data
