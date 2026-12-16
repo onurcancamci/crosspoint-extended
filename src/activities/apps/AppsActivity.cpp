@@ -21,13 +21,13 @@ constexpr int16_t ICON_SIZE = 32;
 
 AppsActivity::AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiListActivity("Apps", renderer, mappedInput) {
-  rowItems_[0].label = "CALCULATOR";
+  rowItems_[0].label = "Calculator";
   rowItems_[0].icon = fui::bitmapFromIcon(icon_blocks_32);
   rowItems_[0].actionValue = 0;
-  rowItems_[1].label = "SUDOKU";
+  rowItems_[1].label = "Sudoku";
   rowItems_[1].icon = fui::bitmapFromIcon(icon_blocks_32);
   rowItems_[1].actionValue = 1;
-  rowItems_[2].label = "CHESS";
+  rowItems_[2].label = "Chess";
   rowItems_[2].icon = fui::bitmapFromIcon(icon_blocks_32);
   rowItems_[2].actionValue = 2;
 }

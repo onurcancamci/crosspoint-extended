@@ -584,7 +584,7 @@ void HomeActivity::render(RenderLock&&) {
 
   // Build menu items dynamically
   std::vector<const char*> menuItems = {tr(STR_BROWSE_FILES), tr(STR_LIBRARY), tr(STR_FILE_TRANSFER),
-                                        tr(STR_SETTINGS_TITLE), "APPS"};
+                                        tr(STR_SETTINGS_TITLE), "Apps"};
   std::vector<UIIcon> menuIcons = {Folder, Library, Transfer, Settings, Blocks};
 
   if (slotItem() != HomeMenuItem::NONE) {
