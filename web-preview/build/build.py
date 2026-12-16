@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Build the X4 Pro firmware simulator as a browser WebAssembly preview.
+
+Prerequisites:
+  1. Emscripten 6.0.6 activated in the current environment (emcc/em++ on PATH).
+  2. A fresh PlatformIO compilation database:
+       pio run -e simulator_x4_pro -t compiledb
+
+Usage:
+    python3 web-preview/build/build.py [--jobs N] [--clean] [--build-id ID]
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+WEB_PREVIEW = ROOT / "web-preview"
+BUILD_DIR = WEB_PREVIEW / "build"
+EMULATOR_DIR = WEB_PREVIEW / "emulator"
+CACHE_DIR = BUILD_DIR / ".build"
+COMPILE_DB = ROOT / "compile_commands.json"
+
+EXCLUDED_SOURCES = {
+    ".pio/libdeps/simulator_x4_pro/simulator/src/simulator_main.cpp",
+    ".pio/libdeps/simulator_x4_pro/simulator/src/NetworkClient.cpp",
+    ".pio/libdeps/simulator_x4_pro/simulator/src/SimHttpRoutes.cpp",
+}
+
+ADDED_SOURCES = [
+    BUILD_DIR / "emulator_entry.cpp",
+    BUILD_DIR / "stubs" / "SDL.cpp",
+    BUILD_DIR / "stubs" / "network_stubs.cpp",
+    BUILD_DIR / "stubs" / "compat.cpp",
+]
+
+EXPORTED_FUNCTIONS = [
+    "_main",
+    "_firmware_frame_ptr",
+    "_firmware_frame_width",
+    "_firmware_frame_height",
+    "_firmware_frame_rotation",
+    "_firmware_consume_dirty",
+    "_firmware_touch",
+    "_firmware_key",
+]
+
+
+def run(command: list[str], *, cwd: pathlib.Path = ROOT, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(command, cwd=str(cwd), text=True, capture_output=True, check=check)
+
+
+def git_value(*args: str) -> str:
+    try:
+        result = run(["git", *args], check=False)
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def git_dirty() -> bool:
+    result = run(["git", "status", "--porcelain", "--untracked-files=no"], check=False)
+    return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def emscripten_version(emcc: str) -> str:
+    result = run([emcc, "--version"], check=False)
+    first = result.stdout.splitlines()[0] if result.stdout else ""
+    # "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.6 (...)"
+    for token in first.split():
+        if token and token[0].isdigit():
+            return token
+    return first or "unknown"
+
+
+def find_tool(name: str) -> str:
+    found = shutil.which(name)
+    if found:
+        return found
+    for candidate in (
+        pathlib.Path.home() / "emsdk" / "upstream" / "emscripten" / name,
+        pathlib.Path("/root/emsdk/upstream/emscripten") / name,
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    raise SystemExit(
+        f"{name} not found. Install/activate Emscripten 6.0.6 first:\n"
+        "  git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk\n"
+        "  ~/emsdk/emsdk install 6.0.6 && ~/emsdk/emsdk activate 6.0.6\n"
+        "  source ~/emsdk/activate"
+    )
+
+
+def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) -> tuple[str, list[str], pathlib.Path]:
+    # shlex handles escaped quotes in -DCROSSPOINT_VERSION=\"dev-simulator\".
+    import shlex
+
+    tokens = shlex.split(entry["command"])
+    source = pathlib.Path(entry["file"])
+    if not source.is_absolute():
+        source = pathlib.Path(entry["directory"]) / source
+    source = source.resolve()
+
+    flags: list[str] = []
+    index = 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "-o":
+            index += 2
+            continue
+        if token == "-c":
+            index += 1
+            continue
+        if token == str(entry["file"]):
+            index += 1
+            continue
+        if token == "-I/usr/include/SDL2":
+            index += 1
+            continue
+        if token.startswith("-DCROSSPOINT_VERSION="):
+            index += 1
+            continue
+        flags.append(token)
+        index += 1
+
+    # Put our SDL stub include directory ahead of every other include path.
+    flags = [f"-I{stubs_dir}", "-include", f"{stubs_dir / 'compat.h'}", "-O2", "-pthread", "-Wno-error", f'-DCROSSPOINT_VERSION="{version}"', *flags]
+    return tokens[0], flags, source
+
+
+def stubs_digest(stubs_dir: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(stubs_dir.rglob("*")):
+        if path.is_file():
+            digest.update(path.relative_to(stubs_dir).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def object_paths(
+    source: pathlib.Path, flags: list[str], compiler: str, stub_salt: str
+) -> tuple[pathlib.Path, pathlib.Path]:
+    digest = hashlib.sha256()
+    digest.update(source.read_bytes())
+    digest.update(("\0".join([compiler, stub_salt, *flags])).encode())
+    key = digest.hexdigest()[:16]
+    obj = CACHE_DIR / "obj" / f"{source.stem}-{key}.o"
+    meta = CACHE_DIR / "obj" / f"{source.stem}-{key}.meta"
+    return obj, meta
+
+
+def compile_one(compiler: str, source: pathlib.Path, flags: list[str], output: pathlib.Path) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    command = [compiler, *flags, "-c", str(source), "-o", str(output)]
+    result = subprocess.run(command, cwd=str(ROOT), text=True, capture_output=True)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"compile failed: {source.relative_to(ROOT) if source.is_relative_to(ROOT) else source}\n"
+            f"command: {' '.join(command)}\n{result.stdout}\n{result.stderr}"
+        )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument("--clean", action="store_true", help="discard cached objects")
+    parser.add_argument("--build-id", default=os.environ.get("WEB_PREVIEW_BUILD_ID", ""))
+    args = parser.parse_args()
+
+    if not COMPILE_DB.is_file():
+        raise SystemExit(
+            "compile_commands.json is missing. Run:\n"
+            "  pio run -e simulator_x4_pro -t compiledb"
+        )
+
+    emcc = find_tool("emcc")
+    emxx = find_tool("em++")
+    version_info = emscripten_version(emcc)
+
+    sha = git_value("rev-parse", "HEAD") or "unknown"
+    short = git_value("rev-parse", "--short=7", "HEAD") or "unknown"
+    dirty = git_dirty()
+    built_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    build_id = args.build_id or f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{short}" + ("-dirty" if dirty else "")
+    firmware_version = f"web-{short}" + ("-dirty" if dirty else "")
+
+    if args.clean:
+        shutil.rmtree(CACHE_DIR, ignore_errors=True)
+
+    stubs_dir = BUILD_DIR / "stubs"
+    stub_salt = stubs_digest(stubs_dir)
+    entries = json.loads(COMPILE_DB.read_text())
+    jobs: list[tuple[str, pathlib.Path, list[str], pathlib.Path, pathlib.Path]] = []
+    base_cpp_flags: list[str] | None = None
+    seen: set[pathlib.Path] = set()
+
+    for entry in entries:
+        source = pathlib.Path(entry["file"])
+        if source.suffix.lower() not in (".c", ".cpp", ".cc", ".cxx"):
+            continue
+        if not source.is_absolute():
+            source = pathlib.Path(entry["directory"]) / source
+        source = source.resolve()
+        try:
+            rel = source.relative_to(ROOT).as_posix()
+        except ValueError:
+            continue
+        if rel in EXCLUDED_SOURCES or rel.endswith("/simulator_main.cpp"):
+            continue
+        if source in seen:
+            continue
+        seen.add(source)
+        native_compiler, flags, resolved_source = strip_compile_command(entry, firmware_version, stubs_dir)
+        compiler = emcc if resolved_source.suffix.lower() == ".c" else emxx
+        if resolved_source == ROOT / "src/main.cpp":
+            base_cpp_flags = flags
+        obj, meta = object_paths(resolved_source, flags, compiler, stub_salt)
+        jobs.append((compiler, resolved_source, flags, obj, meta))
+
+    if base_cpp_flags is None:
+        raise SystemExit("src/main.cpp not found in compile_commands.json; regenerate with compiledb")
+
+    for added in ADDED_SOURCES:
+        resolved = added.resolve()
+        flags = [*base_cpp_flags, f"-I{BUILD_DIR}", f"-I{ROOT / 'src'}"]
+        obj, meta = object_paths(resolved, flags, emxx, stub_salt)
+        jobs.append((emxx, resolved, flags, obj, meta))
+
+    # Deduplicate object paths (same source included with a different flag set
+    # should produce different hashes, so this is only a safety check).
+    object_files = {job[3] for job in jobs}
+    if len(object_files) != len(jobs):
+        raise SystemExit("object path collision while preparing build")
+
+    started = time.time()
+    pending = []
+    for compiler, source, flags, obj, meta in jobs:
+        expected_meta = hashlib.sha256(("\0".join([stub_salt, *flags])).encode()).hexdigest()
+        if obj.is_file() and meta.is_file() and meta.read_text().strip() == expected_meta:
+            continue
+        pending.append((compiler, source, flags, obj, meta))
+
+    print(
+        f"Building web preview {build_id}: {len(pending)}/{len(jobs)} objects "
+        f"({len(jobs) - len(pending)} cached), Emscripten {version_info}"
+    )
+
+    completed = 0
+    failures: list[str] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        future_map = {}
+        for compiler, source, flags, obj, meta in pending:
+            future = pool.submit(compile_one, compiler, source, flags, obj)
+            future_map[future] = (source, flags, obj, meta)
+        for future in concurrent.futures.as_completed(future_map):
+            source, flags, obj, meta = future_map[future]
+            try:
+                future.result()
+                meta.write_text(hashlib.sha256(("\0".join([stub_salt, *flags])).encode()).hexdigest())
+            except Exception as exc:  # noqa: BLE001
+                failures.append(str(exc))
+            completed += 1
+            if completed % 25 == 0 or completed == len(pending):
+                print(f"  compiled {completed}/{len(pending)} objects")
+
+    if failures:
+        raise SystemExit("\n\n".join(failures[:5]))
+
+    EMULATOR_DIR.mkdir(parents=True, exist_ok=True)
+    out_js = EMULATOR_DIR / "firmware.js"
+    for stale in ("firmware.js", "firmware.wasm", "firmware.data"):
+        try:
+            (EMULATOR_DIR / stale).unlink()
+        except FileNotFoundError:
+            pass
+
+    objects = [str(job[3]) for job in jobs]
+    link_command = [
+        emxx,
+        "-O2",
+        "-pthread",
+        *objects,
+        "-o",
+        str(out_js),
+        "-sMODULARIZE=1",
+        "-sEXPORT_NAME=createFirmware",
+        "-sEXPORTED_FUNCTIONS=" + ",".join(EXPORTED_FUNCTIONS),
+        "-sEXPORTED_RUNTIME_METHODS=cwrap,HEAPU32",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sINITIAL_MEMORY=134217728",
+        "-sMAXIMUM_MEMORY=2147483648",
+        "-sSTACK_SIZE=1048576",
+        "-sDEFAULT_PTHREAD_STACK_SIZE=524288",
+        "-sPTHREAD_POOL_SIZE=2",
+        "-sENVIRONMENT=web,worker",
+        "-sFORCE_FILESYSTEM=1",
+        "--preload-file",
+        f"{BUILD_DIR / 'sdcard'}@/fs_",
+    ]
+    print(f"Linking {out_js.relative_to(ROOT)} ...")
+    link_result = subprocess.run(link_command, cwd=str(ROOT), text=True, capture_output=True)
+    if link_result.returncode != 0:
+        raise SystemExit(f"link failed:\n{' '.join(link_command)}\n{link_result.stdout}\n{link_result.stderr}")
+
+    provenance = {
+        "schema": 1,
+        "build_id": build_id,
+        "git_sha": sha,
+        "short_sha": short,
+        "dirty": dirty,
+        "built_at": built_at,
+        "version": firmware_version,
+        "target": "simulator_x4_pro",
+        "emscripten": version_info,
+    }
+    provenance_path = EMULATOR_DIR / "provenance.json"
+    provenance_path.write_text(json.dumps(provenance, indent=2) + "\n")
+
+    elapsed = time.time() - started
+    sizes = ", ".join(f"{p.name}={p.stat().st_size}" for p in sorted(EMULATOR_DIR.glob("firmware.*")))
+    print(
+        f"Built {out_js.relative_to(ROOT)} in {elapsed:.1f}s ({sizes})\n"
+        f"Provenance: {provenance_path.relative_to(ROOT)} (build id {build_id})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

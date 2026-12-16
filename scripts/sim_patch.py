@@ -54,6 +54,11 @@ def main(env):
            "  void refreshVcom() {}\n"
            "  void imageGrayLevels(uint8_t levels[4]) const { levels[0]=0; levels[1]=85; levels[2]=170; levels[3]=255; }\n",
            "void imageGrayLevels(uint8_t levels[4])")
+    _patch(sim / "HalDisplay.h",
+           "  void displayWindow(int x, int y, int w, int h);\n",
+           "  void displayWindow(int x, int y, int w, int h);\n"
+           "  void displayWindow(int x, int y, int w, int h, bool /*turnOffScreen*/) { displayWindow(x, y, w, h); }\n",
+           "void displayWindow(int x, int y, int w, int h, bool")
     _patch(sim / "HalGPIO.h",
            "  bool verifyPowerButtonWakeup();",
            "  bool verifyPowerButtonWakeup(unsigned long = 0);\n"
