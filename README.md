@@ -253,12 +253,14 @@ python3 -m pip install "boto3>=1.35"
 python3 scripts/firmware_manager.py --port 8787
 ```
 
-Open <http://127.0.0.1:8787/>. It binds to `127.0.0.1` by default; use
-`--port` (or `FIRMWARE_MANAGER_PORT`), `--region` (or `AWS_REGION` /
+Open <http://127.0.0.1:8787/>. Each version row has **Run** for web previews
+(downloads and serves that build locally) and **Delete version** (removes the
+whole version prefix after confirmation). It binds to `127.0.0.1` by default;
+use `--port` (or `FIRMWARE_MANAGER_PORT`), `--region` (or `AWS_REGION` /
 `AWS_DEFAULT_REGION`) and `--endpoint-url` (or `AWS_ENDPOINT_URL` /
 `S3_ENDPOINT_URL`) to configure it. All listing, downloads and deletes are
-scoped to `firmwares/` and refused outside that prefix; deletions require UI
-confirmation. See [docs/firmware-manager.md](./docs/firmware-manager.md).
+scoped to `firmwares/` and refused outside that prefix. See
+[docs/firmware-manager.md](./docs/firmware-manager.md).
 
 ---
 
