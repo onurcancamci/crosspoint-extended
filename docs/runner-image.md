@@ -24,6 +24,11 @@ On top of `ghcr.io/aglio-xyz/aglio-runner:latest`:
   pruned, since this project only targets Xteink X4 Pro)
 - `cmake` and `ninja` for `pio run -t unit-tests` (`test/` gtest suites)
 - `clang-format` 21.1.8 for `./bin/clang-format-fix`
+- Emscripten 6.0.6 under `/opt/emsdk` (activated via
+  `/etc/profile.d/emsdk.sh`) for `web-preview` wasm builds, matching
+  `.github/workflows/web-preview.yml`
+- `boto3>=1.35` in the Python 3.13 environment for S3 publishing and the local
+  firmware manager
 - Playwright 1.66.0 and Chromium under `/opt/ms-playwright` (also linked as
   `/usr/bin/chromium`) for `web-preview` screenshots and interaction, plus the
   Chromium runtime libraries and SDL2/OpenSSL headers for simulator builds
@@ -50,5 +55,5 @@ The worker pulls the project-wide image rule saved with
 ```sh
 docker build --platform linux/amd64 -t ghcr.io/onurcancamci/aglio-runner-crossp:local docker/runner
 docker run --rm ghcr.io/onurcancamci/aglio-runner-crossp:local \
-  bash -lc 'python3 --version && pio --version && clang-format --version && playwright --version && git --version'
+  bash -lc 'python3 --version && pio --version && clang-format --version && emcc --version && python3 -c "import boto3" && playwright --version && git --version'
 ```
