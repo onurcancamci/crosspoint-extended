@@ -131,3 +131,24 @@ jobs:
           App-only image: \`crosspoint-${VERSION}-x4pro.bin\` (on-device update).
           Full image: \`crosspoint-${VERSION}-x4pro-full.bin\` (USB first install)." \
             --latest
+
+      - name: Publish firmware binaries to S3
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
+        env:
+          AWS_BUCKET_NAME: ${{ secrets.AWS_BUCKET_NAME }}
+          AWS_USER_ID: ${{ secrets.AWS_USER_ID }}
+          AWS_USER_KEY: ${{ secrets.AWS_USER_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AWS_BUCKET_NAME:-}" ] || [ -z "${AWS_USER_ID:-}" ] || [ -z "${AWS_USER_KEY:-}" ]; then
+            echo "::warning::S3 publish secrets are not configured in GitHub Actions; skipping firmware upload."
+            exit 0
+          fi
+          python3 -m pip install --quiet "boto3>=1.35"
+          python3 scripts/publish_firmware_s3.py \
+            --version "${VERSION}" \
+            --commit "$(git rev-parse HEAD)" \
+            --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --app "crosspoint-${VERSION}-x4pro.bin" \
+            --full "crosspoint-${VERSION}-x4pro-full.bin"
