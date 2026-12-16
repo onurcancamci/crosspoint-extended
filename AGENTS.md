@@ -7,7 +7,7 @@ CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK.
 - Only target: Xteink X4 Pro — ESP32-S3 (dual-core Xtensa LX7), 16 MB flash, 8 MB PSRAM, 480×800 monochrome e-ink panel, GT911 touch, dual frontlight, native 1-bit SDMMC SD card.
 - Upstream device profiles (C3/X3/X4-classic/Sticky/PaperMono/Metalio/Eego/Picco/Onepage/WS397) are not maintained, built or verified in this fork.
 - PlatformIO envs: `x4pro` (default/dev: `LOG_LEVEL=2`, serial test hooks) and `x4pro-gh_release` (CI/releases). Both extend `base` (prebuilt TinyUSB Arduino variant), not `firmware_tuned`.
-- Branch `main` tracks upstream `crosspoint-reader/crosspoint-reader` `develop`; `origin` is the fork remote. `verify.yml` builds `x4pro-gh_release` on PRs to `main`.
+- Branch `main` tracks upstream `crosspoint-reader/crosspoint-reader` `develop`; `origin` is the fork remote. There is no PR build workflow; `nightly.yml` is the only build/release workflow.
 - `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image) and `-full.bin` (USB first install at `0x0`).
 - The SD updater accepts only the app-only image; the full image is for a first USB install.
 
