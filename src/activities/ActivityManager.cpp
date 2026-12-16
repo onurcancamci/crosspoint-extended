@@ -173,6 +173,13 @@ void ActivityManager::loop() {
         !bleturner::beforeScreenChange(0, pendingActivity && pendingActivity->isReaderActivity())) {
       return;
     }
+    // Let an activity that may own a worker task stop touching shared state
+    // before we take the render lock for a replacement/push. Called outside the
+    // lock so the worker can finish an in-flight host call without deadlocking.
+    if (currentActivity && (pendingAction == PendingAction::Push || pendingAction == PendingAction::Replace ||
+                            pendingAction == PendingAction::ReplaceForSleep)) {
+      currentActivity->onPause();
+    }
     if (pendingAction == PendingAction::Pop) {
       RenderLock lock;
 
@@ -201,6 +208,7 @@ void ActivityManager::loop() {
         currentActivity = std::move(stackActivities.back());
         stackActivities.pop_back();
         LOG_DBG("ACT", "Popped from activity stack, new size = %zu", stackActivities.size());
+        currentActivity->onResume();
         // Handle result if necessary
         if (currentActivity->resultHandler) {
           LOG_DBG("ACT", "Handling result for popped activity");

@@ -33,6 +33,10 @@ class Activity {
   virtual ~Activity() = default;
   virtual void onEnter();
   virtual void onExit();
+  // Called when another activity is pushed/replaced over this one, and when a
+  // pushed child is popped and this activity becomes foreground again.
+  virtual void onPause() {}
+  virtual void onResume() {}
   // Last chance to queue activity-owned state before sleep events are drained.
   virtual void prepareForSleep() {}
   virtual void loop() {}

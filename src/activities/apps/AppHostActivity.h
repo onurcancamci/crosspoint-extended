@@ -1,6 +1,8 @@
 #pragma once
 
 #include <AppElf.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <string>
 
@@ -12,6 +14,8 @@ class AppHostActivity final : public Activity {
 
   void onEnter() override;
   void onExit() override;
+  void onPause() override;
+  void onResume() override;
   void loop() override;
   void render(RenderLock&&) override;
 
@@ -23,10 +27,13 @@ class AppHostActivity final : public Activity {
   appruntime::LoadedApp loaded_{};
   appruntime::AppMemory memory_{};
   appruntime::AppError errorKind_ = appruntime::AppError::Ok;
+  TaskHandle_t workerTask_ = nullptr;
+  bool appActive_ = false;
+  bool cleanedUp_ = false;
   bool failed_ = false;
-  bool started_ = false;
-  bool completed_ = false;
 
+  static void workerTrampoline(void* param);
+  void cleanupWorker(bool stopIfRunning);
   void failLoad(appruntime::AppError error, const char* detail);
   const char* errorMessage() const;
 };

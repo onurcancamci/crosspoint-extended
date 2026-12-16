@@ -1,5 +1,8 @@
 # Chess
 
+> Built-in implementation: `src/activities/chess/`. This folder reserves the app name and
+> documentation for a future external app source; see `apps/README.md`.
+
 Chess is part of this fork's firmware, reachable from **APPS → CHESS** on the
 Home menu. It is compiled in, so it ships through the same OTA update as every
 other feature; there is no separate app or plugin to install.

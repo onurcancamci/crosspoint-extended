@@ -1,0 +1,35 @@
+# CrossPoint apps
+
+This folder holds SD-card native app sources and folders for the built-in apps.
+External apps are compiled against the public SDK in `include/crosspoint_apps/`
+and copied to `/Apps/<name>.bin` on the device SD card. See
+[`docs/apps-sdk.md`](../docs/apps-sdk.md) for the ABI, API and file format.
+
+## Building
+
+```bash
+# Build one app
+python3 scripts/build_app.py apps/tally
+# → apps/tally/build/tally.bin
+
+# Build every app folder that has C/C++ sources
+python3 scripts/build_apps.py --output-dir build/apps
+# → build/apps/tally.bin
+```
+
+The build script uses the PlatformIO-managed Xtensa toolchain. If it is not
+found, install PlatformIO packages with `pio pkg install` or set
+`CROSSPOINT_XTENSA_GCC` to `xtensa-esp32s3-elf-gcc`.
+
+## Folders
+
+| Folder | Contents |
+| --- | --- |
+| `apps/tally/` | Runnable Tally counter example: source, README and persisted state at `/.crosspoint/apps/tally/state`. |
+| `apps/calculator/` | Calculator documentation; built-in implementation lives in `src/activities/calculator/`. Reserved for a future external app. |
+| `apps/chess/` | Chess documentation; built-in implementation lives in `src/activities/chess/`. Reserved for a future external app. |
+| `apps/sudoku/` | Sudoku documentation; built-in implementation lives in `src/activities/sudoku/`. Reserved for a future external app. |
+
+Nightly releases build the apps and attach their `.bin` files alongside the
+firmware images. Copy an app `.bin` to `/Apps/` on the SD card, then launch it
+from **Home → APPS**.

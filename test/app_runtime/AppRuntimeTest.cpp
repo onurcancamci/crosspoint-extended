@@ -434,7 +434,7 @@ TEST(AppRuntime, TallyLoadsAfterFirmwareSymbolShift) {
   }
   const std::string output = "/tmp/crosspoint_tally_test.bin";
   const std::string command =
-      "cd \"" + root + "\" && python3 scripts/build_app.py examples/apps/tally --output \"" + output + "\" >/dev/null";
+      "cd \"" + root + "\" && python3 scripts/build_app.py apps/tally --output \"" + output + "\" >/dev/null";
   ASSERT_EQ(std::system(command.c_str()), 0);
   std::ifstream appFile(output, std::ios::binary);
   ASSERT_TRUE(appFile.good());

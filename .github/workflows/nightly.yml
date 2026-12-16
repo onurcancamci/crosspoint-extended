@@ -112,6 +112,15 @@ jobs:
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "Built ${VERSION}: ${SIZE} bytes app"
 
+      - name: Build SD-card apps
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
+        run: |
+          set -euo pipefail
+          rm -rf release-apps
+          python3 scripts/build_apps.py --output-dir release-apps
+          test -s release-apps/tally.bin
+          ls -l release-apps
+
       - name: Push main and publish release
         if: steps.merge.outputs.changed == 'true' || inputs.force == true
         env:
@@ -120,16 +129,22 @@ jobs:
           set -euo pipefail
           git push origin HEAD:main
 
+          shopt -s nullglob
+          app_assets=(release-apps/*.bin)
+          test "${#app_assets[@]}" -gt 0
+
           gh release create "${VERSION}" \
             --repo "${{ github.repository }}" \
             "crosspoint-${VERSION}-x4pro.bin" \
             "crosspoint-${VERSION}-x4pro-full.bin" \
+            "${app_assets[@]}" \
             --target main \
             --title "Sudoku nightly ${VERSION}" \
             --notes "CrossPoint develop merged at $(git rev-parse --short HEAD^2 2>/dev/null || git rev-parse --short HEAD).
 
           App-only image: \`crosspoint-${VERSION}-x4pro.bin\` (on-device update).
-          Full image: \`crosspoint-${VERSION}-x4pro-full.bin\` (USB first install)." \
+          Full image: \`crosspoint-${VERSION}-x4pro-full.bin\` (USB first install).
+          SD-card apps: attached \`.bin\` files; copy them to \`/Apps/\` on the SD card (see \`docs/apps-sdk.md\`)." \
             --latest
 
       - name: Publish firmware binaries to S3
