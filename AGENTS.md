@@ -52,6 +52,21 @@ CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK.
 - USB Drive exports the SD card over MSC with exclusive host ownership; exit restarts the device.
 - Services/plugins: browser `plugin.js` runs in the browser; firmware interprets manifests, request templates, generic endpoints, bounded jobs, catalogs and events. Contracts: `docs/sd-plugins.md`, `docs/plugin-events.md`, `docs/webserver-endpoints.md`. Protected reads live in `Epub` and the pinned SDK `ContentProtection`.
 
+## Web preview after firmware changes
+
+When a task changes firmware code and consequently builds a firmware image to verify it (for example `.pio/build/x4pro/firmware.bin` or `.pio/build/x4pro-gh_release/firmware.bin`), or when the task/card is explicitly marked/asked for a web preview build because of a firmware change, the task must end with a web preview built from that final verified code state and uploaded to S3. Do not build or publish a preview for docs-only or host-side changes where no firmware image was built and no preview was requested.
+
+- **When:** before declaring the task complete, after the firmware is in its final verified state.
+- **Title convention:** name the preview after the branch, optionally plus a short description, e.g. `aglio/card-name` or `aglio/card-name fixed-header-issue`.
+- **Ordered commands:**
+  1. `pio run -e simulator_x4_pro -t compiledb`
+  2. Activate Emscripten 6.0.6: `source ~/emsdk/emsdk_env.sh` (install per `web-preview/README.md` if missing).
+  3. `python3 web-preview/build/build.py` — pass `--title "aglio/card-name fixed-header-issue"` or set `WEB_PREVIEW_TITLE` when a short description is needed; otherwise the branch name is used automatically.
+  4. Install/use `boto3` if needed (`python3 -m pip install -r web-preview/requirements.txt`), then `python3 web-preview/publish.py`. Credentials come from the runner environment (`AWS_BUCKET_NAME`, `AWS_USER_ID`, `AWS_USER_KEY`); never print, echo or commit them.
+  5. If required S3 variables/secrets are missing, still build the preview locally and state clearly in the task summary that the S3 upload was skipped — do not silently skip it.
+  6. Confirm publish succeeded and report the preview title and build id (and S3 path/URL if available) in the task summary.
+- **Hygiene:** never commit generated outputs (`web-preview/emulator/` is ignored); leave the working tree clean of build artifacts.
+
 ## Build, test and tools
 
 - Build: `pio run -e x4pro` → `.pio/build/x4pro/firmware.bin`; CI/release use `pio run -e x4pro-gh_release`. Flash: `pio run -e x4pro -t upload`.

@@ -175,8 +175,10 @@ def build_staging(stage_root: pathlib.Path, existing_manifest: dict) -> dict:
     copy_build(WEB_PREVIEW, published_root / "latest")
     shutil.copy2(WEB_PREVIEW / "switcher" / "index.html", published_root / "index.html")
 
+    title = str(provenance.get("title") or provenance.get("version") or build_id)
     entry = {
         "build_id": build_id,
+        "title": title,
         "git_sha": provenance.get("git_sha", ""),
         "short_sha": provenance.get("short_sha", ""),
         "dirty": bool(provenance.get("dirty", False)),
@@ -281,14 +283,14 @@ def main() -> int:
         entry = staged["entry"]
         if args.dry_run:
             print(
-                f"Staged build {entry['build_id']} at {staged['root']}\n"
+                f"Staged build {entry['build_id']} ({entry['title']!r}) at {staged['root']}\n"
                 f"Manifest lists {len(staged['manifest']['builds'])} build(s)"
             )
             return 0
 
         uploaded = upload_tree(s3, bucket, staged["root"], entry["build_id"])
         print(
-            f"Published build {entry['build_id']} to {BASE_PREFIX}/ "
+            f"Published build {entry['build_id']} ({entry['title']!r}) to {BASE_PREFIX}/ "
             f"({len(uploaded)} objects, {len(staged['manifest']['builds'])} build(s) in manifest)"
         )
         return 0
