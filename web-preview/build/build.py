@@ -7,7 +7,12 @@ Prerequisites:
        pio run -e simulator_x4_pro -t compiledb
 
 Usage:
-    python3 web-preview/build/build.py [--jobs N] [--clean] [--build-id ID]
+    python3 web-preview/build/build.py [--jobs N] [--clean] [--build-id ID] [--title TITLE]
+
+The preview title shown by the switcher and firmware manager defaults to the
+current git branch name (or the firmware version when detached), and can be
+overridden with --title or WEB_PREVIEW_TITLE (for example
+"aglio/card-name fixed-header-issue").
 """
 
 from __future__ import annotations
@@ -72,6 +77,16 @@ def git_value(*args: str) -> str:
 def git_dirty() -> bool:
     result = run(["git", "status", "--porcelain", "--untracked-files=no"], check=False)
     return result.returncode == 0 and bool(result.stdout.strip())
+
+
+def preview_title(cli_title: str | None, firmware_version: str) -> str:
+    override = (cli_title or "").strip() or os.environ.get("WEB_PREVIEW_TITLE", "").strip()
+    if override:
+        return override
+    branch = git_value("rev-parse", "--abbrev-ref", "HEAD").strip()
+    if branch and branch != "HEAD":
+        return branch
+    return firmware_version
 
 
 def emscripten_version(emcc: str) -> str:
@@ -176,6 +191,11 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--clean", action="store_true", help="discard cached objects")
     parser.add_argument("--build-id", default=os.environ.get("WEB_PREVIEW_BUILD_ID", ""))
+    parser.add_argument(
+        "--title",
+        default=None,
+        help="display title (default: current git branch, or WEB_PREVIEW_TITLE env override)",
+    )
     args = parser.parse_args()
 
     if not COMPILE_DB.is_file():
@@ -194,6 +214,7 @@ def main() -> int:
     built_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     build_id = args.build_id or f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{short}" + ("-dirty" if dirty else "")
     firmware_version = f"web-{short}" + ("-dirty" if dirty else "")
+    title = preview_title(args.title, firmware_version)
 
     if args.clean:
         shutil.rmtree(CACHE_DIR, ignore_errors=True)
@@ -317,6 +338,7 @@ def main() -> int:
     provenance = {
         "schema": 1,
         "build_id": build_id,
+        "title": title,
         "git_sha": sha,
         "short_sha": short,
         "dirty": dirty,
@@ -332,7 +354,7 @@ def main() -> int:
     sizes = ", ".join(f"{p.name}={p.stat().st_size}" for p in sorted(EMULATOR_DIR.glob("firmware.*")))
     print(
         f"Built {out_js.relative_to(ROOT)} in {elapsed:.1f}s ({sizes})\n"
-        f"Provenance: {provenance_path.relative_to(ROOT)} (build id {build_id})"
+        f"Provenance: {provenance_path.relative_to(ROOT)} (title {title!r}, build id {build_id})"
     )
     return 0
 

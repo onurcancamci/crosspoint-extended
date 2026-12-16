@@ -180,11 +180,7 @@
         }
 
         function buildLabel(build) {
-          var label = build.version || build.build_id || "unknown build";
-          if (build.short_sha && label.indexOf(build.short_sha) === -1) {
-            label += " · " + build.short_sha;
-          }
-          return label;
+          return build.title || build.version || build.build_id || "unknown build";
         }
 
         function renderBuild(build) {
@@ -239,8 +235,14 @@
             statusEl.hidden = true;
             var latest = builds[0];
             latestCard.hidden = false;
-            latestMeta.textContent =
-              buildLabel(latest) + " · " + displayDate(latest.built_at || latest.provenance?.built_at);
+            var latestParts = [
+              buildLabel(latest),
+              displayDate(latest.built_at || latest.provenance?.built_at),
+            ];
+            if (latest.short_sha) latestParts.push("commit " + latest.short_sha);
+            if (latest.dirty) latestParts.push("dirty tree");
+            if (latest.build_id) latestParts.push(latest.build_id);
+            latestMeta.textContent = latestParts.join(" · ");
             latestLink.href = (latest.path || latest.build_id + "/").replace(/^\/+/, "") + "index.html";
             latestLink.textContent = "Launch latest build";
 

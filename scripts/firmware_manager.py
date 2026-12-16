@@ -388,9 +388,12 @@ def build_groups(objects: list[dict], manifest: dict | None) -> list[dict]:
             build_id = group.get("build_id") or group["title"]
             entry = entries.get(build_id)
             if entry is not None:
-                group["version"] = str(entry.get("version") or build_id)
-                group["title"] = group["version"]
+                version = str(entry.get("version") or build_id)
+                title = str(entry.get("title") or "").strip()
+                group["version"] = version
+                group["title"] = title or version or build_id
                 group["metadata"] = {
+                    "title": group["title"],
                     "built_at": entry.get("built_at") or "",
                     "git_sha": entry.get("git_sha") or "",
                     "short_sha": entry.get("short_sha") or "",
@@ -480,9 +483,12 @@ def manifest_summary(manifest: dict | None) -> dict | None:
     for entry in manifest.get("builds", []):
         if not isinstance(entry, dict):
             continue
+        build_id = entry.get("build_id", "")
+        title = entry.get("title") or entry.get("version") or build_id
         builds.append(
             {
-                "build_id": entry.get("build_id", ""),
+                "build_id": build_id,
+                "title": str(title),
                 "version": entry.get("version", ""),
                 "built_at": entry.get("built_at", ""),
                 "git_sha": entry.get("git_sha", ""),
