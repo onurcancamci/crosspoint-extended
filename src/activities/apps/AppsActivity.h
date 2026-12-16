@@ -15,7 +15,7 @@ class AppsActivity final : public UiListActivity {
 
   std::array<freeink::ui::ListItem, kRowCount> rowItems_{};
 
-  const char* headerTitle() const override { return "APPS"; }
+  const char* headerTitle() const override { return "Apps"; }
   int listCount() const override { return kRowCount; }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
