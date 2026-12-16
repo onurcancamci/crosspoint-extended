@@ -1,0 +1,32 @@
+# CrossPoint SD-card app host ABI exports.
+# scripts/gen_app_exports.py generates src/activities/apps/AppHostExports.generated.h
+# from this list. Keep entries in sync with include/crosspoint_apps/cp_app.h.
+cp_host_abi_version
+cp_screen_width
+cp_screen_height
+cp_clear_screen
+cp_draw_pixel
+cp_draw_rect
+cp_fill_rect
+cp_font_height
+cp_measure_text
+cp_draw_text
+cp_draw_text_centered
+cp_display
+cp_input_poll
+cp_delay_ms
+cp_millis
+cp_uptime_us
+cp_request_exit
+cp_exit_requested
+cp_storage_open
+cp_storage_read
+cp_storage_write
+cp_storage_seek
+cp_storage_size
+cp_storage_close
+cp_storage_delete
+cp_malloc_psram
+cp_malloc_internal
+cp_free
+cp_log

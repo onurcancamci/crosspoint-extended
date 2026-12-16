@@ -1,23 +1,28 @@
 #pragma once
 
-#include <array>
+#include <vector>
 
+#include "SdAppScanner.h"
 #include "activities/UiListActivity.h"
 
-// Home's app folder: Sudoku and Chess live here instead of occupying two
-// top-level Home rows of their own.
+// Home's app folder: built-in apps followed by /Apps/*.bin native SD apps.
 class AppsActivity final : public UiListActivity {
  public:
   AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
- private:
-  static constexpr int kRowCount = 3;
+  void onEnter() override;
 
-  std::array<freeink::ui::ListItem, kRowCount> rowItems_{};
+ private:
+  static constexpr int kBuiltInCount = 3;
+
+  std::vector<SdAppEntry> sdApps_;
+  std::vector<freeink::ui::ListItem> rowItems_{};
 
   const char* headerTitle() const override { return "Apps"; }
-  int listCount() const override { return kRowCount; }
+  int listCount() const override { return static_cast<int>(rowItems_.size()); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
   void onBackButton() override;
+
+  void rebuildRows();
 };

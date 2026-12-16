@@ -1,6 +1,6 @@
 # SD-Card Native Applications — Implementation Plan
 
-Status: planning / pre-implementation
+Status: implemented (ABI 1, ET_REL loader)
 Target: Xteink X4 Pro (ESP32-S3, 16 MB flash, 8 MB PSRAM, 480×800 e-ink)
 Scope note: fork-only feature. Replaces the earlier
 `docs/sd-card-applications.md` investigation (VM/script app packages), which

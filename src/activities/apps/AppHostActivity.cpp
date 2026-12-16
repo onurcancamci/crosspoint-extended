@@ -1,0 +1,199 @@
+#include "AppHostActivity.h"
+
+#include <GfxRenderer.h>
+#include <HalMemory.h>
+#include <HalStorage.h>
+#include <I18n.h>
+#include <Logging.h>
+#include <Memory.h>
+
+#include <algorithm>
+#include <cstring>
+
+#include "AppHostApi.h"
+#include "AppHostExports.h"
+#include "MappedInputManager.h"
+#include "components/UITheme.h"
+#include "fontIds.h"
+
+namespace {
+
+const char* reasonText(const appruntime::AppError error) {
+  switch (error) {
+    case appruntime::AppError::InvalidElf:
+    case appruntime::AppError::Truncated:
+    case appruntime::AppError::TooLarge:
+    case appruntime::AppError::UnsupportedElf:
+    case appruntime::AppError::InvalidSectionTable:
+    case appruntime::AppError::MissingMetadata:
+    case appruntime::AppError::InvalidMetadata:
+      return tr(STR_APP_ERROR_INVALID);
+    case appruntime::AppError::UnsupportedAbi:
+      return tr(STR_APP_ERROR_ABI);
+    case appruntime::AppError::MissingSymbol:
+      return tr(STR_APP_ERROR_MISSING_SYMBOL);
+    case appruntime::AppError::UnsupportedRelocation:
+    case appruntime::AppError::InvalidRelocation:
+      return tr(STR_APP_ERROR_RELOCATION);
+    case appruntime::AppError::MissingEntry:
+      return tr(STR_APP_ERROR_ENTRY);
+    case appruntime::AppError::AllocationFailed:
+      return tr(STR_APP_ERROR_MEMORY);
+    default:
+      return tr(STR_APP_ERROR_UNKNOWN);
+  }
+}
+
+}  // namespace
+
+AppHostActivity::AppHostActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::string path,
+                                 std::string displayName)
+    : Activity("AppHost", renderer, mappedInput), path_(std::move(path)), displayName_(std::move(displayName)) {}
+
+void AppHostActivity::onEnter() {
+  Activity::onEnter();
+  LOG_INF("APP", "Loading %s", path_.c_str());
+
+  HalFile file = Storage.open(path_.c_str(), O_RDONLY);
+  if (!file || !file.isOpen() || file.isDirectory()) {
+    failLoad(appruntime::AppError::Truncated, tr(STR_APP_ERROR_FILE));
+    return;
+  }
+  const uint64_t size64 = file.fileSize64();
+  if (size64 == 0 || size64 > appruntime::kMaxAppFileBytes) {
+    failLoad(size64 > appruntime::kMaxAppFileBytes ? appruntime::AppError::TooLarge : appruntime::AppError::Truncated,
+             nullptr);
+    return;
+  }
+  const size_t size = static_cast<size_t>(size64);
+
+  HalMemory::PsramBuffer psram;
+  std::unique_ptr<uint8_t[]> fallback;
+  uint8_t* bytes = nullptr;
+  if (HalMemory::getPsramHeap().totalBytes > 0) {
+    psram = HalMemory::allocatePsram(size);
+    bytes = psram.get();
+  }
+  if (bytes == nullptr) {
+    fallback = makeUniqueNoThrow<uint8_t[]>(size);
+    if (!fallback) {
+      failLoad(appruntime::AppError::AllocationFailed, nullptr);
+      return;
+    }
+    bytes = fallback.get();
+  }
+  const int read = file.read(bytes, size);
+  if (read != static_cast<int>(size)) {
+    failLoad(appruntime::AppError::Truncated, tr(STR_APP_ERROR_FILE));
+    return;
+  }
+
+  memory_ = appruntime::hostMemoryCallbacks();
+  appruntime::AppErrorInfo error{};
+  if (!appruntime::loadApp(bytes, size, appruntime::firmwareHostSymbols(), memory_, loaded_, error)) {
+    failLoad(error.error, error.detail[0] != '\0' ? error.detail : nullptr);
+    return;
+  }
+  metadata_ = loaded_.metadata;
+  LOG_INF("APP", "Loaded %s (%s) entry=0x%08lx code=%lu data=%lu", metadata_.id, metadata_.name,
+          static_cast<unsigned long>(loaded_.entryAddress), static_cast<unsigned long>(loaded_.codeSize),
+          static_cast<unsigned long>(loaded_.dataSize));
+}
+
+void AppHostActivity::onExit() {
+  Activity::onExit();
+  appruntime::hostApiEnd();
+  if (loaded_.execWritePtr != nullptr || loaded_.dataPtr != nullptr) {
+    appruntime::unloadApp(loaded_, memory_);
+  }
+  if (started_ && !completed_) {
+    appruntime::markAppRunning(false);
+  }
+}
+
+void AppHostActivity::failLoad(const appruntime::AppError error, const char* detail) {
+  failed_ = true;
+  errorKind_ = error;
+  errorDetail_.clear();
+  if (detail != nullptr && detail[0] != '\0') {
+    errorDetail_ = detail;
+  } else {
+    errorDetail_ = appruntime::errorName(error);
+  }
+  LOG_ERR("APP", "Load failed (%s): %s", displayName_.c_str(), errorDetail_.c_str());
+  requestUpdate();
+}
+
+const char* AppHostActivity::errorMessage() const { return reasonText(errorKind_); }
+
+void AppHostActivity::loop() {
+  if (failed_) {
+    int x = 0;
+    int y = 0;
+    if (mappedInput.wasReleased(MappedInputManager::Button::Back) ||
+        mappedInput.wasReleased(MappedInputManager::Button::Confirm) || mappedInput.wasScreenTapped(x, y)) {
+      finish();
+    }
+    return;
+  }
+  if (started_ || completed_) return;
+  started_ = true;
+
+  appruntime::hostApiBegin(renderer, mappedInput, metadata_.id);
+  appruntime::markAppRunning(true);
+  {
+    RenderLock lock;
+    using EntryFn = int (*)(void);
+    const auto entry = reinterpret_cast<EntryFn>(static_cast<uintptr_t>(loaded_.entryAddress));
+    const int result = entry();
+    LOG_INF("APP", "%s exited with %d", metadata_.id, result);
+    lock.unlock();
+  }
+  appruntime::markAppRunning(false);
+  appruntime::hostApiEnd();
+  appruntime::unloadApp(loaded_, memory_);
+  completed_ = true;
+
+  finish();
+}
+
+void AppHostActivity::render(RenderLock&&) {
+  if (!failed_) return;
+
+  renderer.clearScreen();
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int pageWidth = renderer.getScreenWidth();
+  const int contentWidth = pageWidth - 2 * metrics.contentSidePadding;
+  const int x = metrics.contentSidePadding;
+  const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+
+  GUI.drawHeader(renderer, Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_APP_ERROR_TITLE),
+                 nullptr, false);
+
+  int y = metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
+  const auto nameLines = renderer.wrappedText(UI_12_FONT_ID, displayName_.c_str(), contentWidth, 2);
+  for (const auto& line : nameLines) {
+    renderer.drawText(UI_12_FONT_ID, x, y, line.c_str());
+    y += renderer.getLineHeight(UI_12_FONT_ID);
+  }
+  y += metrics.verticalSpacing;
+
+  const auto messageLines = renderer.wrappedText(UI_10_FONT_ID, errorMessage(), contentWidth, 4);
+  for (const auto& line : messageLines) {
+    renderer.drawText(UI_10_FONT_ID, x, y, line.c_str());
+    y += lineHeight;
+  }
+  y += metrics.verticalSpacing;
+
+  if (!errorDetail_.empty()) {
+    const auto detailLines = renderer.wrappedText(UI_10_FONT_ID, errorDetail_.c_str(), contentWidth, 4);
+    for (const auto& line : detailLines) {
+      renderer.drawText(UI_10_FONT_ID, x, y, line.c_str());
+      y += lineHeight;
+    }
+  }
+
+  const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
+  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
