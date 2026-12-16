@@ -9,6 +9,8 @@ ARG PIOARDUINO_VERSION=6.1.19
 ARG ESP32_PLATFORM_URL=https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
 ARG CLANG_FORMAT_VERSION=21.1.8
 ARG PLAYWRIGHT_VERSION=1.66.0
+ARG CPPCHECK_VERSION=2.20.1
+ARG CPPCHECK_SHA256=97634b598b8adf23e6cbd75aec5a8ac2d8b5f49f53e6a145b1c8380525c48a91
 
 USER root
 
@@ -16,9 +18,11 @@ USER root
 # - cmake/ninja for the host gtest suite (pio run -t unit-tests)
 # - SDL2/OpenSSL headers for the simulator/web-preview wasm prerequisite
 # - extra Chromium runtime libraries for a full (not headless-shell-only) browser
+# - libpcre3-dev, for rebuilding the bundled cppcheck with working PCRE rules support
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        cmake ninja-build pkg-config libexpat1-dev \
+        cmake ninja-build pkg-config libexpat1-dev libpcre3-dev \
+        curl ca-certificates \
         libsdl2-dev libssl-dev \
         libgtk-3-0 libxss1 libx11-xcb1 libxcursor1 libxi6 libxtst6 \
     && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/info/*
@@ -63,6 +67,27 @@ RUN /opt/pio-venv/bin/pio pkg install --global --platform "${ESP32_PLATFORM_URL}
     && rm -rf /tmp/pio-bootstrap /root/.platformio/.cache/* \
     && rm -rf /root/.platformio/packages/framework-arduinoespressif32-libs/{esp32,esp32c3,esp32c5,esp32c6,esp32h2,esp32p4,esp32p4_es,esp32s2,hosted}
 
+# PlatformIO's prebuilt tool-cppcheck is linked against a newer glibc and
+# expects PCRE1 (libpcre.so.3), so it cannot start on this Debian 12 base.
+# Rebuild the same cppcheck release against the image's system libraries.
+RUN set -eux; \
+    mkdir -p /tmp/cppcheck-src /tmp/cppcheck-build; \
+    curl -fsSL -o /tmp/cppcheck.tar.gz \
+        "https://github.com/danmar/cppcheck/archive/refs/tags/${CPPCHECK_VERSION}.tar.gz"; \
+    echo "${CPPCHECK_SHA256}  /tmp/cppcheck.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/cppcheck.tar.gz -C /tmp/cppcheck-src --strip-components=1; \
+    cmake -S /tmp/cppcheck-src -B /tmp/cppcheck-build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_GUI=OFF \
+        -DBUILD_TESTING=OFF \
+        -DHAVE_RULES=ON \
+        -DUSE_MATCHCOMPILER=ON \
+        -DFILESDIR=/root/.platformio/packages/tool-cppcheck; \
+    cmake --build /tmp/cppcheck-build --target cppcheck -j"$(nproc)"; \
+    install -m 0755 /tmp/cppcheck-build/bin/cppcheck /root/.platformio/packages/tool-cppcheck/cppcheck; \
+    rm -rf /tmp/cppcheck-src /tmp/cppcheck-build /tmp/cppcheck.tar.gz; \
+    /root/.platformio/packages/tool-cppcheck/cppcheck --version
+
 # Playwright + Chromium for web-preview screenshots and interaction. Browsers
 # live under /opt so the runner's /root/.cache/ms-playwright cache volume does
 # not shadow the baked copy.
@@ -79,6 +104,7 @@ RUN python3 -m venv /opt/playwright-venv \
 RUN git --version \
     && python3 --version \
     && pio --version \
+    && /root/.platformio/packages/tool-cppcheck/cppcheck --version \
     && clang-format --version \
     && playwright --version \
     && test -x /usr/bin/chromium
