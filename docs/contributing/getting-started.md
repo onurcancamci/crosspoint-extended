@@ -74,6 +74,12 @@ Keep the installed tools, packages, and build caches. The setup commands below
 apply only to a new environment or an identified missing or incompatible
 dependency; they are not steps to repeat before each build.
 
+For X4 Pro builds, an optional shared S3 object cache can speed up recompilation
+across checkouts and Aglio workers with sccache 0.21.0. See
+[Shared S3 object cache](../build-cache.md) for setup, the disable flag and
+retention/IAM notes. Without sccache or S3 configuration the build still runs
+normally.
+
 ## First-time toolchain setup
 
 Use the pioarduino Core revision installed by

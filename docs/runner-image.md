@@ -24,6 +24,9 @@ On top of `ghcr.io/aglio-xyz/aglio-runner:latest`:
   pruned, since this project only targets Xteink X4 Pro)
 - `cmake` and `ninja` for `pio run -t unit-tests` (`test/` gtest suites)
 - `clang-format` 21.1.8 for `./bin/clang-format-fix`
+- `sccache` 0.21.0 for `linux/amd64` and `linux/arm64`, with pinned SHA-256
+  verification and a build-time version check, for the shared S3 object cache
+  (see [build-cache.md](./build-cache.md))
 - Emscripten 6.0.6 under `/opt/emsdk` (activated via
   `/etc/profile.d/emsdk.sh`) for `web-preview` wasm builds, matching
   `.github/workflows/web-preview.yml`
@@ -35,6 +38,27 @@ On top of `ghcr.io/aglio-xyz/aglio-runner:latest`:
 
 Project dependencies (`platformio.ini` libraries, `requirements.txt`) are not
 baked into the image; they stay in the repository.
+
+## Updating and activating the image
+
+[`.github/workflows/runner-image.yml`](../.github/workflows/runner-image.yml)
+triggers automatically on pushes to `main` that touch `docker/runner/**` or the
+workflow file, and supports `workflow_dispatch` and `runner-image-*` tags. It
+does not run on pull requests, so a Dockerfile change is published only after
+it merges. The workflow builds both `linux/amd64` and `linux/arm64` and
+publishes the immutable tag
+`ghcr.io/onurcancamci/aglio-runner-crossp:<full-commit-sha>` (never `latest`).
+
+After merging a runner-image change:
+
+1. Verify the workflow run for the merge commit succeeds. If the automatic
+   trigger did not run, run `workflow_dispatch` on `main`.
+2. Set the project runner image rule with `project_runner_image_set` to
+   `ghcr.io/onurcancamci/aglio-runner-crossp:<merge-sha>` before any integration
+   job can use the new image.
+3. Make sure the worker serving the image advertises the `runner:crossp` label.
+
+Do not build or push the image manually.
 
 ## Worker host access
 
@@ -55,5 +79,5 @@ The worker pulls the project-wide image rule saved with
 ```sh
 docker build --platform linux/amd64 -t ghcr.io/onurcancamci/aglio-runner-crossp:local docker/runner
 docker run --rm ghcr.io/onurcancamci/aglio-runner-crossp:local \
-  bash -lc 'python3 --version && pio --version && clang-format --version && emcc --version && python3 -c "import boto3" && playwright --version && git --version'
+  bash -lc 'python3 --version && pio --version && clang-format --version && sccache --version && emcc --version && python3 -c "import boto3" && playwright --version && git --version'
 ```

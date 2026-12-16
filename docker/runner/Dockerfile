@@ -4,6 +4,7 @@ FROM ${BASE_IMAGE}
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ARG DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
 ARG PYTHON_VERSION=3.13.18
 ARG PIOARDUINO_VERSION=6.1.19
 ARG ESP32_PLATFORM_URL=https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
@@ -12,6 +13,9 @@ ARG EMSCRIPTEN_VERSION=6.0.6
 ARG PLAYWRIGHT_VERSION=1.66.0
 ARG CPPCHECK_VERSION=2.20.1
 ARG CPPCHECK_SHA256=97634b598b8adf23e6cbd75aec5a8ac2d8b5f49f53e6a145b1c8380525c48a91
+ARG SCCACHE_VERSION=0.21.0
+ARG SCCACHE_SHA256_AMD64=178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80
+ARG SCCACHE_SHA256_ARM64=3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918
 
 USER root
 
@@ -89,6 +93,24 @@ RUN set -eux; \
     rm -rf /tmp/cppcheck-src /tmp/cppcheck-build /tmp/cppcheck.tar.gz; \
     /root/.platformio/packages/tool-cppcheck/cppcheck --version
 
+# sccache 0.21.0 wraps C/C++ compilations for the shared S3 object cache.
+# Install the musl release binary for the target architecture with pinned
+# SHA-256 verification and fail the image build if the version does not match.
+RUN set -eux; \
+    arch="${TARGETARCH:-$(uname -m)}"; \
+    case "${arch}" in \
+        amd64|x86_64) sccache_asset="x86_64-unknown-linux-musl"; sccache_sha="${SCCACHE_SHA256_AMD64}" ;; \
+        arm64|aarch64) sccache_asset="aarch64-unknown-linux-musl"; sccache_sha="${SCCACHE_SHA256_ARM64}" ;; \
+        *) echo "Unsupported architecture for sccache: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/sccache.tar.gz \
+        "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-${sccache_asset}.tar.gz"; \
+    echo "${sccache_sha}  /tmp/sccache.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/sccache.tar.gz -C /tmp; \
+    install -m 0755 "/tmp/sccache-v${SCCACHE_VERSION}-${sccache_asset}/sccache" /usr/local/bin/sccache; \
+    rm -rf /tmp/sccache.tar.gz "/tmp/sccache-v${SCCACHE_VERSION}-${sccache_asset}"; \
+    test "$(sccache --version)" = "sccache ${SCCACHE_VERSION}"
+
 # Emscripten 6.0.6 for web-preview wasm builds, matching
 # .github/workflows/web-preview.yml. Install under /opt and source emsdk_env.sh
 # from /etc/profile.d so login shells (the runner's job shell) have emcc/em++.
@@ -126,6 +148,7 @@ RUN git --version \
     && pio --version \
     && /root/.platformio/packages/tool-cppcheck/cppcheck --version \
     && clang-format --version \
+    && sccache --version \
     && emcc --version \
     && python3 -c 'import boto3' \
     && playwright --version \
