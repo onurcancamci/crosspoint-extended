@@ -133,6 +133,10 @@ modes are `CP_REFRESH_FULL`, `CP_REFRESH_HALF` and `CP_REFRESH_FAST`.
 
 - App file size is capped at 512 KiB; executable code must fit in internal
   executable RAM, with data/rodata in PSRAM when present.
+- The Linux simulator and browser preview cannot execute Xtensa app ELFs. They
+  compile the bundled `apps/tally` source for the host/wasm target and run it
+  when `/Apps/tally.bin` (matching app id `tally`) is opened; other SD apps show
+  an unsupported-platform error screen instead of crashing.
 - If a running app faults, the device resets and the firmware uses the retained
   run marker to return to a safe screen (Home/Apps or the crash report) with SD
   state intact; an interrupted run does not wedge the reader.

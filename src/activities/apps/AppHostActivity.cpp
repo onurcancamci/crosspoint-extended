@@ -12,6 +12,9 @@
 
 #include "AppHostApi.h"
 #include "AppHostExports.h"
+#ifdef SIMULATOR
+#include "SimulatorApps.h"
+#endif
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -44,6 +47,8 @@ const char* reasonText(const appruntime::AppError error) {
       return tr(STR_APP_ERROR_ENTRY);
     case appruntime::AppError::AllocationFailed:
       return tr(STR_APP_ERROR_MEMORY);
+    case appruntime::AppError::UnsupportedPlatform:
+      return tr(STR_APP_ERROR_PLATFORM);
     default:
       return tr(STR_APP_ERROR_UNKNOWN);
   }
@@ -93,8 +98,24 @@ void AppHostActivity::onEnter() {
     return;
   }
 
-  memory_ = appruntime::hostMemoryCallbacks();
   appruntime::AppErrorInfo error{};
+#ifdef SIMULATOR
+  appruntime::AppMetadata metadata{};
+  if (!appruntime::parseMetadata(bytes, size, metadata, error)) {
+    failLoad(error.error, error.detail[0] != '\0' ? error.detail : nullptr);
+    return;
+  }
+  const appruntime::SimulatorApp* simulatorApp = appruntime::findSimulatorApp(metadata.id);
+  if (simulatorApp == nullptr) {
+    failLoad(appruntime::AppError::UnsupportedPlatform, "Xtensa ELF apps require an X4 Pro device.");
+    return;
+  }
+  metadata_ = metadata;
+  loaded_.metadata = metadata;
+  simEntry_ = simulatorApp->entry;
+  LOG_INF("APP", "Loaded simulator app %s (%s)", metadata_.id, metadata_.name);
+#else
+  memory_ = appruntime::hostMemoryCallbacks();
   if (!appruntime::loadApp(bytes, size, appruntime::firmwareHostSymbols(), memory_, loaded_, error)) {
     failLoad(error.error, error.detail[0] != '\0' ? error.detail : nullptr);
     return;
@@ -103,6 +124,7 @@ void AppHostActivity::onEnter() {
   LOG_INF("APP", "Loaded %s (%s) entry=0x%08lx code=%lu data=%lu", metadata_.id, metadata_.name,
           static_cast<unsigned long>(loaded_.entryAddress), static_cast<unsigned long>(loaded_.codeSize),
           static_cast<unsigned long>(loaded_.dataSize));
+#endif
 
   appruntime::hostApiBegin(renderer, metadata_.id);
   appruntime::markAppRunning(true);
@@ -134,9 +156,14 @@ void AppHostActivity::onResume() {
 
 void AppHostActivity::workerTrampoline(void* param) {
   auto* self = static_cast<AppHostActivity*>(param);
+  int result = -1;
+#ifdef SIMULATOR
+  if (self->simEntry_ != nullptr) result = self->simEntry_();
+#else
   using EntryFn = int (*)(void);
   const auto entry = reinterpret_cast<EntryFn>(static_cast<uintptr_t>(self->loaded_.entryAddress));
-  const int result = entry();
+  result = entry();
+#endif
   LOG_INF("APP", "%s exited with %d", self->metadata_.id, result);
   appruntime::hostApiWorkerFinished(result);
 }

@@ -55,6 +55,16 @@ python3 web-preview/serve.py 8099 --dir path/to/published/web-preview
 `--clean` to force a full rebuild, `--jobs N` to limit parallelism, or
 `--build-id ID` to override the default timestamp+commit build id.
 
+## Native SD apps in the preview
+
+The simulator build cannot execute Xtensa machine code from `/Apps/*.bin`. It
+embeds the bundled `apps/tally` source compiled for the browser target: upload
+`apps/tally/build/tally.bin` (or the nightly asset) to `/Apps/` on the virtual
+SD card and opening it runs the Tally app, including the control center and
+Home-key exit path. Other native app files are still listed by metadata, but
+launching them shows an unsupported-platform error instead of trapping the
+browser worker.
+
 ## Controls
 
 - Tap / drag the panel: touch input (including the device's header-back tap).

@@ -28,6 +28,9 @@ class AppHostActivity final : public Activity {
   appruntime::AppMemory memory_{};
   appruntime::AppError errorKind_ = appruntime::AppError::Ok;
   TaskHandle_t workerTask_ = nullptr;
+#ifdef SIMULATOR
+  int (*simEntry_)() = nullptr;
+#endif
   bool appActive_ = false;
   bool cleanedUp_ = false;
   bool failed_ = false;
