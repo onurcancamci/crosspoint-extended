@@ -421,6 +421,10 @@ bool patchWord32(uint8_t* p, uint32_t target, AppErrorInfo& error) {
 }
 
 bool patchSlot0(uint8_t* instruction, uint32_t pcAddress, uint32_t target, bool sameSection, AppErrorInfo& error) {
+  // Relocations against symbols in the same section are already encoded by the
+  // assembler relative to section offsets. The loader preserves section layout,
+  // so recomputing them is unnecessary (and branch/LOOP encodings vary widely).
+  if (sameSection) return true;
   const uint32_t word = static_cast<uint32_t>(instruction[0]) | (static_cast<uint32_t>(instruction[1]) << 8) |
                         (static_cast<uint32_t>(instruction[2]) << 16);
   const uint32_t lowNibble = word & 0xF;
@@ -470,28 +474,31 @@ bool patchSlot0(uint8_t* instruction, uint32_t pcAddress, uint32_t target, bool 
     return true;
   }
   if (lowNibble == 0x6) {
-    // Compare-branch format: condition in bits 4..7. Odd conditions compare a
-    // register with zero and carry a signed 12-bit byte offset in bits 12..23;
-    // even conditions carry a 4-bit immediate plus a signed 8-bit byte offset
-    // in bits 16..23. Both are relative to PC + 4.
+    // Compare-branch format: condition in bits 4..7. Only the compare forms
+    // verified against the pinned toolchain are patched for cross-section
+    // targets; LOOP and other op0=6 forms must stay same-section.
     const uint32_t condition = (word >> 4) & 0xFu;
     const int64_t delta = static_cast<int64_t>(target) - (static_cast<int64_t>(pcAddress) + 4);
-    if ((condition & 1u) != 0) {
+    if (condition == 0x1 || condition == 0x5 || condition == 0x9 || condition == 0xD) {
       if (delta < -2048 || delta > 2047) {
         setError(error, AppError::InvalidRelocation, "branch target out of range");
         return false;
       }
       const uint32_t updated = (word & 0x00000FFFu) | ((static_cast<uint32_t>(delta) & 0xFFFu) << 12);
       wr24(instruction, updated);
-    } else {
+      return true;
+    }
+    if (condition == 0x2 || condition == 0x6 || condition == 0xA || condition == 0xE) {
       if (delta < -128 || delta > 127) {
         setError(error, AppError::InvalidRelocation, "branch target out of range");
         return false;
       }
       const uint32_t updated = (word & 0x0000FFFFu) | ((static_cast<uint32_t>(delta) & 0xFFu) << 16);
       wr24(instruction, updated);
+      return true;
     }
-    return true;
+    setErrorNumber(error, AppError::UnsupportedRelocation, "unsupported branch condition: ", condition);
+    return false;
   }
   if (lowNibble == 0x7) {
     // Register/bit branch: signed 8-bit byte offset in bits 16..23 from PC + 4.
@@ -504,10 +511,6 @@ bool patchSlot0(uint8_t* instruction, uint32_t pcAddress, uint32_t target, bool 
     wr24(instruction, updated);
     return true;
   }
-  // The assembler already encodes local PC-relative narrow branches (for
-  // example beqz.n/bnez.n) relative to their section; section placement keeps
-  // those offsets valid. External targets must use a recognized form.
-  if (sameSection) return true;
   setErrorNumber(error, AppError::UnsupportedRelocation, "unsupported slot0 opcode: ", lowNibble);
   return false;
 }

@@ -88,9 +88,10 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
   text[0] = 0x36;
   text[1] = 0x41;
   text[2] = 0x00;  // entry a1, 32
-  // l32r a8, literal at offset 16 (patched by the loader).
+  // l32r a8, literal at offset 16 (already encoded by the assembler; the
+  // loader preserves same-section relative relocations).
   text[3] = 0x81;
-  text[4] = 0x00;
+  text[4] = 0x03;
   text[5] = 0x00;
   // call8 host_near (patched by the loader).
   text[6] = 0x25;
@@ -98,6 +99,11 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
   text[8] = 0x00;
   text[9] = 0x1d;
   text[10] = 0xf0;  // retw.n
+  // Same-section LOOP instruction (op0=6, condition 7) must be preserved, not
+  // rewritten with the compare-branch 12-bit offset encoding.
+  text[12] = 0x76;
+  text[13] = 0x8c;
+  text[14] = 0x0f;
 
   std::vector<uint8_t> rodata = {'h', 'i', 0};
   std::vector<uint8_t> data = {0x01, 0x00, 0x00, 0x00};
@@ -153,6 +159,7 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
       {fixture.nearLiteralOffset, (8u << 8) | 1u, 0},
       {fixture.rodataLiteralOffset, (2u << 8) | 1u, 0},
       {fixture.l32rOffset, (1u << 8) | 20u, 16},
+      {12, (1u << 8) | 20u, 0x24},
       {fixture.l32rOffset, (7u << 8) | 11u, 0},
       {fixture.call8Offset, (8u << 8) | 20u, 0},
       {28, (9u << 8) | 1u, 0},
@@ -351,6 +358,8 @@ TEST(AppRuntime, LoadsAndRelocates) {
 
   const uint32_t l32rTarget = decodeL32rTarget(code + fixture.l32rOffset, app.execBase + fixture.l32rOffset);
   EXPECT_EQ(l32rTarget, app.execBase + fixture.hostLiteralOffset);
+  const uint8_t expectedLoop[3] = {0x76, 0x8c, 0x0f};
+  EXPECT_EQ(std::memcmp(code + 12, expectedLoop, 3), 0);
   const uint32_t callTarget = decodeCall8Target(code + fixture.call8Offset, app.execBase + fixture.call8Offset);
   EXPECT_EQ(callTarget, 0x40379000u);
 }
