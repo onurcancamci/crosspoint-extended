@@ -8,6 +8,7 @@ ARG PYTHON_VERSION=3.13.18
 ARG PIOARDUINO_VERSION=6.1.19
 ARG ESP32_PLATFORM_URL=https://github.com/pioarduino/platform-espressif32/releases/download/55.03.311/platform-espressif32.zip
 ARG CLANG_FORMAT_VERSION=21.1.8
+ARG EMSCRIPTEN_VERSION=6.0.6
 ARG PLAYWRIGHT_VERSION=1.66.0
 ARG CPPCHECK_VERSION=2.20.1
 ARG CPPCHECK_SHA256=97634b598b8adf23e6cbd75aec5a8ac2d8b5f49f53e6a145b1c8380525c48a91
@@ -88,6 +89,25 @@ RUN set -eux; \
     rm -rf /tmp/cppcheck-src /tmp/cppcheck-build /tmp/cppcheck.tar.gz; \
     /root/.platformio/packages/tool-cppcheck/cppcheck --version
 
+# Emscripten 6.0.6 for web-preview wasm builds, matching
+# .github/workflows/web-preview.yml. Install under /opt and source emsdk_env.sh
+# from /etc/profile.d so login shells (the runner's job shell) have emcc/em++.
+RUN git clone --depth 1 https://github.com/emscripten-core/emsdk.git /opt/emsdk \
+    && cd /opt/emsdk \
+    && ./emsdk install "${EMSCRIPTEN_VERSION}" \
+    && ./emsdk activate "${EMSCRIPTEN_VERSION}" \
+    && printf 'source /opt/emsdk/emsdk_env.sh >/dev/null 2>&1\n' > /etc/profile.d/emsdk.sh \
+    && chmod 0644 /etc/profile.d/emsdk.sh \
+    && bash -lc 'emcc --version'
+
+ENV EMSDK=/opt/emsdk \
+    EM_CONFIG=/opt/emsdk/.emscripten
+ENV PATH="/opt/emsdk:/opt/emsdk/upstream/emscripten:${PATH}"
+
+# Python package for S3 publishing and the local firmware manager.
+RUN python3 -m pip install --no-cache-dir "boto3>=1.35" \
+    && python3 -c 'import boto3; print(boto3.__version__)'
+
 # Playwright + Chromium for web-preview screenshots and interaction. Browsers
 # live under /opt so the runner's /root/.cache/ms-playwright cache volume does
 # not shadow the baked copy.
@@ -106,6 +126,8 @@ RUN git --version \
     && pio --version \
     && /root/.platformio/packages/tool-cppcheck/cppcheck --version \
     && clang-format --version \
+    && emcc --version \
+    && python3 -c 'import boto3' \
     && playwright --version \
     && test -x /usr/bin/chromium
 
