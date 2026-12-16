@@ -43,9 +43,10 @@ wraps PlatformIO's C and C++ compiler invocations.
    ```
 
    When no region is set, `scripts/build_cache.py` discovers the bucket region
-   with boto3, the same way the firmware publisher does; set `AWS_REGION` if
-   boto3 is not installed. If discovery is unavailable, the build continues
-   without the cache and prints a notice.
+   with boto3, the same way the firmware publisher does. If boto3 is missing
+   from PlatformIO's Python environment, it retries through the system
+   `python3`; set `AWS_REGION` if neither has boto3. If discovery is
+   unavailable, the build continues without the cache and prints a notice.
 
 3. Run the normal build:
 

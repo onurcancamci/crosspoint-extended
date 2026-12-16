@@ -20,10 +20,12 @@ non-sensitive notice.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -53,15 +55,12 @@ def is_github_actions(environ: dict[str, str]) -> bool:
     return _clean(environ.get("GITHUB_ACTIONS")).lower() in ("1", "true", "yes")
 
 
-def discover_bucket_region(
+def _discover_bucket_region_with_boto3(
     bucket: str,
     access_key: str,
     secret_key: str,
     endpoint_url: str | None = None,
 ) -> str | None:
-    """Discover the bucket region the same way publish_firmware_s3.py does."""
-    if endpoint_url:
-        return "us-east-1"
     try:
         import boto3
     except ImportError:
@@ -71,7 +70,10 @@ def discover_bucket_region(
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
     )
-    probe = session.client("s3", region_name="us-east-1")
+    kwargs = {"region_name": "us-east-1"}
+    if endpoint_url:
+        kwargs["endpoint_url"] = endpoint_url
+    probe = session.client("s3", **kwargs)
     try:
         location = probe.get_bucket_location(Bucket=bucket)
         discovered = location.get("LocationConstraint") or "us-east-1"
@@ -85,6 +87,100 @@ def discover_bucket_region(
             headers = response.get("ResponseMetadata", {}).get("HTTPHeaders", {})
             discovered = headers.get("x-amz-bucket-region")
         return discovered or None
+
+
+def _discover_region_with_python(
+    python: str,
+    bucket: str,
+    access_key: str,
+    secret_key: str,
+    endpoint_url: str | None = None,
+) -> str | None:
+    """Discover with a Python that has boto3 when PlatformIO's venv lacks it."""
+    probe_script = """\
+import json
+import sys
+
+try:
+    import boto3
+except ImportError:
+    raise SystemExit(3)
+
+config = json.load(sys.stdin)
+session = boto3.session.Session(
+    aws_access_key_id=config["access_key"],
+    aws_secret_access_key=config["secret_key"],
+)
+kwargs = {"region_name": "us-east-1"}
+if config.get("endpoint_url"):
+    kwargs["endpoint_url"] = config["endpoint_url"]
+client = session.client("s3", **kwargs)
+try:
+    location = client.get_bucket_location(Bucket=config["bucket"])
+    region = location.get("LocationConstraint") or "us-east-1"
+except Exception as exc:
+    response = getattr(exc, "response", None)
+    headers = {}
+    if isinstance(response, dict):
+        headers = response.get("ResponseMetadata", {}).get("HTTPHeaders", {})
+    region = headers.get("x-amz-bucket-region")
+if region == "EU":
+    region = "eu-west-1"
+sys.stdout.write(region or "")
+"""
+    payload = json.dumps(
+        {
+            "bucket": bucket,
+            "access_key": access_key,
+            "secret_key": secret_key,
+            "endpoint_url": endpoint_url,
+        }
+    )
+    try:
+        proc = subprocess.run(
+            [python, "-c", probe_script],
+            input=payload,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    region = proc.stdout.strip()
+    return region or None
+
+
+def discover_bucket_region(
+    bucket: str,
+    access_key: str,
+    secret_key: str,
+    endpoint_url: str | None = None,
+) -> str | None:
+    """Discover the bucket region the same way publish_firmware_s3.py does."""
+    if endpoint_url:
+        return "us-east-1"
+    direct = _discover_bucket_region_with_boto3(
+        bucket, access_key, secret_key, endpoint_url
+    )
+    if direct:
+        return direct
+
+    current = os.path.abspath(sys.executable)
+    candidates = []
+    for candidate in (shutil.which("python3"), "/usr/bin/python3"):
+        if candidate and os.path.abspath(candidate) != current:
+            if candidate not in candidates:
+                candidates.append(candidate)
+    for candidate in candidates:
+        discovered = _discover_region_with_python(
+            candidate, bucket, access_key, secret_key, endpoint_url
+        )
+        if discovered:
+            return discovered
+    return None
 
 
 def resolve_region(
