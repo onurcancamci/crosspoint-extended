@@ -170,3 +170,13 @@ secrets (`AWS_BUCKET_NAME`, `AWS_USER_ID`, `AWS_USER_KEY`, plus optional
 upload step to run, otherwise the workflow builds and skips publishing with a
 warning. The Aglio runner can also run `python3 web-preview/publish.py`
 directly because the secrets are already injected there.
+
+`.github/workflows/nightly.yml` publishes the built firmware binaries alongside
+this tree under `firmwares/firmware/<version>/`. Use
+`scripts/firmware_manager.py` (see [docs/firmware-manager.md](../docs/firmware-manager.md))
+to browse and delete artifacts under `firmwares/`. Deleting a versioned
+`web-preview/<build-id>/` directory through the manager removes its
+`manifest.json` entry so the switcher does not link to missing builds; the
+physical `latest/` copy is left untouched until the next publish (or until it
+is deleted explicitly), while the switcher's Latest card follows the newest
+remaining manifest build.

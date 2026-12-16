@@ -163,6 +163,7 @@ Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` 
 - [Project scope](./SCOPE.md)
 - [Contributing docs](./docs/contributing/README.md)
 - [Touch and UI development](./docs/contributing/touch-and-ui.md) - how to build new screens on the FreeInkUI activity bases (UiListActivity and friends), plus build envs for the non-Xteink touch devices
+- [Local firmware manager](./docs/firmware-manager.md) - browse and clean up S3 artifacts beneath `firmwares/`
 
 ---
 
@@ -239,6 +240,25 @@ python3 scripts/debugging_monitor.py /dev/cu.usbmodem2101
 ```
 
 Minor adjustments may be required for Windows.
+
+### Local firmware manager
+
+`scripts/firmware_manager.py` serves a local-only browser UI for firmware
+binaries and web previews under `firmwares/` in S3:
+
+```bash
+python3 -m pip install "boto3>=1.35"
+# Required in the environment (never committed or logged):
+#   AWS_BUCKET_NAME, AWS_USER_ID, AWS_USER_KEY
+python3 scripts/firmware_manager.py --port 8787
+```
+
+Open <http://127.0.0.1:8787/>. It binds to `127.0.0.1` by default; use
+`--port` (or `FIRMWARE_MANAGER_PORT`), `--region` (or `AWS_REGION` /
+`AWS_DEFAULT_REGION`) and `--endpoint-url` (or `AWS_ENDPOINT_URL` /
+`S3_ENDPOINT_URL`) to configure it. All listing, downloads and deletes are
+scoped to `firmwares/` and refused outside that prefix; deletions require UI
+confirmation. See [docs/firmware-manager.md](./docs/firmware-manager.md).
 
 ---
 
