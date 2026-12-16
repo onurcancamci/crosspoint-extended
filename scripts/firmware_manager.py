@@ -23,7 +23,9 @@ import json
 import os
 import pathlib
 import posixpath
+import shutil
 import sys
+import tempfile
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -37,6 +39,18 @@ IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 REVALIDATE_CACHE = "no-cache, max-age=0, must-revalidate"
 MAX_REQUEST_BYTES = 64 * 1024
 
+PREVIEW_CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript",
+    ".wasm": "application/wasm",
+    ".data": "application/octet-stream",
+    ".json": "application/json",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".txt": "text/plain; charset=utf-8",
+}
+
 
 class BadRequest(ValueError):
     """The caller supplied an invalid or out-of-scope target."""
@@ -48,6 +62,10 @@ class ConfigError(RuntimeError):
 
 class ManifestError(RuntimeError):
     """The remote web-preview manifest cannot be safely updated."""
+
+
+class NotFound(LookupError):
+    """The requested managed object or preview build does not exist."""
 
 
 class UpstreamError(RuntimeError):
@@ -380,21 +398,79 @@ def build_groups(objects: list[dict], manifest: dict | None) -> list[dict]:
                 }
         elif group["kind"] in ("firmware", "web-preview-latest") and group["version"] is None:
             group["version"] = group["title"]
+        if group["kind"] == "web-preview":
+            run_id = group.get("build_id") or group["title"]
+            group["run_path"] = f"/run/{run_id}/"
+        elif group["kind"] == "web-preview-latest":
+            group["run_path"] = "/run/latest/"
 
-    kind_order = {
-        "firmware": 0,
-        "web-preview": 1,
-        "web-preview-latest": 2,
-        "other": 3,
-        "web-preview-files": 4,
-    }
     return sorted(
         groups.values(),
         key=lambda group: (
-            kind_order.get(group["kind"], 9),
+            group.get("last_modified", ""),
             str(group.get("title", "")).lower(),
         ),
+        reverse=True,
     )
+
+
+def web_preview_build_prefix(build_id: str) -> str:
+    """Return the validated S3 prefix for a web-preview build id (or ``latest``)."""
+    if not isinstance(build_id, str) or not build_id:
+        raise BadRequest("a web-preview build is required")
+    if build_id == "latest":
+        return f"{WEB_PREVIEW_PREFIX}latest/"
+    if (
+        "/" in build_id
+        or "\\" in build_id
+        or _contains_bad_chars(build_id)
+        or build_id in (".", "..")
+    ):
+        raise BadRequest("invalid web-preview build id")
+    prefix = f"{WEB_PREVIEW_PREFIX}{build_id}/"
+    validate_prefix(prefix)
+    return prefix
+
+
+def prepare_web_preview(s3, bucket: str, build_id: str, cache_root: pathlib.Path) -> pathlib.Path:
+    """Download (or reuse cached) files for one web-preview build under temp storage."""
+    prefix = web_preview_build_prefix(build_id)
+    objects = list_objects_under(s3, bucket, prefix)
+    if not objects:
+        raise NotFound("web-preview build not found")
+    dest = pathlib.Path(cache_root) / ("latest" if build_id == "latest" else build_id)
+    signature = json.dumps(
+        [[item["key"], item["size"], item["etag"]] for item in objects], sort_keys=True
+    )
+    signature_path = dest / ".build-signature"
+    if signature_path.is_file():
+        try:
+            if signature_path.read_text() == signature:
+                return dest
+        except OSError:
+            pass
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in objects:
+        key = item["key"]
+        rel = key[len(prefix) :]
+        parts = pathlib.PurePosixPath(rel).parts
+        if not rel or not parts or any(part in ("", ".", "..") for part in parts):
+            continue
+        local = dest.joinpath(*parts)
+        local.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            body = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        except Exception as exc:
+            raise UpstreamError(f"S3 preview download failed ({_error_code(exc)})") from exc
+        local.write_bytes(body)
+    signature_path.write_text(signature)
+    return dest
+
+
+def preview_content_type(path: pathlib.Path) -> str:
+    return PREVIEW_CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream")
 
 
 def manifest_summary(manifest: dict | None) -> dict | None:
@@ -568,6 +644,8 @@ class ManagerHandler(BaseHTTPRequestHandler):
     def _handle_exception(self, exc: Exception) -> None:
         if isinstance(exc, BadRequest):
             self._send_json(400, {"error": str(exc)})
+        elif isinstance(exc, NotFound):
+            self._send_json(404, {"error": str(exc)})
         elif isinstance(exc, ManifestError):
             self._send_json(409, {"error": str(exc)})
         elif isinstance(exc, UpstreamError):
@@ -576,12 +654,51 @@ class ManagerHandler(BaseHTTPRequestHandler):
             sys.stderr.write(f"unexpected error: {type(exc).__name__}\n")
             self._send_json(500, {"error": "internal server error"})
 
+    def _serve_preview_file(self, build_id: str, rel: str) -> None:
+        cache_root = getattr(self.server, "preview_cache_root", None) or default_preview_cache_root()
+        build_dir = prepare_web_preview(self.server.s3, self.server.bucket, build_id, cache_root)
+        rel = rel.lstrip("/") or "index.html"
+        if rel.endswith("/"):
+            rel += "index.html"
+        if "\\" in rel or any(part in ("", ".", "..") for part in rel.split("/")):
+            raise BadRequest("invalid preview path")
+        root = build_dir.resolve()
+        target = (root / rel).resolve()
+        if target != root and root not in target.parents:
+            raise BadRequest("invalid preview path")
+        if not target.is_file():
+            raise NotFound("preview file not found")
+        body = target.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", preview_content_type(target))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         parsed = urlsplit(self.path)
         route = unquote(parsed.path)
         try:
             if route in ("/", "/index.html"):
                 self._send_html(INDEX_HTML)
+                return
+            if route.startswith("/run/"):
+                rest = route[len("/run/") :]
+                if "/" not in rest:
+                    if not rest:
+                        raise NotFound("preview build not found")
+                    self.send_response(302)
+                    self.send_header("Location", f"/run/{rest}/")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                build_id, rel = rest.split("/", 1)
+                self._serve_preview_file(build_id, rel)
                 return
             if route == "/api/artifacts":
                 self._send_json(200, list_artifacts(self.server.s3, self.server.bucket))
@@ -629,6 +746,10 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 if not isinstance(prefix, str):
                     raise BadRequest("a prefix is required")
                 result = delete_prefix(self.server.s3, self.server.bucket, prefix, confirm)
+                build_id = web_preview_build_id(validate_prefix(prefix))
+                if build_id:
+                    cache_root = getattr(self.server, "preview_cache_root", None) or default_preview_cache_root()
+                    shutil.rmtree(pathlib.Path(cache_root) / build_id, ignore_errors=True)
             else:
                 raise BadRequest("mode must be 'object' or 'prefix'")
             self._send_json(200, result)
@@ -655,12 +776,6 @@ INDEX_HTML = r"""<!doctype html>
         --accent-ink: #fff;
         --danger: #9a2b2b;
         --danger-bg: #fff2f0;
-        --firmware-bg: #e7f3ec;
-        --firmware-ink: #1f5a40;
-        --preview-bg: #e8eefc;
-        --preview-ink: #274a8a;
-        --latest-bg: #f4ecda;
-        --latest-ink: #725418;
       }
       * { box-sizing: border-box; }
       body {
@@ -671,160 +786,111 @@ INDEX_HTML = r"""<!doctype html>
         color: var(--ink);
         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
-      main { max-width: 1080px; margin: 0 auto; }
-      header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
-      h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
-      header p { margin: 6px 0 0; color: var(--muted); max-width: 68ch; }
-      .scope {
-        display: inline-block;
-        padding: 2px 8px;
-        border: 1px solid var(--line);
-        border-radius: 999px;
-        background: var(--card);
-        font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      main { max-width: 780px; margin: 0 auto; }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 18px;
       }
-      .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0; }
-      .status { flex: 1 1 260px; color: var(--muted); font-size: 13px; }
-      .status.error { color: var(--danger); }
-      .status.ok { color: var(--accent); }
+      h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+      header p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
+      code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
       button, .button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        padding: 7px 11px;
+        padding: 8px 13px;
         border: 1px solid var(--line);
-        border-radius: 7px;
+        border-radius: 8px;
         background: var(--card);
         color: var(--ink);
         text-decoration: none;
         font: inherit;
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 620;
         white-space: nowrap;
         cursor: pointer;
       }
       button:hover, .button:hover { background: #efece3; }
-      button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-      button.primary:hover { filter: brightness(1.07); background: var(--accent); }
+      .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+      .button.primary:hover { filter: brightness(1.07); background: var(--accent); }
       button.danger { color: var(--danger); border-color: #e4b9b5; background: var(--danger-bg); }
       button.danger:hover { background: #ffe5e2; }
       button:disabled { opacity: 0.55; cursor: default; }
-      .panel {
+      .status { margin: 0 0 14px; min-height: 20px; color: var(--muted); font-size: 13px; }
+      .status.error { color: var(--danger); }
+      .status.ok { color: var(--accent); }
+      .list { display: grid; gap: 10px; }
+      .version {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 12px 20px;
-        padding: 12px 16px;
-        margin-bottom: 16px;
+        gap: 12px 18px;
+        padding: 14px 16px;
         border: 1px solid var(--line);
         border-radius: 10px;
         background: var(--card);
       }
-      .panel .label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
-      .panel .value { font-weight: 650; }
-      .panel .note { color: var(--muted); font-size: 12px; }
-      .groups { display: grid; gap: 14px; }
-      .group {
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        background: var(--card);
-        overflow: hidden;
-        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.035);
-      }
-      .group-head {
+      .version-main { min-width: 0; }
+      .version-title {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        justify-content: space-between;
-        gap: 10px 16px;
-        padding: 12px 14px;
-        border-bottom: 1px solid var(--line);
-        background: #fbf9f3;
+        gap: 8px;
+        font-size: 15px;
+        font-weight: 680;
       }
-      .group-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 680; font-size: 14px; }
       .badge {
-        display: inline-block;
         padding: 1px 7px;
         border-radius: 999px;
-        font-size: 11px;
-        font-weight: 650;
         background: #ece8de;
         color: #514b40;
-      }
-      .badge.firmware { background: var(--firmware-bg); color: var(--firmware-ink); }
-      .badge.web-preview { background: var(--preview-bg); color: var(--preview-ink); }
-      .badge.web-preview-latest { background: var(--latest-bg); color: var(--latest-ink); }
-      .group-meta { margin-top: 3px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-      .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-      table { width: 100%; border-collapse: collapse; }
-      th, td { padding: 9px 14px; text-align: left; vertical-align: middle; border-bottom: 1px solid #ece8de; }
-      tr:last-child td { border-bottom: 0; }
-      th {
         font-size: 11px;
         font-weight: 650;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        color: var(--muted);
-        background: #fffdf8;
       }
-      td.path {
-        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
-        overflow-wrap: anywhere;
-      }
-      td.size, td.date { color: var(--muted); font-size: 12px; white-space: nowrap; }
-      td.row-actions { text-align: right; white-space: nowrap; }
+      .badge.web-preview { background: #e8eefc; color: #274a8a; }
+      .badge.web-preview-latest { background: #f4ecda; color: #725418; }
+      .badge.firmware { background: #e7f3ec; color: #1f5a40; }
+      .version-meta { margin-top: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+      .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .empty, .error-box {
-        padding: 20px;
+        padding: 18px;
         border: 1px dashed var(--line);
         border-radius: 10px;
         color: var(--muted);
         background: var(--card);
       }
       .error-box { color: var(--danger); border-color: #e4b9b5; background: var(--danger-bg); }
-      footer { margin-top: 22px; color: var(--muted); font-size: 12px; }
-      code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-      @media (max-width: 720px) {
-        th.date, td.date { display: none; }
-        th, td { padding: 8px 10px; }
-      }
+      footer { margin-top: 20px; color: var(--muted); font-size: 12px; }
     </style>
   </head>
   <body>
     <main>
       <header>
         <div>
-          <h1>CrossPoint firmware manager</h1>
-          <p>Browse, download and clean up published CrossPoint X4 Pro firmware and web previews. Local-only tool scoped to <span class="scope">firmwares/</span>.</p>
+          <h1>Firmware versions</h1>
+          <p>Run a web preview or delete a whole version beneath <code>firmwares/</code>.</p>
         </div>
-        <div class="actions">
-          <button type="button" id="refresh" class="primary">Refresh</button>
-        </div>
+        <button type="button" id="refresh">Refresh</button>
       </header>
-
-      <div class="toolbar">
-        <div id="status" class="status">Loading artifacts…</div>
-      </div>
-
-      <section class="panel" id="summary"></section>
+      <div id="status" class="status">Loading versions…</div>
       <div id="manifest-error"></div>
-      <section class="groups" id="groups"></section>
-
+      <section id="list" class="list"></section>
       <footer>
-        Deletes require confirmation and are permanently applied in S3. Only keys beneath
-        <code>firmwares/</code> can be listed, downloaded or deleted. Deleting a web-preview
-        build prefix also removes its entry from <code>firmwares/web-preview/manifest.json</code>;
-        the <code>latest/</code> alias is an uploaded copy and is not repointed automatically.
+        Deleting removes the whole version prefix in S3 after confirmation. For web previews,
+        the matching <code>manifest.json</code> entry is removed too; the separate
+        <code>latest/</code> copy is managed as its own row.
       </footer>
     </main>
-
     <script>
       (function () {
         var statusEl = document.getElementById("status");
-        var summaryEl = document.getElementById("summary");
+        var listEl = document.getElementById("list");
         var manifestErrorEl = document.getElementById("manifest-error");
-        var groupsEl = document.getElementById("groups");
         var refreshEl = document.getElementById("refresh");
 
         function el(tag, className, text) {
@@ -848,7 +914,7 @@ INDEX_HTML = r"""<!doctype html>
         }
 
         function formatDate(value) {
-          if (!value) return "unknown";
+          if (!value) return "";
           var date = new Date(value);
           if (isNaN(date.getTime())) return value;
           return date.toLocaleString(undefined, {
@@ -863,9 +929,8 @@ INDEX_HTML = r"""<!doctype html>
         function kindLabel(kind) {
           if (kind === "firmware") return "firmware";
           if (kind === "web-preview") return "web preview";
-          if (kind === "web-preview-latest") return "latest alias";
-          if (kind === "web-preview-files") return "manifest / root files";
-          return "other";
+          if (kind === "web-preview-latest") return "latest copy";
+          return kind;
         }
 
         function setStatus(message, tone) {
@@ -873,152 +938,91 @@ INDEX_HTML = r"""<!doctype html>
           statusEl.className = "status" + (tone ? " " + tone : "");
         }
 
-        function renderSummary(data) {
-          summaryEl.innerHTML = "";
-          var totalSize = 0;
-          data.objects.forEach(function (item) { totalSize += Number(item.size) || 0; });
-          var stats = [
-            ["Objects", String(data.objects.length)],
-            ["Total size", formatBytes(totalSize)],
-            ["Groups", String(data.groups.length)],
-            ["S3 scope", data.prefix],
-          ];
-          stats.forEach(function (pair) {
-            var block = el("div");
-            block.appendChild(el("div", "label", pair[0]));
-            block.appendChild(el("div", "value", pair[1]));
-            summaryEl.appendChild(block);
-          });
-          if (data.manifest) {
-            var manifest = el("div");
-            manifest.appendChild(el("div", "label", "Web preview manifest"));
-            manifest.appendChild(
-              el(
-                "div",
-                "value",
-                data.manifest.builds.length + " build(s) · updated " + formatDate(data.manifest.updated_at),
-              ),
-            );
-            manifest.appendChild(el("div", "note", "latest/ is a published copy; the switcher picks the newest manifest entry."));
-            summaryEl.appendChild(manifest);
+        function renderVersion(group) {
+          var row = el("article", "version");
+          var main = el("div", "version-main");
+          var title = el("div", "version-title");
+          title.appendChild(el("span", "", group.title));
+          title.appendChild(el("span", "badge " + group.kind, kindLabel(group.kind)));
+          main.appendChild(title);
+
+          var parts = [];
+          if (group.last_modified) parts.push(formatDate(group.last_modified));
+          parts.push(formatBytes(group.total_size));
+          if (group.metadata && group.metadata.short_sha) parts.push("commit " + group.metadata.short_sha);
+          if (group.metadata && group.metadata.dirty) parts.push("dirty tree");
+          if (group.kind === "web-preview" && group.build_id && group.build_id !== group.title) {
+            parts.push(group.build_id);
           }
-        }
+          main.appendChild(el("div", "version-meta", parts.join(" · ")));
+          row.appendChild(main);
 
-        function renderObjectRow(item) {
-          var row = el("tr");
-          row.appendChild(el("td", "path", item.key));
-          row.appendChild(el("td", "size", formatBytes(item.size)));
-          var changed = el("td", "date", formatDate(item.last_modified));
-          changed.title = item.last_modified || "";
-          row.appendChild(changed);
-
-          var actions = el("td", "row-actions");
-          var download = el("a", "button", "Download");
-          download.href = "/api/download?key=" + encodeURIComponent(item.key);
-          actions.appendChild(download);
-
-          var remove = el("button", "danger", "Delete");
-          remove.type = "button";
-          remove.addEventListener("click", function () {
-            var question = "Delete this object permanently?\n\n" + item.key + "\n\nThis cannot be undone.";
-            if (!window.confirm(question)) return;
-            postDelete({ mode: "object", key: item.key, confirm: true }, "Deleted " + item.key);
-          });
-          actions.appendChild(remove);
+          var actions = el("div", "actions");
+          if (group.run_path) {
+            var run = el("a", "button primary", "Run");
+            run.href = group.run_path;
+            run.target = "_blank";
+            run.rel = "noopener";
+            actions.appendChild(run);
+          }
+          if (group.kind === "firmware") {
+            var bins = group.objects.filter(function (item) { return /\.bin$/.test(item.key); });
+            bins.sort(function (a, b) { return a.key.localeCompare(b.key); });
+            bins.forEach(function (item) {
+              var isFull = /-full\.bin$/.test(item.key);
+              var link = el("a", "button", isFull ? "Full" : "App");
+              link.href = "/api/download?key=" + encodeURIComponent(item.key);
+              link.title = "Download " + item.key;
+              actions.appendChild(link);
+            });
+          }
+          if (group.delete_prefix) {
+            var remove = el("button", "danger", group.kind === "web-preview-latest" ? "Delete latest" : "Delete version");
+            remove.type = "button";
+            remove.addEventListener("click", function () {
+              var question =
+                "Delete " + group.title + " permanently?\n\n" +
+                group.delete_prefix + "\n" +
+                group.object_count + " file(s) will be removed." +
+                (group.kind === "web-preview"
+                  ? "\n\nIts manifest.json entry will also be removed. The separate latest/ copy is not changed."
+                  : "") +
+                "\n\nThis cannot be undone.";
+              if (!window.confirm(question)) return;
+              deleteVersion(group);
+            });
+            actions.appendChild(remove);
+          }
           row.appendChild(actions);
           return row;
         }
 
-        function renderGroup(group) {
-          var section = el("section", "group");
-          var head = el("div", "group-head");
-          var info = el("div");
-
-          var title = el("div", "group-title");
-          title.appendChild(el("span", "badge " + group.kind, kindLabel(group.kind)));
-          var label = group.title;
-          if (group.kind === "web-preview" && group.build_id && group.build_id !== group.version) {
-            label = group.version + " · " + group.build_id;
-          }
-          title.appendChild(el("span", "", label));
-          info.appendChild(title);
-
-          var metaParts = [];
-          if (group.path) metaParts.push(group.path);
-          metaParts.push(group.object_count + " object" + (group.object_count === 1 ? "" : "s"));
-          metaParts.push(formatBytes(group.total_size));
-          if (group.last_modified) metaParts.push("updated " + formatDate(group.last_modified));
-          if (group.metadata) {
-            if (group.metadata.short_sha) metaParts.push("commit " + group.metadata.short_sha);
-            if (group.metadata.built_at) metaParts.push("built " + formatDate(group.metadata.built_at));
-            if (group.metadata.dirty) metaParts.push("dirty tree");
-          }
-          info.appendChild(el("div", "group-meta", metaParts.join(" · ")));
-          head.appendChild(info);
-
-          if (group.delete_prefix) {
-            var actions = el("div", "actions");
-            var removePrefix = el("button", "danger", "Delete prefix");
-            removePrefix.type = "button";
-            removePrefix.addEventListener("click", function () {
-              var question =
-                "Delete this entire prefix permanently?\n\n" +
-                group.delete_prefix +
-                "\n" +
-                group.object_count +
-                " object(s) will be removed." +
-                (group.kind === "web-preview"
-                  ? "\n\nIts manifest.json entry will also be removed. latest/ is not changed."
-                  : "") +
-                "\n\nThis cannot be undone.";
-              if (!window.confirm(question)) return;
-              postDelete(
-                { mode: "prefix", prefix: group.delete_prefix, confirm: true },
-                "Deleted prefix " + group.delete_prefix,
-              );
-            });
-            actions.appendChild(removePrefix);
-            head.appendChild(actions);
-          }
-          section.appendChild(head);
-
-          var table = el("table");
-          var thead = el("thead");
-          var headRow = el("tr");
-          ["Object key", "Size", "Last modified", ""].forEach(function (text, index) {
-            var th = el("th", index === 3 ? "row-actions" : "", text);
-            headRow.appendChild(th);
-          });
-          thead.appendChild(headRow);
-          table.appendChild(thead);
-
-          var tbody = el("tbody");
-          group.objects.forEach(function (item) {
-            tbody.appendChild(renderObjectRow(item));
-          });
-          table.appendChild(tbody);
-          section.appendChild(table);
-          return section;
-        }
-
         function render(data) {
-          renderSummary(data);
           manifestErrorEl.innerHTML = "";
           if (data.manifest_error) {
             manifestErrorEl.appendChild(el("div", "error-box", data.manifest_error));
           }
-          groupsEl.innerHTML = "";
-          if (!data.groups.length) {
-            groupsEl.appendChild(el("div", "empty", "No artifacts found beneath firmwares/."));
+          var versions = data.groups.filter(function (group) {
+            return (
+              group.kind === "firmware" ||
+              group.kind === "web-preview" ||
+              group.kind === "web-preview-latest"
+            );
+          });
+          listEl.innerHTML = "";
+          if (!versions.length) {
+            listEl.appendChild(el("div", "empty", "No firmware or preview versions found beneath firmwares/."));
+            setStatus("0 versions", "ok");
             return;
           }
-          data.groups.forEach(function (group) {
-            groupsEl.appendChild(renderGroup(group));
+          versions.forEach(function (group) {
+            listEl.appendChild(renderVersion(group));
           });
+          setStatus(versions.length + " version" + (versions.length === 1 ? "" : "s"), "ok");
         }
 
         function load() {
-          setStatus("Loading artifacts…");
+          setStatus("Loading versions…");
           return fetch("/api/artifacts", { cache: "no-store" })
             .then(function (response) {
               return response.json().then(function (data) {
@@ -1026,24 +1030,18 @@ INDEX_HTML = r"""<!doctype html>
                 return data;
               });
             })
-            .then(function (data) {
-              render(data);
-              setStatus(
-                data.objects.length + " object(s) across " + data.groups.length + " group(s) beneath " + data.prefix,
-                "ok",
-              );
-            })
+            .then(render)
             .catch(function (error) {
-              groupsEl.innerHTML = "";
+              listEl.innerHTML = "";
               setStatus(error && error.message ? error.message : String(error), "error");
             });
         }
 
-        function postDelete(body, successMessage) {
+        function deleteVersion(group) {
           fetch("/api/delete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
+            body: JSON.stringify({ mode: "prefix", prefix: group.delete_prefix, confirm: true }),
           })
             .then(function (response) {
               return response.json().then(function (data) {
@@ -1052,12 +1050,8 @@ INDEX_HTML = r"""<!doctype html>
               });
             })
             .then(function (data) {
-              var message = successMessage;
-              if (data.mode === "prefix") {
-                message = "Deleted " + data.deleted_count + " object(s) from " + data.prefix;
-                if (data.manifest_updated) message += " and updated manifest.json";
-              }
-              setStatus(message, "ok");
+              var message = "Deleted " + group.title + " (" + data.deleted_count + " file(s))";
+              if (data.manifest_updated) message += " and updated manifest.json";
               return load().then(function () { setStatus(message, "ok"); });
             })
             .catch(function (error) {
@@ -1074,15 +1068,21 @@ INDEX_HTML = r"""<!doctype html>
 """
 
 
+def default_preview_cache_root() -> pathlib.Path:
+    return pathlib.Path(tempfile.gettempdir()) / "crosspoint-firmware-manager-cache"
+
+
 def serve(
     s3,
     bucket: str,
     host: str = "127.0.0.1",
     port: int = 8787,
+    preview_cache_root: pathlib.Path | None = None,
 ) -> None:
     server = ThreadingHTTPServer((host, port), ManagerHandler)
     server.s3 = s3
     server.bucket = bucket
+    server.preview_cache_root = pathlib.Path(preview_cache_root or default_preview_cache_root())
     print(f"Firmware manager listening on http://{host}:{port}/ (scope: {ROOT_PREFIX})", flush=True)
     try:
         server.serve_forever()

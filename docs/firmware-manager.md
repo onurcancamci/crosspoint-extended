@@ -20,10 +20,17 @@ firmwares/
 ## Local firmware manager
 
 `scripts/firmware_manager.py` is a small local-only Python + boto3 server with
-an embedded browser UI. It lists `firmwares/firmware/` and
-`firmwares/web-preview/` together, grouping objects by firmware version or
-web-preview build, and supports downloading and deleting individual objects or
-whole build/version prefixes.
+an embedded browser UI. It shows one row per firmware version or web-preview
+build (newest first) under `firmwares/firmware/` and
+`firmwares/web-preview/`:
+
+- **Run** appears on web-preview rows. It downloads that build into a local
+  temporary cache and serves it on the manager's localhost port with the
+  required `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy`
+  headers, so the simulator runs in a new browser tab.
+- **App / Full** download the two firmware images for a firmware version.
+- **Delete version** removes the whole version/build prefix in S3 after an
+  explicit confirmation. Individual file tables are not shown in the UI.
 
 ### Run locally
 
@@ -54,8 +61,10 @@ The server rejects keys or prefixes outside that scope, path traversal
 (`..`), control characters and deleting the top-level `firmwares/` namespaces.
 Downloads are short-lived presigned URLs (5 minutes).
 
-Deleting an object or prefix requires an explicit confirmation in the UI, and
-the API also rejects destructive requests without `"confirm": true`.
+Deleting a version/build requires an explicit confirmation in the UI, and
+the API also rejects destructive requests without `"confirm": true`. The API
+still supports deleting an individual object if needed, but the UI only exposes
+whole-version deletion.
 
 When a web-preview build directory `firmwares/web-preview/<build-id>/` is
 deleted, the manager also removes that build's entry from
@@ -66,7 +75,12 @@ written at publish time, not a manifest entry:
 - Deleting a versioned build leaves `latest/` untouched. The switcher's
   "Latest build" card follows the newest remaining manifest entry.
 - `latest/` continues serving the last published copy until the next web
-  preview publish or until the `latest/` prefix is deleted explicitly.
+  preview publish or until the `latest/` row is deleted explicitly from the
+  manager.
+
+Running `web-preview/latest/` through the manager serves the physical
+`latest/` copy, not the newest manifest entry. Cached local preview copies are
+invalidated automatically when S3 changes or the prefix is deleted.
 
 ## CI publication
 
