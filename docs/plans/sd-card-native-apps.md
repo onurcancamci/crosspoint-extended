@@ -187,7 +187,7 @@ require a compatibility shim or fail at load with a readable error.
 
 ## 3. Tally counter hello-world app
 
-Deliverable app: `examples/apps/tally` → built output `tally.bin`, placed at
+Deliverable app: `apps/tally` → built output `tally.bin`, placed at
 `/Apps/tally.bin` on the SD card.
 
 Behavior:
@@ -227,7 +227,7 @@ Proposed new files/areas (names adjustable):
   cache helpers, export table, app host activity, scanner, metadata parser.
 - `include/crosspoint_apps/` (or `sdk/include/`) — public C SDK header(s)
   included by apps and implemented by firmware.
-- `examples/apps/tally/` — tally counter source + README/build instructions.
+- `apps/tally/` — tally counter source + README/build instructions.
 - `scripts/build_app.py` — builds an app ELF with the pinned Xtensa toolchain,
   applies the app linker script, and optionally emits/validates metadata.
 - `docs/apps-sdk.md` — app author guide (ABI, API reference, format,

@@ -8,8 +8,8 @@ against the C ABI in `include/crosspoint_apps/cp_app.h`.
 ## Quick start
 
 ```bash
-python3 scripts/build_app.py examples/apps/tally
-# → examples/apps/tally/build/tally.bin
+python3 scripts/build_app.py apps/tally
+# → apps/tally/build/tally.bin
 ```
 
 Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
@@ -17,8 +17,23 @@ Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
 SD apps follow in case-insensitive name order. Selecting an SD app loads it
 into RAM and runs it in place; Back exits to the Apps menu.
 
-See `examples/apps/tally/README.md` for the hello-world app, its controls and
+See `apps/tally/README.md` for the hello-world app, its controls and
 persisted state path (`/.crosspoint/apps/tally/state`).
+
+## App folders and building
+
+- `apps/tally/` — runnable Tally counter app (C source + README).
+- `apps/calculator/`, `apps/chess/`, `apps/sudoku/` — documentation/placeholder
+  folders for the built-in apps. The built-in implementations stay in
+  `src/activities/`; these folders are reserved for future external app sources.
+- `apps/README.md` — app folder overview and build commands.
+
+Build one app with `python3 scripts/build_app.py apps/<name>` or all apps with
+sources with `python3 scripts/build_apps.py --output-dir build/apps`. The build
+uses the PlatformIO Xtensa toolchain; run `pio pkg install` or a firmware build
+once if the toolchain is not installed yet. The nightly release workflow builds
+the apps in `apps/` and attaches their `.bin` files alongside the firmware
+images.
 
 ## Application model
 
@@ -32,6 +47,11 @@ persisted state path (`/.crosspoint/apps/tally/state`).
 - Persisted app data lives under `/.crosspoint/apps/<app-id>/` through the
   host storage API. Write handles commit atomically when closed, and every
   allocation is released when the app exits.
+- The app runs on its own worker task while the main loop keeps handling global
+  controls. Home exits the app to Home; the top-edge down-swipe opens the
+  control center over the paused app and resumes it when closed. Input edges are
+  latched by the main loop, so apps do not call the input manager update
+  themselves.
 
 ## File format and loading
 
@@ -99,10 +119,12 @@ modes are `CP_REFRESH_FULL`, `CP_REFRESH_HALF` and `CP_REFRESH_FAST`.
 
 ## Author workflow
 
-1. Add an app directory under `examples/apps/<name>/` with C/C++ source using
+1. Add an app directory under `apps/<name>/` with C/C++ source using
    only `crosspoint_apps/cp_app.h` and one `CP_APP_METADATA(...)` declaration.
-2. Build with `python3 scripts/build_app.py examples/apps/<name>`.
-3. Copy the output `.bin` to `/Apps/<name>.bin` on the SD card.
+2. Build with `python3 scripts/build_app.py apps/<name>` (or build every app
+   with `python3 scripts/build_apps.py`).
+3. Copy the output `.bin` to `/Apps/<name>.bin` on the SD card. Nightly
+   releases attach the built apps as release assets as well.
 4. Launch from **Home → APPS**. Invalid ELF files, unsupported ABI versions,
    missing host symbols and unsupported relocations produce an error screen and
    return to the Apps menu without rebooting.
@@ -111,6 +133,10 @@ modes are `CP_REFRESH_FULL`, `CP_REFRESH_HALF` and `CP_REFRESH_FAST`.
 
 - App file size is capped at 512 KiB; executable code must fit in internal
   executable RAM, with data/rodata in PSRAM when present.
+- The Linux simulator and browser preview cannot execute Xtensa app ELFs. They
+  compile the bundled `apps/tally` source for the host/wasm target and run it
+  when `/Apps/tally.bin` (matching app id `tally`) is opened; other SD apps show
+  an unsupported-platform error screen instead of crashing.
 - If a running app faults, the device resets and the firmware uses the retained
   run marker to return to a safe screen (Home/Apps or the crash report) with SD
   state intact; an interrupted run does not wedge the reader.

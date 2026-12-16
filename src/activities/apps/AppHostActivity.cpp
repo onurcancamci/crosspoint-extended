@@ -12,11 +12,19 @@
 
 #include "AppHostApi.h"
 #include "AppHostExports.h"
+#ifdef SIMULATOR
+#include "SimulatorApps.h"
+#endif
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
 namespace {
+
+// Same order of magnitude as the render task; tally/minlibc frames are small
+// and the worker blocks at every host call, so this keeps internal RAM headroom.
+constexpr uint32_t kAppTaskStackBytes = 8192;
+constexpr unsigned long kWorkerStopTimeoutMs = 1000;
 
 const char* reasonText(const appruntime::AppError error) {
   switch (error) {
@@ -39,6 +47,8 @@ const char* reasonText(const appruntime::AppError error) {
       return tr(STR_APP_ERROR_ENTRY);
     case appruntime::AppError::AllocationFailed:
       return tr(STR_APP_ERROR_MEMORY);
+    case appruntime::AppError::UnsupportedPlatform:
+      return tr(STR_APP_ERROR_PLATFORM);
     default:
       return tr(STR_APP_ERROR_UNKNOWN);
   }
@@ -88,8 +98,24 @@ void AppHostActivity::onEnter() {
     return;
   }
 
-  memory_ = appruntime::hostMemoryCallbacks();
   appruntime::AppErrorInfo error{};
+#ifdef SIMULATOR
+  appruntime::AppMetadata metadata{};
+  if (!appruntime::parseMetadata(bytes, size, metadata, error)) {
+    failLoad(error.error, error.detail[0] != '\0' ? error.detail : nullptr);
+    return;
+  }
+  const appruntime::SimulatorApp* simulatorApp = appruntime::findSimulatorApp(metadata.id);
+  if (simulatorApp == nullptr) {
+    failLoad(appruntime::AppError::UnsupportedPlatform, "Xtensa ELF apps require an X4 Pro device.");
+    return;
+  }
+  metadata_ = metadata;
+  loaded_.metadata = metadata;
+  simEntry_ = simulatorApp->entry;
+  LOG_INF("APP", "Loaded simulator app %s (%s)", metadata_.id, metadata_.name);
+#else
+  memory_ = appruntime::hostMemoryCallbacks();
   if (!appruntime::loadApp(bytes, size, appruntime::firmwareHostSymbols(), memory_, loaded_, error)) {
     failLoad(error.error, error.detail[0] != '\0' ? error.detail : nullptr);
     return;
@@ -98,17 +124,74 @@ void AppHostActivity::onEnter() {
   LOG_INF("APP", "Loaded %s (%s) entry=0x%08lx code=%lu data=%lu", metadata_.id, metadata_.name,
           static_cast<unsigned long>(loaded_.entryAddress), static_cast<unsigned long>(loaded_.codeSize),
           static_cast<unsigned long>(loaded_.dataSize));
+#endif
+
+  appruntime::hostApiBegin(renderer, metadata_.id);
+  appruntime::markAppRunning(true);
+  appActive_ = true;
+  xTaskCreatePinnedToCore(&AppHostActivity::workerTrampoline, "CrossPointApp", kAppTaskStackBytes, this, 1,
+                          &workerTask_, 0);
+  if (workerTask_ == nullptr) {
+    appruntime::markAppRunning(false);
+    appruntime::hostApiEnd();
+    appruntime::unloadApp(loaded_, memory_);
+    appActive_ = false;
+    failLoad(appruntime::AppError::AllocationFailed, nullptr);
+    return;
+  }
 }
 
 void AppHostActivity::onExit() {
   Activity::onExit();
-  appruntime::hostApiEnd();
-  if (loaded_.execWritePtr != nullptr || loaded_.dataPtr != nullptr) {
-    appruntime::unloadApp(loaded_, memory_);
+  cleanupWorker(true);
+}
+
+void AppHostActivity::onPause() {
+  if (appActive_) appruntime::hostApiRequestPause();
+}
+
+void AppHostActivity::onResume() {
+  if (appActive_) appruntime::hostApiResume();
+}
+
+void AppHostActivity::workerTrampoline(void* param) {
+  auto* self = static_cast<AppHostActivity*>(param);
+  int result = -1;
+#ifdef SIMULATOR
+  if (self->simEntry_ != nullptr) result = self->simEntry_();
+#else
+  using EntryFn = int (*)(void);
+  const auto entry = reinterpret_cast<EntryFn>(static_cast<uintptr_t>(self->loaded_.entryAddress));
+  result = entry();
+#endif
+  LOG_INF("APP", "%s exited with %d", self->metadata_.id, result);
+  appruntime::hostApiWorkerFinished(result);
+}
+
+void AppHostActivity::cleanupWorker(const bool stopIfRunning) {
+  if (cleanedUp_) return;
+  if (workerTask_ != nullptr) {
+    if (stopIfRunning && !appruntime::hostApiWorkerFinishedFlag() && !appruntime::hostApiWorkerStoppedFlag()) {
+      appruntime::hostApiRequestStop();
+      const unsigned long start = millis();
+      while (!appruntime::hostApiWorkerFinishedFlag() && !appruntime::hostApiWorkerStoppedFlag()) {
+        if (millis() - start >= kWorkerStopTimeoutMs) {
+          LOG_ERR("APP", "Timed out stopping %s", metadata_.id);
+          break;
+        }
+        delay(5);
+      }
+    }
+    vTaskDelete(workerTask_);
+    workerTask_ = nullptr;
   }
-  if (started_ && !completed_) {
+  if (appActive_) {
     appruntime::markAppRunning(false);
+    appruntime::hostApiEnd();
+    appruntime::unloadApp(loaded_, memory_);
+    appActive_ = false;
   }
+  cleanedUp_ = true;
 }
 
 void AppHostActivity::failLoad(const appruntime::AppError error, const char* detail) {
@@ -136,25 +219,14 @@ void AppHostActivity::loop() {
     }
     return;
   }
-  if (started_ || completed_) return;
-  started_ = true;
+  if (cleanedUp_ || workerTask_ == nullptr) return;
 
-  appruntime::hostApiBegin(renderer, mappedInput, metadata_.id);
-  appruntime::markAppRunning(true);
-  {
-    RenderLock lock;
-    using EntryFn = int (*)(void);
-    const auto entry = reinterpret_cast<EntryFn>(static_cast<uintptr_t>(loaded_.entryAddress));
-    const int result = entry();
-    LOG_INF("APP", "%s exited with %d", metadata_.id, result);
-    lock.unlock();
+  if (appruntime::hostApiWorkerFinishedFlag() || appruntime::hostApiWorkerStoppedFlag()) {
+    cleanupWorker(false);
+    finish();
+    return;
   }
-  appruntime::markAppRunning(false);
-  appruntime::hostApiEnd();
-  appruntime::unloadApp(loaded_, memory_);
-  completed_ = true;
-
-  finish();
+  appruntime::hostApiCaptureInput(mappedInput);
 }
 
 void AppHostActivity::render(RenderLock&&) {

@@ -2,7 +2,7 @@
 """Build a CrossPoint SD-card native app into a relocatable Xtensa ELF.
 
 Usage:
-    python3 scripts/build_app.py examples/apps/tally [--output path/to/app.bin]
+    python3 scripts/build_app.py apps/tally [--output path/to/app.bin]
 """
 
 import argparse

@@ -18,16 +18,7 @@
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
 
-enum class HomeMenuItem {
-  NONE,
-  FILE_BROWSER,
-  LIBRARY,
-  PLUGINS,
-  OPDS_BROWSER,
-  FILE_TRANSFER,
-  SETTINGS_MENU,
-  APPS
-};
+enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, APPS };
 
 /**
  * ActivityManager
@@ -40,7 +31,8 @@ enum class HomeMenuItem {
  * wifi network, and get back the selected network when the user is done.
  *
  * Main differences from Android's ActivityManager:
- * - No onPause/onResume, since we don't have a concept of background activities
+ * - onPause/onResume only cover activities hidden under a pushed child, not
+ *   background apps; activities otherwise run one at a time
  * - onActivityResult is implemented via a callback instead of a separate method, for simplicity
  */
 class ActivityManager {

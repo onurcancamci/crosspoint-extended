@@ -717,6 +717,8 @@ const char* errorName(const AppError error) {
       return "invalid relocation";
     case AppError::AllocationFailed:
       return "out of memory";
+    case AppError::UnsupportedPlatform:
+      return "unsupported platform";
   }
   return "unknown error";
 }

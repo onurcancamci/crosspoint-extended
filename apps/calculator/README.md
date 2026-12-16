@@ -1,5 +1,8 @@
 # Calculator
 
+> Built-in implementation: `src/activities/calculator/`. This folder reserves the app name and
+> documentation for a future external app source; see `apps/README.md`.
+
 A text-first scientific calculator, solver, CAS-lite and grapher in the firmware,
 reachable from **APPS → CALCULATOR**. It is compiled in, so it ships over OTA with
 the rest of the fork.

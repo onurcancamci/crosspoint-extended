@@ -180,7 +180,7 @@ struct SolveReport {
   bool broken = false;
   Technique hardest = Technique::None;
   // How many times a technique fired. Deterministic, so a test can assert on
-  // it, and it is the honest unit for a work budget: see docs/apps/sudoku.md.
+  // it, and it is the honest unit for a work budget: see apps/sudoku/README.md.
   uint16_t steps = 0;
 };
 

@@ -13,11 +13,12 @@ CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK.
 
 ## Fork additions
 
-- `src/activities/calculator/` — scientific calculator, solver/CAS/grapher; docs `CALCULATOR.md`.
-- `src/activities/sudoku/` — Sudoku; docs `SUDOKU.md`.
-- `src/activities/chess/` — Chess rules, engine and screens; docs `CHESS.md`.
+- `src/activities/calculator/` — scientific calculator, solver/CAS/grapher; docs `apps/calculator/README.md`.
+- `src/activities/sudoku/` — Sudoku; docs `apps/sudoku/README.md`.
+- `src/activities/chess/` — Chess rules, engine and screens; docs `apps/chess/README.md`.
 - `src/components/toybox/` — Toybox/FreeInkUI subset shared by the apps.
-- Apps are compiled into the firmware, listed under Home → APPS (`HomeActivity`), and ship over OTA with the rest of the image.
+- Built-in apps are compiled into the firmware, listed under Home → APPS (`HomeActivity`), and ship over OTA with the rest of the image.
+- `apps/` holds SD-card native app sources (`apps/tally/`, built with `scripts/build_app.py` / `scripts/build_apps.py`) and reserved app folders; docs `docs/apps-sdk.md`, `apps/README.md`. Nightly releases attach built app `.bin` files.
 - SD state: `/.crosspoint/calc.cfg`, `calc.hist`, `calc.vars`, `sudoku.sav`, `chess.cfg`, `chess.sav`. Saves survive OTA.
 - Calculator, Sudoku, Chess UI/rules and Toybox are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
 
@@ -93,6 +94,7 @@ Docs are not authoritative and may lag the code; current source and `platformio.
 
 - `docs/contributing/` — architecture, development workflow, getting started, testing/debugging, touch and UI.
 - `docs/` — `file-formats.md`, `i18n.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
-- `CALCULATOR.md`, `SUDOKU.md`, `CHESS.md` — fork app behavior, data and verification.
+- `apps/calculator/README.md`, `apps/sudoku/README.md`, `apps/chess/README.md` — fork app behavior, data and verification.
+- `docs/apps-sdk.md`, `apps/README.md` — SD-card native app SDK, folder layout, build and release workflow.
 - `USER_GUIDE.md` — end-user documentation.
 - `SCOPE.md` — upstream scope (says no interactive apps); this fork intentionally adds them, with the fork app docs above as authority.

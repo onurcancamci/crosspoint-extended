@@ -1,5 +1,8 @@
 # CrossPoint + Sudoku + Chess
 
+> Built-in implementation: `src/activities/sudoku/`. This folder reserves the app name and
+> documentation for a future external app source; see `apps/README.md`.
+
 This fork is upstream [CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader)
 with two additions from [CrossPlay](https://github.com/ma-r-s/crossplay):
 Sudoku, and Chess with a new stronger engine. Both are reachable from the Home
@@ -7,9 +10,9 @@ menu and ship inside the firmware, so they update over OTA like everything else.
 
 - `src/activities/sudoku/` — the Sudoku game, rules, save format and screens.
 - `src/activities/chess/` — CrossPlay's Chess UI and rules plus this fork's
-  engine. See [CHESS.md](CHESS.md).
+  engine. See [apps/chess/README.md](../chess/README.md).
 - `src/activities/calculator/` — text-first scientific calculator and grapher.
-  See [CALCULATOR.md](CALCULATOR.md).
+  See [apps/calculator/README.md](../calculator/README.md).
 - `src/components/toybox/` — the small Toybox/FreeInkUI subset the screens use.
 - `APPS` is appended to the Home menu in `HomeActivity`; it lists
   `CALCULATOR`, `SUDOKU` and `CHESS`.

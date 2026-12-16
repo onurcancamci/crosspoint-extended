@@ -10,10 +10,11 @@ to buttons and touch, persists the count under
 From the repository root:
 
 ```bash
-python3 scripts/build_app.py examples/apps/tally
-# writes examples/apps/tally/build/tally.bin
+python3 scripts/build_app.py apps/tally
+# writes apps/tally/build/tally.bin
 ```
 
+Build every app with `python3 scripts/build_apps.py` (writes `build/apps/tally.bin`).
 Pass `--output /path/to/tally.bin` to choose the output. The script locates the
 pinned PlatformIO Xtensa toolchain (`xtensa-esp32s3-elf-gcc`), or honours
 `CROSSPOINT_XTENSA_GCC`. The output is a relocatable Xtensa ELF wrapped in the
@@ -27,6 +28,11 @@ firmware addresses.
    Sudoku and Chess.
 3. Select **Tally**. It loads into RAM and runs without rebooting.
 
+In the Linux simulator and browser preview, the preview builds the same
+`apps/tally/tally.c` source for the host target and runs it when the SD card
+contains a matching `/Apps/tally.bin`. Other Xtensa native apps show an
+unsupported-platform message in the simulator instead of running.
+
 ## Controls
 
 | Input | Action |
@@ -34,6 +40,11 @@ firmware addresses.
 | Confirm / tap upper half | Increment |
 | Up / tap lower half | Decrement (stops at 0) |
 | Down | Reset to 0 |
-| Back | Save and return to APPS |
+| Back (left-edge swipe / header back) | Save and return to APPS |
+
+Home (capacitive Home key or bottom-edge swipe) exits to the Home screen, and a
+top-edge down-swipe opens the control center with the frontlight sliders while
+the app stays open. The framework pauses the app while the control center is up
+and resumes it on close.
 
 The count is written after every change and survives exit and restart.

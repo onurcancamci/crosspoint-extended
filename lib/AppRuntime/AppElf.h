@@ -31,6 +31,7 @@ enum class AppError : uint8_t {
   UnsupportedRelocation,
   InvalidRelocation,
   AllocationFailed,
+  UnsupportedPlatform,
 };
 
 struct AppErrorInfo {

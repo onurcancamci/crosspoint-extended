@@ -59,6 +59,16 @@ title defaults to the current git branch name; pass `--title TITLE` or set
 `--title "aglio/card-name fixed-header-issue"`). The title is display metadata
 only and never changes the path-safe build id.
 
+## Native SD apps in the preview
+
+The simulator build cannot execute Xtensa machine code from `/Apps/*.bin`. It
+embeds the bundled `apps/tally` source compiled for the browser target: upload
+`apps/tally/build/tally.bin` (or the nightly asset) to `/Apps/` on the virtual
+SD card and opening it runs the Tally app, including the control center and
+Home-key exit path. Other native app files are still listed by metadata, but
+launching them shows an unsupported-platform error instead of trapping the
+browser worker.
+
 ## Controls
 
 - Tap / drag the panel: touch input (including the device's header-back tap).
