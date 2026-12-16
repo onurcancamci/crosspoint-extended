@@ -1,0 +1,87 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace appruntime {
+
+constexpr uint32_t kHostAbiVersion = 1;
+constexpr uint32_t kMaxAppFileBytes = 512U * 1024U;
+constexpr uint16_t kMaxElfSections = 128;
+
+struct AppMetadata {
+  char id[32] = {};
+  char name[48] = {};
+  uint16_t appVersion = 0;
+  uint32_t requiredAbi = 0;
+};
+
+enum class AppError : uint8_t {
+  Ok = 0,
+  InvalidElf,
+  Truncated,
+  TooLarge,
+  UnsupportedElf,
+  InvalidSectionTable,
+  MissingMetadata,
+  InvalidMetadata,
+  UnsupportedAbi,
+  MissingEntry,
+  MissingSymbol,
+  UnsupportedRelocation,
+  InvalidRelocation,
+  AllocationFailed,
+};
+
+struct AppErrorInfo {
+  AppError error = AppError::Ok;
+  char detail[80] = {};
+};
+
+const char* errorName(AppError error);
+
+struct HostSymbol {
+  const char* name;
+  uint32_t address;
+};
+
+struct HostSymbolTable {
+  const HostSymbol* symbols = nullptr;
+  uint32_t count = 0;
+  uint32_t abiVersion = 0;
+};
+
+// The loader writes code through writePtr (the CPU data-bus view) and resolves
+// code pointers to execAddr (the instruction-bus view of the same memory, if
+// the platform has separate aliases). Data is addressed directly by addr.
+struct AppMemory {
+  void* ctx = nullptr;
+  bool (*allocExec)(void* ctx, uint32_t size, uint32_t alignment, uint8_t** writePtr, uint32_t* execAddr) = nullptr;
+  bool (*allocData)(void* ctx, uint32_t size, uint32_t alignment, uint8_t** addrPtr) = nullptr;
+  void (*freeExec)(void* ctx, uint8_t* writePtr) = nullptr;
+  void (*freeData)(void* ctx, uint8_t* dataPtr) = nullptr;
+};
+
+struct LoadedApp {
+  uint8_t* execWritePtr = nullptr;
+  uint8_t* dataPtr = nullptr;
+  uint32_t execBase = 0;
+  uint32_t dataBase = 0;
+  uint32_t codeSize = 0;
+  uint32_t dataSize = 0;
+  uint32_t entryAddress = 0;
+  AppMetadata metadata{};
+};
+
+// Reads and validates only the ELF metadata. `data` holds the whole app file.
+bool parseMetadata(const uint8_t* data, size_t size, AppMetadata& out, AppErrorInfo& error);
+
+// Validates the ELF, loads SHF_ALLOC sections into executable/data memory,
+// resolves undefined symbols from `hosts`, applies Xtensa RELA relocations and
+// returns the entry address. The file bytes are no longer needed afterwards.
+bool loadApp(const uint8_t* data, size_t size, const HostSymbolTable& hosts, const AppMemory& memory, LoadedApp& out,
+             AppErrorInfo& error);
+
+void unloadApp(LoadedApp& app, const AppMemory& memory);
+
+}  // namespace appruntime

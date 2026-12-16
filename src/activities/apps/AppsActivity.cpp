@@ -9,6 +9,7 @@
 #include "../calculator/CalculatorActivity.h"
 #include "../chess/ChessActivity.h"
 #include "../sudoku/SudokuActivity.h"
+#include "AppHostActivity.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "components/icons/listIcons.h"
@@ -17,19 +18,37 @@ namespace fui = freeink::ui;
 
 namespace {
 constexpr int16_t ICON_SIZE = 32;
+constexpr const char* BUILTIN_LABELS[] = {"Calculator", "Sudoku", "Chess"};
 }  // namespace
 
 AppsActivity::AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiListActivity("Apps", renderer, mappedInput) {
-  rowItems_[0].label = "Calculator";
-  rowItems_[0].icon = fui::bitmapFromIcon(icon_blocks_32);
-  rowItems_[0].actionValue = 0;
-  rowItems_[1].label = "Sudoku";
-  rowItems_[1].icon = fui::bitmapFromIcon(icon_blocks_32);
-  rowItems_[1].actionValue = 1;
-  rowItems_[2].label = "Chess";
-  rowItems_[2].icon = fui::bitmapFromIcon(icon_blocks_32);
-  rowItems_[2].actionValue = 2;
+  rebuildRows();
+}
+
+void AppsActivity::onEnter() {
+  scanSdApps(sdApps_);
+  rebuildRows();
+  UiListActivity::onEnter();
+}
+
+void AppsActivity::rebuildRows() {
+  rowItems_.clear();
+  rowItems_.reserve(static_cast<size_t>(kBuiltInCount) + sdApps_.size());
+  for (int i = 0; i < kBuiltInCount; ++i) {
+    freeink::ui::ListItem item{};
+    item.label = BUILTIN_LABELS[i];
+    item.icon = fui::bitmapFromIcon(icon_blocks_32);
+    item.actionValue = static_cast<int16_t>(i);
+    rowItems_.push_back(item);
+  }
+  for (size_t i = 0; i < sdApps_.size(); ++i) {
+    freeink::ui::ListItem item{};
+    item.label = sdApps_[i].displayName.c_str();
+    item.icon = fui::bitmapFromIcon(icon_blocks_32);
+    item.actionValue = static_cast<int16_t>(kBuiltInCount + static_cast<int>(i));
+    rowItems_.push_back(item);
+  }
 }
 
 void AppsActivity::buildScreen(UiScreen& screen) {
@@ -54,16 +73,23 @@ void AppsActivity::buildScreen(UiScreen& screen) {
 }
 
 void AppsActivity::activateIndex(const int index) {
-  if (index < 0 || index >= kRowCount) return;
+  if (index < 0 || index >= listCount()) return;
   app.clearTapFlash();
 
   std::unique_ptr<Activity> activity;
-  if (index == 0) {
-    activity = CalculatorActivity::create(renderer, mappedInput);
-  } else if (index == 1) {
-    activity = SudokuActivity::create(renderer, mappedInput);
+  if (index < kBuiltInCount) {
+    if (index == 0) {
+      activity = CalculatorActivity::create(renderer, mappedInput);
+    } else if (index == 1) {
+      activity = SudokuActivity::create(renderer, mappedInput);
+    } else {
+      activity = ChessActivity::create(renderer, mappedInput);
+    }
   } else {
-    activity = ChessActivity::create(renderer, mappedInput);
+    const size_t sdIndex = static_cast<size_t>(index - kBuiltInCount);
+    if (sdIndex >= sdApps_.size()) return;
+    activity =
+        makeUniqueNoThrow<AppHostActivity>(renderer, mappedInput, sdApps_[sdIndex].path, sdApps_[sdIndex].displayName);
   }
   if (!activity) {
     LOG_ERR("APPS", "OOM: could not start app %d", index);
