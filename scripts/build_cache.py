@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""PlatformIO pre-build integration for the shared sccache S3 object cache.
+
+Activates only for the X4 Pro firmware environments (x4pro and
+x4pro-gh_release). Compilation of C/C++ translation units is wrapped with
+sccache; linking, archiving, assembly, images, tests, the simulator and
+web-preview are left untouched.
+
+Configuration reuses the existing S3 publishing environment variables:
+  AWS_BUCKET_NAME, AWS_USER_ID, AWS_USER_KEY
+Optional:
+  AWS_REGION / AWS_DEFAULT_REGION (auto-discovered when absent)
+  AWS_ENDPOINT_URL / S3_ENDPOINT_URL
+
+Set CROSSPOINT_OBJECT_CACHE=0 to disable the cache explicitly. Missing sccache,
+missing S3 configuration, an unavailable bucket region or an unreachable cache
+backend all fail open: the build continues without the cache and prints one
+non-sensitive notice.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import socket
+import sys
+from urllib.parse import urlsplit
+
+CACHE_ENVS = frozenset({"x4pro", "x4pro-gh_release"})
+DISABLE_ENV = "CROSSPOINT_OBJECT_CACHE"
+CACHE_PREFIX = "build-cache/crosspoint/v1"
+CACHE_CHAIN = "disk,s3"
+WRITE_ERROR_POLICY = "ignore"
+READ_TIMEOUT_SECS = "10"
+NOTICE_PREFIX = "[build-cache]"
+DISABLED_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def _clean(value: str | None) -> str:
+    return (value or "").strip()
+
+
+def _disabled_flag(value: str | None) -> bool:
+    return _clean(value).lower() in DISABLED_VALUES
+
+
+def is_cache_env(pioenv: str | None) -> bool:
+    return pioenv in CACHE_ENVS
+
+
+def is_github_actions(environ: dict[str, str]) -> bool:
+    return _clean(environ.get("GITHUB_ACTIONS")).lower() in ("1", "true", "yes")
+
+
+def discover_bucket_region(
+    bucket: str,
+    access_key: str,
+    secret_key: str,
+    endpoint_url: str | None = None,
+) -> str | None:
+    """Discover the bucket region the same way publish_firmware_s3.py does."""
+    if endpoint_url:
+        return "us-east-1"
+    try:
+        import boto3
+    except ImportError:
+        return None
+
+    session = boto3.session.Session(
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+    )
+    probe = session.client("s3", region_name="us-east-1")
+    try:
+        location = probe.get_bucket_location(Bucket=bucket)
+        discovered = location.get("LocationConstraint") or "us-east-1"
+        if discovered == "EU":
+            discovered = "eu-west-1"
+        return discovered
+    except Exception as exc:
+        response = getattr(exc, "response", None)
+        discovered = None
+        if isinstance(response, dict):
+            headers = response.get("ResponseMetadata", {}).get("HTTPHeaders", {})
+            discovered = headers.get("x-amz-bucket-region")
+        return discovered or None
+
+
+def resolve_region(
+    environ: dict[str, str],
+    bucket: str,
+    access_key: str,
+    secret_key: str,
+    endpoint_url: str | None,
+    discover_region,
+) -> str | None:
+    region = _clean(environ.get("AWS_REGION")) or _clean(environ.get("AWS_DEFAULT_REGION"))
+    if region:
+        return region
+    if endpoint_url:
+        return "us-east-1"
+    if discover_region is None:
+        return None
+    try:
+        discovered = discover_region(bucket, access_key, secret_key, endpoint_url)
+    except Exception:
+        return None
+    return _clean(discovered) if isinstance(discovered, str) else None
+
+
+def _endpoint_target(endpoint_url: str | None, region: str) -> tuple[str, int] | None:
+    if endpoint_url:
+        candidate = endpoint_url if "://" in endpoint_url else f"http://{endpoint_url}"
+        try:
+            parts = urlsplit(candidate)
+            host = parts.hostname
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            return None
+        return (host, port) if host else None
+    return f"s3.{region}.amazonaws.com", 443
+
+
+def tcp_probe(host: str, port: int, timeout: float = 3.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def probe_backend(endpoint_url: str | None, region: str) -> bool:
+    target = _endpoint_target(endpoint_url, region)
+    if target is None:
+        return False
+    return tcp_probe(*target)
+
+
+def build_environment(
+    environ: dict[str, str],
+    project_root: str,
+    sccache_path: str | None,
+    discover_region=discover_bucket_region,
+    probe_backend_fn=probe_backend,
+) -> tuple[bool, dict[str, str], str]:
+    """Return (enabled, environment updates, one-line non-sensitive notice)."""
+    if _disabled_flag(environ.get(DISABLE_ENV)):
+        return False, {}, "object cache disabled by CROSSPOINT_OBJECT_CACHE"
+    if is_github_actions(environ):
+        return False, {}, "object cache disabled in GitHub Actions"
+    if not sccache_path:
+        return False, {}, "sccache not found; building without object cache"
+
+    bucket = _clean(environ.get("AWS_BUCKET_NAME"))
+    access_key = _clean(environ.get("AWS_USER_ID"))
+    secret_key = _clean(environ.get("AWS_USER_KEY"))
+    if not (bucket and access_key and secret_key):
+        return (
+            False,
+            {},
+            "S3 object cache disabled: set AWS_BUCKET_NAME, AWS_USER_ID and AWS_USER_KEY",
+        )
+
+    endpoint_url = _clean(environ.get("AWS_ENDPOINT_URL")) or _clean(
+        environ.get("S3_ENDPOINT_URL")
+    )
+    region = resolve_region(
+        environ, bucket, access_key, secret_key, endpoint_url, discover_region
+    )
+    if not region:
+        return (
+            False,
+            {},
+            "S3 object cache disabled: bucket region unavailable; set AWS_REGION",
+        )
+
+    try:
+        reachable = bool(probe_backend_fn(endpoint_url, region))
+    except Exception:
+        reachable = False
+    if not reachable:
+        return False, {}, "S3 object cache disabled: cache backend unreachable"
+
+    updates = {
+        "AWS_ACCESS_KEY_ID": access_key,
+        "AWS_SECRET_ACCESS_KEY": secret_key,
+        "SCCACHE_BUCKET": bucket,
+        "SCCACHE_REGION": region,
+        "SCCACHE_S3_KEY_PREFIX": CACHE_PREFIX,
+        "SCCACHE_BASEDIRS": os.path.abspath(project_root),
+        "SCCACHE_MULTILEVEL_CHAIN": CACHE_CHAIN,
+        "SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY": WRITE_ERROR_POLICY,
+        "SCCACHE_IGNORE_SERVER_IO_ERROR": "1",
+        "SCCACHE_CACHE_READ_TIMEOUT_SECS": READ_TIMEOUT_SECS,
+    }
+    if endpoint_url:
+        updates["SCCACHE_ENDPOINT"] = endpoint_url
+    return (
+        True,
+        updates,
+        f"object cache enabled via sccache (S3 prefix {CACHE_PREFIX})",
+    )
+
+
+def _wrap_compiler(command: object, compiler_var: str, wrapper: str) -> object:
+    if not isinstance(command, str) or not command:
+        return command
+    if f"{wrapper} {compiler_var}" in command:
+        return command
+    name = compiler_var.lstrip("$")
+    pattern = re.compile(r"\$\{" + re.escape(name) + r"\}|\$" + re.escape(name) + r"(?![A-Za-z0-9_])")
+    wrapped, count = pattern.subn(f"{wrapper} {compiler_var}", command, count=1)
+    return wrapped if count else command
+
+
+def make_wrapped_commands(
+    cccom: object, cxxcom: object, wrapper: str = "sccache"
+) -> dict[str, str] | None:
+    wrapped_c = _wrap_compiler(cccom, "$CC", wrapper)
+    wrapped_cxx = _wrap_compiler(cxxcom, "$CXX", wrapper)
+    if (
+        not isinstance(wrapped_c, str)
+        or not isinstance(wrapped_cxx, str)
+        or f"{wrapper} $CC" not in wrapped_c
+        or f"{wrapper} $CXX" not in wrapped_cxx
+    ):
+        return None
+    return {"CCCOM": wrapped_c, "CXXCOM": wrapped_cxx}
+
+
+def configure_scons_env(env, source_environ: dict[str, str] | None = None) -> bool:
+    if not is_cache_env(env.get("PIOENV")):
+        return False
+
+    project_root = env.subst("$PROJECT_DIR") or os.getcwd()
+    environ = source_environ if source_environ is not None else os.environ
+    enabled, updates, notice = build_environment(
+        environ,
+        project_root,
+        shutil.which("sccache"),
+    )
+    if not enabled:
+        print(f"{NOTICE_PREFIX} {notice}")
+        return False
+
+    wrapped = make_wrapped_commands(env.get("CCCOM"), env.get("CXXCOM"))
+    if wrapped is None:
+        print(
+            f"{NOTICE_PREFIX} object cache disabled: PlatformIO compiler commands unavailable"
+        )
+        return False
+
+    for key, value in updates.items():
+        os.environ[key] = value
+    action_env = env.get("ENV")
+    if isinstance(action_env, dict):
+        action_env.update(updates)
+    else:
+        env.Append(ENV=dict(updates))
+    env.Replace(CCCOM=wrapped["CCCOM"], CXXCOM=wrapped["CXXCOM"])
+    print(f"{NOTICE_PREFIX} {notice}")
+    return True
+
+
+def run_self_test() -> None:
+    secret_bucket = "unit-test-bucket-value"
+    secret_access = "unit-test-access-value"
+    secret_secret = "unit-test-secret-value"
+    secret_endpoint = "http://unit-test-endpoint.invalid:9000"
+    base_env = {
+        "AWS_BUCKET_NAME": secret_bucket,
+        "AWS_USER_ID": secret_access,
+        "AWS_USER_KEY": secret_secret,
+        "AWS_ENDPOINT_URL": secret_endpoint,
+    }
+    secrets = (secret_bucket, secret_access, secret_secret, secret_endpoint)
+    root = "/tmp/crosspoint-test-checkout"
+
+    def no_discovery(*_args):
+        raise AssertionError("region discovery should not run")
+
+    def no_probe(*_args):
+        raise AssertionError("backend probe should not run")
+
+    def assert_no_secrets(notice: str) -> None:
+        for value in secrets:
+            assert value not in notice, "notice leaked a sensitive value"
+
+    # Env mapping, prefix/basedirs config, and preservation of existing disk settings.
+    enabled, updates, notice = build_environment(
+        base_env,
+        root,
+        "/usr/local/bin/sccache",
+        discover_region=no_discovery,
+        probe_backend_fn=lambda endpoint, region: True,
+    )
+    assert enabled, notice
+    assert updates["AWS_ACCESS_KEY_ID"] == secret_access
+    assert updates["AWS_SECRET_ACCESS_KEY"] == secret_secret
+    assert updates["SCCACHE_BUCKET"] == secret_bucket
+    assert updates["SCCACHE_REGION"] == "us-east-1"
+    assert updates["SCCACHE_ENDPOINT"] == secret_endpoint
+    assert updates["SCCACHE_S3_KEY_PREFIX"] == "build-cache/crosspoint/v1"
+    assert updates["SCCACHE_BASEDIRS"] == root
+    assert updates["SCCACHE_MULTILEVEL_CHAIN"] == "disk,s3"
+    assert updates["SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY"] == "ignore"
+    assert updates["SCCACHE_IGNORE_SERVER_IO_ERROR"] == "1"
+    assert "SCCACHE_DIR" not in updates
+    assert "SCCACHE_CACHE_SIZE" not in updates
+    preserved = {"SCCACHE_DIR": "/tmp/custom-cache", "SCCACHE_CACHE_SIZE": "3G"}
+    preserved.update(updates)
+    assert preserved["SCCACHE_DIR"] == "/tmp/custom-cache"
+    assert preserved["SCCACHE_CACHE_SIZE"] == "3G"
+    assert_no_secrets(notice)
+
+    # Explicit region variables bypass discovery.
+    for key in ("AWS_REGION", "AWS_DEFAULT_REGION"):
+        env = dict(base_env)
+        env.pop("AWS_ENDPOINT_URL")
+        env[key] = "eu-west-1"
+        enabled, updates, notice = build_environment(
+            env,
+            root,
+            "/usr/bin/sccache",
+            discover_region=no_discovery,
+            probe_backend_fn=lambda endpoint, region: region == "eu-west-1",
+        )
+        assert enabled, notice
+        assert updates["SCCACHE_REGION"] == "eu-west-1"
+        assert "SCCACHE_ENDPOINT" not in updates
+        assert_no_secrets(notice)
+
+    # Auto-discovery when no region and no custom endpoint is provided.
+    discovery_env = {
+        "AWS_BUCKET_NAME": secret_bucket,
+        "AWS_USER_ID": secret_access,
+        "AWS_USER_KEY": secret_secret,
+    }
+    discovery_calls = []
+
+    def discover(bucket, access, secret, endpoint):
+        discovery_calls.append((bucket, access, secret, endpoint))
+        return "ap-south-1"
+
+    enabled, updates, notice = build_environment(
+        discovery_env,
+        root,
+        "/usr/bin/sccache",
+        discover_region=discover,
+        probe_backend_fn=lambda endpoint, region: True,
+    )
+    assert enabled, notice
+    assert updates["SCCACHE_REGION"] == "ap-south-1"
+    assert discovery_calls == [(secret_bucket, secret_access, secret_secret, "")]
+    assert_no_secrets(notice)
+
+    # Fail-open conditions.
+    disabled_env = dict(base_env)
+    disabled_env["CROSSPOINT_OBJECT_CACHE"] = "0"
+    enabled, updates, notice = build_environment(
+        disabled_env,
+        root,
+        "/usr/bin/sccache",
+        discover_region=no_discovery,
+        probe_backend_fn=no_probe,
+    )
+    assert not enabled and updates == {}
+    assert "CROSSPOINT_OBJECT_CACHE" in notice
+    assert_no_secrets(notice)
+
+    github_env = dict(base_env)
+    github_env["GITHUB_ACTIONS"] = "true"
+    enabled, updates, notice = build_environment(
+        github_env,
+        root,
+        "/usr/bin/sccache",
+        discover_region=no_discovery,
+        probe_backend_fn=no_probe,
+    )
+    assert not enabled and updates == {}
+    assert "GitHub Actions" in notice
+    assert_no_secrets(notice)
+
+    enabled, updates, notice = build_environment(
+        base_env,
+        root,
+        None,
+        discover_region=no_discovery,
+        probe_backend_fn=no_probe,
+    )
+    assert not enabled and updates == {}
+    assert "sccache not found" in notice
+    assert_no_secrets(notice)
+
+    for missing in ("AWS_BUCKET_NAME", "AWS_USER_ID", "AWS_USER_KEY"):
+        env = dict(base_env)
+        env.pop(missing)
+        enabled, updates, notice = build_environment(
+            env,
+            root,
+            "/usr/bin/sccache",
+            discover_region=no_discovery,
+            probe_backend_fn=no_probe,
+        )
+        assert not enabled and updates == {}
+        assert missing in notice
+        assert_no_secrets(notice)
+
+    enabled, updates, notice = build_environment(
+        discovery_env,
+        root,
+        "/usr/bin/sccache",
+        discover_region=lambda *_: None,
+        probe_backend_fn=no_probe,
+    )
+    assert not enabled and updates == {}
+    assert "region unavailable" in notice
+    assert_no_secrets(notice)
+
+    enabled, updates, notice = build_environment(
+        base_env,
+        root,
+        "/usr/bin/sccache",
+        discover_region=no_discovery,
+        probe_backend_fn=lambda endpoint, region: False,
+    )
+    assert not enabled and updates == {}
+    assert "unreachable" in notice
+    assert_no_secrets(notice)
+
+    # Only the two firmware environments are eligible.
+    assert is_cache_env("x4pro")
+    assert is_cache_env("x4pro-gh_release")
+    for other in ("default", "simulator", "x4pro-gh_release_rc", None):
+        assert not is_cache_env(other)
+
+    # Wrapping touches CCCOM/CXXCOM only and leaves compiler/linker/assembler vars intact.
+    commands = {
+        "CCCOM": "${TEMPFILE('$CC -o $TARGET -c $CFLAGS $CCFLAGS $_CCCOMCOM $SOURCES','$CCCOMSTR')}",
+        "CXXCOM": "${TEMPFILE('$CXX -o $TARGET -c $CXXFLAGS $CCFLAGS $_CCCOMCOM $SOURCES','$CXXCOMSTR')}",
+        "ASCOM": "${TEMPFILE('$AS $ASFLAGS -o $TARGET $SOURCES','$ASCOMSTR')}",
+        "ASPPCOM": "${TEMPFILE('$CC $ASPPFLAGS $CPPFLAGS $_CPPDEFFLAGS $_CPPINCFLAGS -c -o $TARGET $SOURCES','$ASPPCOMSTR')}",
+        "LINKCOM": "${TEMPFILE('$LINK -o $TARGET $LINKFLAGS $__RPATH $SOURCES $_LIBDIRFLAGS $_LIBFLAGS','$LINKCOMSTR')}",
+        "ARCOM": "$AR $ARFLAGS $TARGET $SOURCES",
+    }
+    wrapped = make_wrapped_commands(commands["CCCOM"], commands["CXXCOM"])
+    assert wrapped is not None
+    assert "sccache $CC " in wrapped["CCCOM"]
+    assert "sccache $CXX " in wrapped["CXXCOM"]
+    assert "$CCCOMSTR" in wrapped["CCCOM"]
+    assert "$CXXCOMSTR" in wrapped["CXXCOM"]
+    assert "$AS " in commands["ASCOM"] and "sccache" not in commands["ASCOM"]
+    assert "$CC " in commands["ASPPCOM"] and "sccache" not in commands["ASPPCOM"]
+    assert "$LINK" in commands["LINKCOM"] and "sccache" not in commands["LINKCOM"]
+    assert "sccache" not in commands["ARCOM"]
+    assert make_wrapped_commands(wrapped["CCCOM"], wrapped["CXXCOM"]) == wrapped
+    assert make_wrapped_commands("", "") is None
+
+
+if "--self-test" in sys.argv:
+    run_self_test()
+    print("build_cache.py self-test passed")
+    raise SystemExit(0)
+
+Import("env")  # noqa: F821 -- provided by PlatformIO at script load
+
+configure_scons_env(env)  # noqa: F821
