@@ -14,7 +14,7 @@ lib/I18n/I18nStrings.h
 lib/I18n/I18nStrings.cpp
 *.generated.h
 .vs
-build
+/build
 **/__pycache__/
 /compile_commands.json
 /.cache
@@ -36,3 +36,11 @@ lib/EpdFont/scripts/output/
 sdkconfig.sticky
 sdkconfig.x4pro
 flake.*
+# Generated browser preview output (rebuild with web-preview/build/build.py).
+/web-preview/emulator/firmware.js
+/web-preview/emulator/firmware.wasm
+/web-preview/emulator/firmware.data
+/web-preview/emulator/BUILT_FROM
+/web-preview/emulator/provenance.json
+/web-preview/build/.build/
+/web-preview/build/.publish/

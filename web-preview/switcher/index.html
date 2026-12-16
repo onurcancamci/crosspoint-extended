@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CrossPoint X4 Pro — web preview builds</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #161616;
+        --paper: #faf9f6;
+        --muted: #626262;
+        --line: #d8d5cd;
+        --accent: #245a42;
+        --accent-ink: #fff;
+        --dirty-bg: #fff1d6;
+        --dirty-ink: #7a4d00;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        padding: 36px 16px 56px;
+        background: var(--paper);
+        color: var(--ink);
+        font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      main { max-width: 760px; margin: 0 auto; }
+      header { margin-bottom: 26px; }
+      h1 { margin: 0; font-size: 24px; font-weight: 680; letter-spacing: -0.02em; }
+      header p { margin: 8px 0 0; color: var(--muted); max-width: 60ch; }
+      .latest {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 18px 20px;
+        margin-bottom: 24px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.05);
+      }
+      .latest h2 { margin: 0; font-size: 16px; font-weight: 650; }
+      .latest p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 9px 15px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fff;
+        color: var(--ink);
+        text-decoration: none;
+        font-size: 13px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .button:hover { background: #f1efe9; }
+      .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+      .button.primary:hover { filter: brightness(1.07); }
+      .section-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        margin: 0 0 10px;
+      }
+      .section-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+      .section-head a { color: var(--muted); font-size: 12px; }
+      .builds { display: grid; gap: 10px; }
+      .build {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 18px;
+        padding: 14px 16px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .build-main { min-width: 0; }
+      .build-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        font-weight: 650;
+        font-size: 14px;
+      }
+      .sha { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+      .badge {
+        display: inline-block;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--dirty-bg);
+        color: var(--dirty-ink);
+        font-size: 11px;
+        font-weight: 650;
+      }
+      .meta { margin-top: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+      .build-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+      .empty, .error {
+        padding: 18px;
+        border: 1px dashed var(--line);
+        border-radius: 10px;
+        color: var(--muted);
+        background: #fff;
+      }
+      .error { color: #8a1f1f; border-color: #e3b9b9; }
+      footer { margin-top: 28px; color: var(--muted); font-size: 12px; }
+      code { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .status-line { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>CrossPoint X4 Pro — web preview builds</h1>
+        <p>
+          Browser builds of the X4 Pro firmware simulator. Pick a version to launch it in the
+          same tab. Each build is a self-contained snapshot, so older previews stay available.
+        </p>
+      </header>
+
+      <div id="status" class="status-line">Loading builds…</div>
+
+      <section class="latest" id="latest-card" hidden>
+        <div>
+          <h2>Latest build</h2>
+          <p id="latest-meta"></p>
+        </div>
+        <a class="button primary" id="latest-link" href="latest/index.html">Launch latest</a>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h2>All builds</h2>
+          <a href="manifest.json">manifest.json</a>
+        </div>
+        <div class="builds" id="builds"></div>
+      </section>
+
+      <footer>
+        Preview requires a cross-origin isolated host (COOP/COEP response headers) so the
+        threaded WebAssembly runtime can use <code>SharedArrayBuffer</code>.
+      </footer>
+    </main>
+
+    <script>
+      (function () {
+        var statusEl = document.getElementById("status");
+        var latestCard = document.getElementById("latest-card");
+        var latestMeta = document.getElementById("latest-meta");
+        var latestLink = document.getElementById("latest-link");
+        var buildsEl = document.getElementById("builds");
+
+        function el(tag, className, text) {
+          var node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text !== undefined) node.textContent = text;
+          return node;
+        }
+
+        function displayDate(value) {
+          if (!value) return "unknown date";
+          var date = new Date(value);
+          if (isNaN(date.getTime())) return value;
+          return date.toLocaleString(undefined, {
+            year: "numeric",
+            month: "short",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+        }
+
+        function buildLabel(build) {
+          var label = build.version || build.build_id || "unknown build";
+          if (build.short_sha && label.indexOf(build.short_sha) === -1) {
+            label += " · " + build.short_sha;
+          }
+          return label;
+        }
+
+        function renderBuild(build) {
+          var row = el("article", "build");
+          var main = el("div", "build-main");
+          var title = el("div", "build-title");
+          title.appendChild(el("span", "", buildLabel(build)));
+          if (build.dirty) title.appendChild(el("span", "badge", "dirty tree"));
+          main.appendChild(title);
+
+          var meta = el("div", "meta");
+          var parts = [displayDate(build.built_at || build.provenance?.built_at)];
+          if (build.git_sha) parts.push("commit " + build.short_sha);
+          if (build.provenance?.emscripten) parts.push("Emscripten " + build.provenance.emscripten);
+          if (build.provenance?.target) parts.push(build.provenance.target);
+          parts.push(build.build_id);
+          meta.textContent = parts.join(" · ");
+          main.appendChild(meta);
+          row.appendChild(main);
+
+          var actions = el("div", "build-actions");
+          var base = (build.path || build.build_id + "/").replace(/^\/+/, "");
+          if (!base.endsWith("/")) base += "/";
+          var launch = el("a", "button primary", "Launch");
+          launch.href = base + "index.html";
+          actions.appendChild(launch);
+          if (build.provenance_path) {
+            var prov = el("a", "button", "Provenance");
+            prov.href = build.provenance_path;
+            actions.appendChild(prov);
+          }
+          row.appendChild(actions);
+          return row;
+        }
+
+        fetch("manifest.json", { cache: "no-store" })
+          .then(function (response) {
+            if (!response.ok) throw new Error("manifest.json returned " + response.status);
+            return response.json();
+          })
+          .then(function (manifest) {
+            var builds = Array.isArray(manifest.builds) ? manifest.builds.slice() : [];
+            builds.sort(function (a, b) {
+              return String(b.built_at || "").localeCompare(String(a.built_at || ""));
+            });
+            if (!builds.length) {
+              statusEl.hidden = true;
+              buildsEl.appendChild(el("div", "empty", "No preview builds have been published yet."));
+              return;
+            }
+
+            statusEl.hidden = true;
+            var latest = builds[0];
+            latestCard.hidden = false;
+            latestMeta.textContent =
+              buildLabel(latest) + " · " + displayDate(latest.built_at || latest.provenance?.built_at);
+            latestLink.href = (latest.path || latest.build_id + "/").replace(/^\/+/, "") + "index.html";
+            latestLink.textContent = "Launch latest build";
+
+            buildsEl.innerHTML = "";
+            builds.forEach(function (build) {
+              buildsEl.appendChild(renderBuild(build));
+            });
+          })
+          .catch(function (error) {
+            statusEl.hidden = true;
+            buildsEl.innerHTML = "";
+            buildsEl.appendChild(
+              el(
+                "div",
+                "error",
+                "Could not load manifest.json: " + (error && error.message ? error.message : error),
+              ),
+            );
+          });
+      })();
+    </script>
+  </body>
+</html>
