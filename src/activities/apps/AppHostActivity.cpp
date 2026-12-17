@@ -26,6 +26,14 @@ namespace {
 constexpr uint32_t kAppTaskStackBytes = 8192;
 constexpr unsigned long kWorkerStopTimeoutMs = 1000;
 
+#ifndef SIMULATOR
+void invokeInitArrayEntry(void* ctx, const uint32_t address) {
+  (void)ctx;
+  using InitFn = void (*)();
+  reinterpret_cast<InitFn>(static_cast<uintptr_t>(address))();
+}
+#endif
+
 const char* reasonText(const appruntime::AppError error) {
   switch (error) {
     case appruntime::AppError::InvalidElf:
@@ -71,11 +79,14 @@ void AppHostActivity::onEnter() {
   }
   const uint64_t size64 = file.fileSize64();
   if (size64 == 0 || size64 > appruntime::kMaxAppFileBytes) {
+    LOG_ERR("APP", "App file %s is %llu bytes (max %u)", path_.c_str(), static_cast<unsigned long long>(size64),
+            static_cast<unsigned>(appruntime::kMaxAppFileBytes));
     failLoad(size64 > appruntime::kMaxAppFileBytes ? appruntime::AppError::TooLarge : appruntime::AppError::Truncated,
              nullptr);
     return;
   }
   const size_t size = static_cast<size_t>(size64);
+  LOG_INF("APP", "App file size: %u bytes", static_cast<unsigned>(size));
 
   HalMemory::PsramBuffer psram;
   std::unique_ptr<uint8_t[]> fallback;
@@ -126,7 +137,7 @@ void AppHostActivity::onEnter() {
           static_cast<unsigned long>(loaded_.dataSize));
 #endif
 
-  appruntime::hostApiBegin(renderer, metadata_.id);
+  appruntime::hostApiBegin(renderer, mappedInput, metadata_.id);
   appruntime::markAppRunning(true);
   appActive_ = true;
   xTaskCreatePinnedToCore(&AppHostActivity::workerTrampoline, "CrossPointApp", kAppTaskStackBytes, this, 1,
@@ -160,6 +171,7 @@ void AppHostActivity::workerTrampoline(void* param) {
 #ifdef SIMULATOR
   if (self->simEntry_ != nullptr) result = self->simEntry_();
 #else
+  appruntime::runInitArray(self->loaded_, &invokeInitArrayEntry, nullptr);
   using EntryFn = int (*)(void);
   const auto entry = reinterpret_cast<EntryFn>(static_cast<uintptr_t>(self->loaded_.entryAddress));
   result = entry();

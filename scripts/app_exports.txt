@@ -26,6 +26,15 @@ cp_storage_seek
 cp_storage_size
 cp_storage_close
 cp_storage_delete
+# ABI v2 additions (additive; v1 exports remain available).
+cp_framebuffer
+cp_framebuffer_width
+cp_framebuffer_height
+cp_framebuffer_stride
+cp_input_swallow_touch
+cp_storage_open_path
+cp_storage_delete_path
+cp_storage_mkdir
 cp_malloc_psram
 cp_malloc_internal
 cp_free

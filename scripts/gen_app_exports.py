@@ -11,6 +11,7 @@ import re
 import sys
 
 MANIFEST = os.path.join("scripts", "app_exports.txt")
+HEADER = os.path.join("include", "crosspoint_apps", "cp_app.h")
 OUTPUT = os.path.join("src", "activities", "apps", "AppHostExports.generated.h")
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -29,6 +30,13 @@ def load_symbols():
             symbols.append(name)
     if not symbols:
         raise SystemExit(f"{MANIFEST}: no exported symbols")
+    if "cp_host_abi_version" not in symbols:
+        raise SystemExit(f"{MANIFEST}: missing cp_host_abi_version")
+    with open(HEADER, "r", encoding="utf-8") as f:
+        header = f.read()
+    for name in symbols:
+        if re.search(r"\b" + re.escape(name) + r"\b", header) is None:
+            raise SystemExit(f"{MANIFEST}: {name} is not declared in {HEADER}")
     return symbols
 
 
@@ -43,6 +51,8 @@ def generate():
         '#include "AppElf.h"',
         "",
         "namespace appruntime {",
+        "",
+        "static constexpr uint32_t kHostExportAbiVersion = CP_HOST_ABI_VERSION;",
         "",
         "static const HostSymbol kHostExports[] = {",
     ]

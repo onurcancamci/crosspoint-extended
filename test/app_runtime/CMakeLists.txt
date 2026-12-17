@@ -14,3 +14,17 @@ target_link_libraries(AppRuntimeTest PRIVATE
 )
 
 gtest_discover_tests(AppRuntimeTest)
+
+add_executable(AppHostSupportTest AppHostSupportTest.cpp ../../lib/AppRuntime/AppHostSupport.cpp)
+
+target_include_directories(AppHostSupportTest PRIVATE
+  ../../include
+  ../../lib/AppRuntime
+)
+
+target_link_libraries(AppHostSupportTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+
+gtest_discover_tests(AppHostSupportTest)

@@ -9,13 +9,14 @@
 // declarations and struct layouts are append-only; incompatible changes use a
 // new cp_v2_* symbol or a new CP_HOST_ABI_VERSION.
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define CP_HOST_ABI_VERSION 1u
+#define CP_HOST_ABI_VERSION 2u
 #define CP_APP_METADATA_SECTION ".crosspoint_app"
 #define CP_APP_METADATA_MAGIC 0x50415043u  // "CPAP"
 
@@ -74,6 +75,14 @@ enum cp_touch_flags {
   CP_TOUCH_RELEASED = 1u << 2,
 };
 
+enum cp_swipe_dir {
+  CP_SWIPE_NONE = 0,
+  CP_SWIPE_LEFT = 1,
+  CP_SWIPE_RIGHT = 2,
+  CP_SWIPE_UP = 3,
+  CP_SWIPE_DOWN = 4,
+};
+
 typedef struct cp_input_snapshot {
   uint32_t struct_size;
   uint32_t pressed;
@@ -83,7 +92,22 @@ typedef struct cp_input_snapshot {
   int32_t touch_y;
   uint32_t touch_flags;
   uint32_t reserved;
+  // ABI v2 appended fields. Callers built for ABI v1 may pass
+  // struct_size = 32 and receive only the v1 prefix; cp_input_poll() clamps
+  // the copy to the caller's struct_size and never writes past it.
+  uint32_t touch_held;
+  uint32_t swipe_dir;  // enum cp_swipe_dir for this frame (CP_SWIPE_NONE = 0)
+  int32_t swipe_start_x;
+  int32_t swipe_start_y;
 } cp_input_snapshot_t;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(offsetof(cp_input_snapshot_t, touch_held) == 32, "ABI v1 input snapshot prefix changed");
+_Static_assert(offsetof(cp_input_snapshot_t, swipe_dir) == 36, "ABI v2 swipe field offset changed");
+#elif defined(__cplusplus) && __cplusplus >= 201103L
+static_assert(offsetof(cp_input_snapshot_t, touch_held) == 32, "ABI v1 input snapshot prefix changed");
+static_assert(offsetof(cp_input_snapshot_t, swipe_dir) == 36, "ABI v2 swipe field offset changed");
+#endif
 
 enum cp_log_level {
   CP_LOG_DEBUG = 0,
@@ -105,9 +129,23 @@ void cp_draw_text(uint32_t font, int x, int y, const char* text, uint8_t black);
 void cp_draw_text_centered(uint32_t font, int y, const char* text, uint8_t black);
 void cp_display(uint32_t refresh_mode);
 
+// Framebuffer (ABI v2). Returns the panel-native 1-bit framebuffer, valid for
+// the lifetime of the app run (it does not move). Pixels are packed MSB-first
+// within each byte, with `cp_framebuffer_stride()` bytes per panel row; a set
+// bit is white and a clear bit is black. Direct writes are shown by the next
+// cp_display(); the app must not call cp_display() while editing the buffer.
+uint8_t* cp_framebuffer(void);
+int cp_framebuffer_width(void);
+int cp_framebuffer_height(void);
+int cp_framebuffer_stride(void);
+
 // Input. Call once per frame; `snapshot->struct_size` must be set to
-// sizeof(cp_input_snapshot_t). Edge bits are valid for that frame only.
+// sizeof(cp_input_snapshot_t) (or the ABI v1 prefix size, 32). Edge bits and
+// swipe fields are valid for that frame only.
 void cp_input_poll(cp_input_snapshot_t* snapshot);
+// ABI v2: ignore the remainder of the current touch contact, including its
+// hold state and release edge, so the finger lift cannot also become a tap.
+void cp_input_swallow_touch(void);
 void cp_delay_ms(uint32_t milliseconds);
 
 // Time and lifecycle.
@@ -134,6 +172,16 @@ int32_t cp_storage_seek(cp_file_t file, uint32_t offset);
 int32_t cp_storage_size(cp_file_t file);
 void cp_storage_close(cp_file_t file);
 int cp_storage_delete(const char* name);
+
+// ABI v2 unscoped storage. `path` is an absolute SD path below '/' with no
+// empty, '.' or '..' segments. No app-id prefix is enforced. Write handles
+// create missing parent directories and commit atomically via temp+replace when
+// closed (an unclosed write is discarded on app exit). mkdir creates the
+// directory and any missing parents. delete_path removes a file and any stale
+// temp file for that path.
+cp_file_t cp_storage_open_path(const char* path, uint32_t mode);
+int cp_storage_delete_path(const char* path);
+int cp_storage_mkdir(const char* path);
 
 // Memory. PSRAM and internal RAM are explicit; every allocation is freed when
 // the app exits even if the app forgot to release it.

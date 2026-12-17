@@ -1,9 +1,7 @@
 #include "SdAppScanner.h"
 
-#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
-#include <Memory.h>
 
 #include <algorithm>
 #include <cstring>
@@ -24,31 +22,10 @@ std::string stemOf(const char* name) {
   return stem;
 }
 
-struct AppBytes {
-  HalMemory::PsramBuffer psram;
-  std::unique_ptr<uint8_t[]> fallback;
-  uint8_t* data = nullptr;
-  size_t size = 0;
-};
-
-bool readWholeFile(const std::string& path, AppBytes& out) {
-  HalFile file = Storage.open(path.c_str(), O_RDONLY);
-  if (!file || !file.isOpen() || file.isDirectory()) return false;
-  const uint64_t size64 = file.fileSize64();
-  if (size64 == 0 || size64 > appruntime::kMaxAppFileBytes) return false;
-  const size_t size = static_cast<size_t>(size64);
-  if (HalMemory::getPsramHeap().totalBytes > 0) {
-    out.psram = HalMemory::allocatePsram(size);
-    out.data = out.psram.get();
-  }
-  if (out.data == nullptr) {
-    out.fallback = makeUniqueNoThrow<uint8_t[]>(size);
-    if (!out.fallback) return false;
-    out.data = out.fallback.get();
-  }
-  out.size = size;
-  const int read = file.read(out.data, size);
-  return read == static_cast<int>(size);
+bool readFileAt(void* ctx, const uint32_t offset, void* buffer, const uint32_t length) {
+  auto* file = static_cast<HalFile*>(ctx);
+  if (file == nullptr || !file->seekSet(offset)) return false;
+  return file->read(buffer, length) == static_cast<int>(length);
 }
 
 }  // namespace
@@ -68,18 +45,28 @@ void scanSdApps(std::vector<SdAppEntry>& out) {
     SdAppEntry app;
     app.path = std::string("/Apps/") + name;
     app.displayName = stemOf(name);
-    AppBytes bytes;
-    if (readWholeFile(app.path, bytes)) {
-      appruntime::AppErrorInfo error{};
-      if (appruntime::parseMetadata(bytes.data, bytes.size, app.metadata, error)) {
-        app.validMetadata = true;
-        app.displayName = app.metadata.name;
-      } else {
-        LOG_ERR("APPS", "Invalid app %s: %s%s%s", app.path.c_str(), appruntime::errorName(error.error),
-                error.detail[0] != '\0' ? " - " : "", error.detail);
-      }
+
+    HalFile file = Storage.open(app.path.c_str(), O_RDONLY);
+    appruntime::AppErrorInfo error{};
+    if (!file || !file.isOpen() || file.isDirectory()) {
+      LOG_ERR("APPS", "Cannot open app file %s", app.path.c_str());
     } else {
-      LOG_ERR("APPS", "Cannot read app file %s", app.path.c_str());
+      const uint64_t size64 = file.fileSize64();
+      if (size64 == 0 || size64 > appruntime::kMaxAppFileBytes) {
+        LOG_ERR("APPS", "Invalid app %s: %s (%llu bytes)", app.path.c_str(),
+                size64 > appruntime::kMaxAppFileBytes ? appruntime::errorName(appruntime::AppError::TooLarge)
+                                                      : appruntime::errorName(appruntime::AppError::Truncated),
+                static_cast<unsigned long long>(size64));
+      } else {
+        appruntime::AppFileReader reader{&file, size64, &readFileAt};
+        if (appruntime::parseMetadataFromReader(reader, app.metadata, error)) {
+          app.validMetadata = true;
+          app.displayName = app.metadata.name;
+        } else {
+          LOG_ERR("APPS", "Invalid app %s: %s%s%s", app.path.c_str(), appruntime::errorName(error.error),
+                  error.detail[0] != '\0' ? " - " : "", error.detail);
+        }
+      }
     }
     out.push_back(std::move(app));
   }

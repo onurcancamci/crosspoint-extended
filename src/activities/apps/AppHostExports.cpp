@@ -5,7 +5,7 @@
 namespace appruntime {
 
 const HostSymbolTable& firmwareHostSymbols() {
-  static const HostSymbolTable table = {kHostExports, kHostExportCount, cp_host_abi_version};
+  static const HostSymbolTable table = {kHostExports, kHostExportCount, kHostExportAbiVersion};
   return table;
 }
 
