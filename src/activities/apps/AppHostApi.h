@@ -9,7 +9,7 @@ class MappedInputManager;
 
 namespace appruntime {
 
-void hostApiBegin(GfxRenderer& renderer, const char* appId);
+void hostApiBegin(GfxRenderer& renderer, const MappedInputManager& input, const char* appId);
 void hostApiEnd();
 
 // Foreground lifecycle driven by AppHostActivity/ActivityManager. Pausing parks

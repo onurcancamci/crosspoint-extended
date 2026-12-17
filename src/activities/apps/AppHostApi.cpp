@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "AppHostSupport.h"
 #include "activities/RenderLock.h"
 #include "fontIds.h"
 #ifndef SIMULATOR
@@ -36,7 +37,7 @@ namespace {
 
 constexpr uint32_t kAppRunMarkerMagic = 0x43504150u;  // "CPAP"
 constexpr size_t kMaxOpenFiles = 4;
-constexpr size_t kMaxAppAllocations = 32;
+constexpr size_t kMaxAppAllocations = 256;
 constexpr size_t kNameMax = 72;
 
 #ifdef SIMULATOR
@@ -48,7 +49,8 @@ RTC_NOINIT_ATTR uint32_t cpAppRunMarker;
 struct OpenFile {
   bool used = false;
   bool writing = false;
-  char name[kNameMax] = {};
+  char path[kMaxAppStoragePathBytes] = {};
+  char tmpPath[kMaxAppStorageTempPathBytes] = {};
   HalFile file;
 };
 
@@ -58,6 +60,7 @@ struct AppAllocation {
 
 struct HostContext {
   GfxRenderer* renderer = nullptr;
+  const MappedInputManager* input = nullptr;
   char appId[32] = {};
   char stateDir[96] = {};
   bool active = false;
@@ -83,9 +86,22 @@ bool validStateName(const char* name) {
   return true;
 }
 
-void statePath(char* out, size_t outSize, const char* name, const char* suffix) {
-  std::snprintf(out, outSize, "%s/%s%s", context.stateDir, name, suffix);
+bool storageEnsureDirectory(void* ctx, const char* path) {
+  (void)ctx;
+  return Storage.ensureDirectoryExists(path);
 }
+
+bool storageRemovePath(void* ctx, const char* path) {
+  (void)ctx;
+  return Storage.remove(path);
+}
+
+bool storageReplaceFile(void* ctx, const char* tmpPath, const char* path) {
+  (void)ctx;
+  return Storage.replaceFile(tmpPath, path);
+}
+
+StoragePathOps storagePathOps() { return {nullptr, &storageEnsureDirectory, &storageRemovePath, &storageReplaceFile}; }
 
 OpenFile* findFile(cp_file_t handle) {
   if (handle == 0 || handle > kMaxOpenFiles) return nullptr;
@@ -234,15 +250,15 @@ void freeData(void* ctx, uint8_t* dataPtr) {
   freeRaw(dataPtr);
 }
 
-void trackAllocation(void* pointer) {
-  if (pointer == nullptr) return;
+bool trackAllocation(void* pointer) {
+  if (pointer == nullptr) return true;
   for (auto& entry : context.allocations) {
     if (entry.pointer == nullptr) {
       entry.pointer = pointer;
-      return;
+      return true;
     }
   }
-  freeRaw(pointer);
+  return false;
 }
 
 constexpr uint32_t kStopGraceMs = 250;
@@ -259,6 +275,8 @@ std::atomic<uint32_t> gPressedLatch{0};
 std::atomic<uint32_t> gReleasedLatch{0};
 std::atomic<uint32_t> gHeldLatch{0};
 std::atomic<uint32_t> gTouchLatch{0};
+std::atomic<bool> gTouchHeldLatch{false};
+std::atomic<uint32_t> gSwipeLatch{0};
 
 [[noreturn]] void parkWorkerForever() {
   for (;;) {
@@ -309,6 +327,12 @@ uint32_t packTouch(const uint32_t flags, const int x, const int y) {
   return (flags & kTouchFlagsMask) | (cx << 3) | (cy << 14) | kTouchCoordsValid;
 }
 
+uint32_t packSwipe(const uint32_t direction, const int startX, const int startY) {
+  const uint32_t cx = static_cast<uint32_t>(startX) & kTouchCoordMask;
+  const uint32_t cy = static_cast<uint32_t>(startY) & kTouchCoordMask;
+  return (direction & 0x7u) | (cx << 3) | (cy << 14) | kTouchCoordsValid;
+}
+
 void mergeTouchLatch(const uint32_t flags, const bool coordsValid, const int x, const int y) {
   uint32_t current = gTouchLatch.load(std::memory_order_relaxed);
   for (;;) {
@@ -322,12 +346,38 @@ void mergeTouchLatch(const uint32_t flags, const bool coordsValid, const int x, 
   }
 }
 
+OpenFile* findFreeSlot(size_t& slotIndex) {
+  for (size_t i = 0; i < kMaxOpenFiles; ++i) {
+    if (!context.files[i].used) {
+      slotIndex = i;
+      return &context.files[i];
+    }
+  }
+  return nullptr;
+}
+
+cp_file_t openSlotFile(OpenFile* slot, const size_t slotIndex, const uint32_t mode) {
+  slot->writing = mode == CP_STORAGE_WRITE;
+  if (slot->writing) {
+    slot->file = Storage.open(slot->tmpPath, O_WRONLY | O_CREAT | O_TRUNC);
+  } else {
+    slot->file = Storage.open(slot->path, O_RDONLY);
+  }
+  if (!slot->file.isOpen()) {
+    *slot = {};
+    return CP_FILE_INVALID;
+  }
+  slot->used = true;
+  return static_cast<cp_file_t>(slotIndex + 1);
+}
+
 }  // namespace
 
-void hostApiBegin(GfxRenderer& renderer, const char* appId) {
+void hostApiBegin(GfxRenderer& renderer, const MappedInputManager& input, const char* appId) {
   hostApiEnd();
   context = {};
   context.renderer = &renderer;
+  context.input = &input;
   context.active = true;
   if (appId != nullptr) {
     std::snprintf(context.appId, sizeof(context.appId), "%s", appId);
@@ -342,16 +392,16 @@ void hostApiBegin(GfxRenderer& renderer, const char* appId) {
   gReleasedLatch.store(0, std::memory_order_release);
   gHeldLatch.store(0, std::memory_order_release);
   gTouchLatch.store(0, std::memory_order_release);
+  gTouchHeldLatch.store(false, std::memory_order_release);
+  gSwipeLatch.store(0, std::memory_order_release);
 }
 
 void hostApiEnd() {
   for (auto& entry : context.files) {
     if (!entry.used) continue;
     if (entry.writing) {
-      char tmpPath[160];
-      statePath(tmpPath, sizeof(tmpPath), entry.name, ".tmp");
       entry.file.close();
-      Storage.remove(tmpPath);
+      Storage.remove(entry.tmpPath);
     } else {
       entry.file.close();
     }
@@ -365,6 +415,7 @@ void hostApiEnd() {
   }
   context.active = false;
   context.renderer = nullptr;
+  context.input = nullptr;
   context.exitRequested = false;
   context.exitCode = 0;
 }
@@ -405,6 +456,7 @@ void hostApiCaptureInput(const MappedInputManager& input) {
   int x = 0;
   int y = 0;
   bool coordsValid = false;
+  bool held = false;
   if (input.wasScreenTapped(x, y)) {
     flags |= CP_TOUCH_TAPPED;
     coordsValid = true;
@@ -414,12 +466,39 @@ void hostApiCaptureInput(const MappedInputManager& input) {
     coordsValid = true;
   }
   if (input.isScreenTouchHeld(x, y)) {
+    held = true;
     coordsValid = true;
   }
   if (input.wasScreenTouchReleased()) {
     flags |= CP_TOUCH_RELEASED;
   }
   if (flags != 0 || coordsValid) mergeTouchLatch(flags, coordsValid, x, y);
+  if (held) gTouchHeldLatch.store(true, std::memory_order_release);
+
+  int swipeX = 0;
+  int swipeY = 0;
+  const auto swipe = input.wasSwipe(&swipeX, &swipeY);
+  uint32_t swipeDir = CP_SWIPE_NONE;
+  switch (swipe) {
+    case MappedInputManager::SwipeDir::Left:
+      swipeDir = CP_SWIPE_LEFT;
+      break;
+    case MappedInputManager::SwipeDir::Right:
+      swipeDir = CP_SWIPE_RIGHT;
+      break;
+    case MappedInputManager::SwipeDir::Up:
+      swipeDir = CP_SWIPE_UP;
+      break;
+    case MappedInputManager::SwipeDir::Down:
+      swipeDir = CP_SWIPE_DOWN;
+      break;
+    case MappedInputManager::SwipeDir::None:
+    default:
+      break;
+  }
+  if (swipeDir != CP_SWIPE_NONE) {
+    gSwipeLatch.store(packSwipe(swipeDir, swipeX, swipeY), std::memory_order_release);
+  }
 }
 
 void hostApiRequestExit(const int32_t code) {
@@ -524,6 +603,34 @@ void cp_display(const uint32_t refresh_mode) {
   resetHostWatchdog();
 }
 
+uint8_t* cp_framebuffer(void) {
+  if (context.renderer == nullptr || !hostGate()) return nullptr;
+  uint8_t* framebuffer = nullptr;
+  withRenderLock([&] { framebuffer = context.renderer->getFrameBuffer(); });
+  return framebuffer;
+}
+
+int cp_framebuffer_width(void) {
+  if (context.renderer == nullptr || !hostGate()) return 0;
+  int width = 0;
+  withRenderLock([&] { width = context.renderer->getDisplayWidth(); });
+  return width;
+}
+
+int cp_framebuffer_height(void) {
+  if (context.renderer == nullptr || !hostGate()) return 0;
+  int height = 0;
+  withRenderLock([&] { height = context.renderer->getDisplayHeight(); });
+  return height;
+}
+
+int cp_framebuffer_stride(void) {
+  if (context.renderer == nullptr || !hostGate()) return 0;
+  int stride = 0;
+  withRenderLock([&] { stride = context.renderer->getDisplayWidthBytes(); });
+  return stride;
+}
+
 void cp_input_poll(cp_input_snapshot_t* snapshot) {
   if (snapshot == nullptr) return;
   cp_input_snapshot_t result{};
@@ -538,13 +645,23 @@ void cp_input_poll(cp_input_snapshot_t* snapshot) {
       result.touch_x = static_cast<int32_t>((touch >> 3) & kTouchCoordMask);
       result.touch_y = static_cast<int32_t>((touch >> 14) & kTouchCoordMask);
     }
+    result.touch_held = gTouchHeldLatch.exchange(false, std::memory_order_acq_rel) ? 1u : 0u;
+    const uint32_t swipe = gSwipeLatch.exchange(0, std::memory_order_acq_rel);
+    if ((swipe & kTouchCoordsValid) != 0) {
+      result.swipe_dir = swipe & 0x7u;
+      result.swipe_start_x = static_cast<int32_t>((swipe >> 3) & kTouchCoordMask);
+      result.swipe_start_y = static_cast<int32_t>((swipe >> 14) & kTouchCoordMask);
+    }
   }
-  const uint32_t copySize = snapshot->struct_size < result.struct_size ? snapshot->struct_size : result.struct_size;
-  if (copySize >= sizeof(uint32_t)) {
-    std::memcpy(snapshot, &result, copySize);
-    snapshot->struct_size = copySize;
-  }
+  copyInputSnapshot(result, snapshot);
   resetHostWatchdog();
+}
+
+void cp_input_swallow_touch(void) {
+  if (!context.active || !hostGate()) return;
+  if (context.input != nullptr) context.input->swallowCurrentTouch();
+  gTouchLatch.store(0, std::memory_order_release);
+  gTouchHeldLatch.store(false, std::memory_order_release);
 }
 
 void cp_delay_ms(const uint32_t milliseconds) {
@@ -574,38 +691,27 @@ int cp_exit_requested(void) { return appruntime::hostApiExitRequested() ? 1 : 0;
 cp_file_t cp_storage_open(const char* name, const uint32_t mode) {
   if (!hostGate() || !context.active || !appruntime::validStateName(name)) return CP_FILE_INVALID;
   if (mode != CP_STORAGE_READ && mode != CP_STORAGE_WRITE) return CP_FILE_INVALID;
-  OpenFile* slot = nullptr;
   size_t slotIndex = 0;
-  for (size_t i = 0; i < kMaxOpenFiles; ++i) {
-    if (!context.files[i].used) {
-      slot = &context.files[i];
-      slotIndex = i;
-      break;
-    }
-  }
+  OpenFile* slot = appruntime::findFreeSlot(slotIndex);
   if (slot == nullptr) return CP_FILE_INVALID;
 
-  char finalPath[160];
-  appruntime::statePath(finalPath, sizeof(finalPath), name, "");
   *slot = {};
-  std::snprintf(slot->name, sizeof(slot->name), "%s", name);
-  slot->writing = mode == CP_STORAGE_WRITE;
-  if (slot->writing) {
-    Storage.ensureDirectoryExists("/.crosspoint");
-    Storage.ensureDirectoryExists("/.crosspoint/apps");
-    Storage.ensureDirectoryExists(context.stateDir);
-    char tmpPath[170];
-    appruntime::statePath(tmpPath, sizeof(tmpPath), name, ".tmp");
-    slot->file = Storage.open(tmpPath, O_WRONLY | O_CREAT | O_TRUNC);
-  } else {
-    slot->file = Storage.open(finalPath, O_RDONLY);
-  }
-  if (!slot->file.isOpen()) {
+  const int pathLength = std::snprintf(slot->path, sizeof(slot->path), "%s/%s", context.stateDir, name);
+  if (pathLength <= 0 || static_cast<size_t>(pathLength) >= sizeof(slot->path)) {
     *slot = {};
     return CP_FILE_INVALID;
   }
-  slot->used = true;
-  return static_cast<cp_file_t>(slotIndex + 1);
+  const int tmpLength = std::snprintf(slot->tmpPath, sizeof(slot->tmpPath), "%s.tmp", slot->path);
+  if (tmpLength <= 0 || static_cast<size_t>(tmpLength) >= sizeof(slot->tmpPath)) {
+    *slot = {};
+    return CP_FILE_INVALID;
+  }
+  if (mode == CP_STORAGE_WRITE) {
+    Storage.ensureDirectoryExists("/.crosspoint");
+    Storage.ensureDirectoryExists("/.crosspoint/apps");
+    Storage.ensureDirectoryExists(context.stateDir);
+  }
+  return appruntime::openSlotFile(slot, slotIndex, mode);
 }
 
 int32_t cp_storage_read(const cp_file_t handle, void* buffer, const uint32_t length) {
@@ -644,15 +750,9 @@ void cp_storage_close(const cp_file_t handle) {
   OpenFile* entry = appruntime::findFile(handle);
   if (entry == nullptr) return;
   if (entry->writing) {
-    char tmpPath[170];
-    char finalPath[160];
-    appruntime::statePath(tmpPath, sizeof(tmpPath), entry->name, ".tmp");
-    appruntime::statePath(finalPath, sizeof(finalPath), entry->name, "");
     entry->file.flush();
     entry->file.close();
-    if (!Storage.replaceFile(tmpPath, finalPath)) {
-      Storage.remove(tmpPath);
-    }
+    appruntime::commitStorageWrite(appruntime::storagePathOps(), entry->tmpPath, entry->path);
   } else {
     entry->file.close();
   }
@@ -661,12 +761,46 @@ void cp_storage_close(const cp_file_t handle) {
 
 int cp_storage_delete(const char* name) {
   if (!hostGate() || !context.active || !appruntime::validStateName(name)) return 0;
-  char finalPath[160];
-  char tmpPath[170];
-  appruntime::statePath(finalPath, sizeof(finalPath), name, "");
-  appruntime::statePath(tmpPath, sizeof(tmpPath), name, ".tmp");
-  Storage.remove(tmpPath);
-  return Storage.remove(finalPath) ? 1 : 0;
+  char path[kMaxAppStorageTempPathBytes];
+  const int tmpLength = std::snprintf(path, sizeof(path), "%s/%s.tmp", context.stateDir, name);
+  if (tmpLength <= 0 || static_cast<size_t>(tmpLength) >= sizeof(path)) return 0;
+  Storage.remove(path);
+  const int finalLength = std::snprintf(path, sizeof(path), "%s/%s", context.stateDir, name);
+  if (finalLength <= 0 || static_cast<size_t>(finalLength) >= sizeof(path)) return 0;
+  return Storage.remove(path) ? 1 : 0;
+}
+
+cp_file_t cp_storage_open_path(const char* path, const uint32_t mode) {
+  if (!hostGate() || !context.active || !appruntime::validAbsoluteStoragePath(path)) return CP_FILE_INVALID;
+  if (mode != CP_STORAGE_READ && mode != CP_STORAGE_WRITE) return CP_FILE_INVALID;
+  size_t slotIndex = 0;
+  OpenFile* slot = appruntime::findFreeSlot(slotIndex);
+  if (slot == nullptr) return CP_FILE_INVALID;
+
+  *slot = {};
+  const int pathLength = std::snprintf(slot->path, sizeof(slot->path), "%s", path);
+  if (pathLength <= 0 || static_cast<size_t>(pathLength) >= sizeof(slot->path)) {
+    *slot = {};
+    return CP_FILE_INVALID;
+  }
+  if (mode == CP_STORAGE_WRITE) {
+    if (!appruntime::prepareStorageWritePath(appruntime::storagePathOps(), slot->path, slot->tmpPath,
+                                             sizeof(slot->tmpPath))) {
+      *slot = {};
+      return CP_FILE_INVALID;
+    }
+  }
+  return appruntime::openSlotFile(slot, slotIndex, mode);
+}
+
+int cp_storage_delete_path(const char* path) {
+  if (!hostGate() || !context.active) return 0;
+  return appruntime::deleteStoragePath(appruntime::storagePathOps(), path) ? 1 : 0;
+}
+
+int cp_storage_mkdir(const char* path) {
+  if (!hostGate() || !context.active) return 0;
+  return appruntime::mkdirStoragePath(appruntime::storagePathOps(), path) ? 1 : 0;
 }
 
 void* cp_malloc_psram(const uint32_t bytes) {
@@ -676,7 +810,10 @@ void* cp_malloc_psram(const uint32_t bytes) {
 #else
   void* pointer = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 #endif
-  appruntime::trackAllocation(pointer);
+  if (!appruntime::trackAllocation(pointer)) {
+    appruntime::freeRaw(pointer);
+    return nullptr;
+  }
   return pointer;
 }
 
@@ -687,7 +824,10 @@ void* cp_malloc_internal(const uint32_t bytes) {
 #else
   void* pointer = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 #endif
-  appruntime::trackAllocation(pointer);
+  if (!appruntime::trackAllocation(pointer)) {
+    appruntime::freeRaw(pointer);
+    return nullptr;
+  }
   return pointer;
 }
 

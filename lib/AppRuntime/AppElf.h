@@ -5,9 +5,10 @@
 
 namespace appruntime {
 
-constexpr uint32_t kHostAbiVersion = 1;
-constexpr uint32_t kMaxAppFileBytes = 512U * 1024U;
+constexpr uint32_t kHostAbiVersion = 2;
+constexpr uint32_t kMaxAppFileBytes = 4U * 1024U * 1024U;
 constexpr uint16_t kMaxElfSections = 128;
+constexpr uint32_t kMaxInitArrayRanges = 8;
 
 struct AppMetadata {
   char id[32] = {};
@@ -63,6 +64,11 @@ struct AppMemory {
   void (*freeData)(void* ctx, uint8_t* dataPtr) = nullptr;
 };
 
+struct InitArrayRange {
+  uint8_t* entries = nullptr;
+  uint32_t count = 0;
+};
+
 struct LoadedApp {
   uint8_t* execWritePtr = nullptr;
   uint8_t* dataPtr = nullptr;
@@ -71,11 +77,32 @@ struct LoadedApp {
   uint32_t codeSize = 0;
   uint32_t dataSize = 0;
   uint32_t entryAddress = 0;
+  InitArrayRange initArrays[kMaxInitArrayRanges]{};
+  uint32_t initArrayRangeCount = 0;
   AppMetadata metadata{};
 };
 
 // Reads and validates only the ELF metadata. `data` holds the whole app file.
 bool parseMetadata(const uint8_t* data, size_t size, AppMetadata& out, AppErrorInfo& error);
+
+// Bounded random-access reader used by the scanner so listing large apps does
+// not load the whole file. readAt must fill exactly `length` bytes from
+// `offset` (already range-checked against size) and return false on I/O error.
+struct AppFileReader {
+  void* ctx = nullptr;
+  uint64_t size = 0;
+  bool (*readAt)(void* ctx, uint32_t offset, void* buffer, uint32_t length) = nullptr;
+};
+
+// Reads and validates only the ELF header, section table, section-name table
+// and .crosspoint_app metadata through reader with bounded reads.
+bool parseMetadataFromReader(const AppFileReader& reader, AppMetadata& out, AppErrorInfo& error);
+
+// Invoked for each non-null .init_array entry after relocation, in section and
+// table order. The firmware callback calls the constructor at entryAddress;
+// host tests use it to verify discovery/order without executing Xtensa code.
+using InitArrayInvoke = void (*)(void* ctx, uint32_t entryAddress);
+void runInitArray(const LoadedApp& app, InitArrayInvoke invoke, void* ctx);
 
 // Validates the ELF, loads SHF_ALLOC sections into executable/data memory,
 // resolves undefined symbols from `hosts`, applies Xtensa RELA relocations and

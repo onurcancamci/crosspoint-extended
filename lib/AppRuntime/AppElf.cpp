@@ -23,6 +23,7 @@ constexpr uint32_t kShtStrtab = 3;
 constexpr uint32_t kShtRela = 4;
 constexpr uint32_t kShtNobits = 8;
 constexpr uint32_t kShtRel = 9;
+constexpr uint32_t kShtInitArray = 14;
 
 constexpr uint32_t kShfWrite = 0x1;
 constexpr uint32_t kShfAlloc = 0x2;
@@ -121,7 +122,7 @@ void setErrorNumber(AppErrorInfo& error, AppError kind, const char* prefix, uint
   std::snprintf(error.detail, sizeof(error.detail), "%s%u", prefix, static_cast<unsigned>(value));
 }
 
-bool readHeader(const uint8_t* data, size_t size, ElfHeader& out, AppErrorInfo& error) {
+bool parseHeaderBytes(const uint8_t* data, const uint64_t size, ElfHeader& out, AppErrorInfo& error) {
   if (size > kMaxAppFileBytes) {
     setError(error, AppError::TooLarge);
     return false;
@@ -158,7 +159,7 @@ bool readHeader(const uint8_t* data, size_t size, ElfHeader& out, AppErrorInfo& 
     return false;
   }
   const uint32_t tableSize = static_cast<uint32_t>(out.shnum) * kShdrSize;
-  if (out.shoff == 0 || !inRange(out.shoff, tableSize, size)) {
+  if (out.shoff == 0 || !inRange(out.shoff, tableSize, static_cast<size_t>(size))) {
     setError(error, AppError::InvalidSectionTable);
     return false;
   }
@@ -169,8 +170,11 @@ bool readHeader(const uint8_t* data, size_t size, ElfHeader& out, AppErrorInfo& 
   return true;
 }
 
-SectionHeader readSection(const uint8_t* data, const ElfHeader& header, uint16_t index) {
-  const uint8_t* p = data + header.shoff + static_cast<uint32_t>(index) * kShdrSize;
+bool readHeader(const uint8_t* data, size_t size, ElfHeader& out, AppErrorInfo& error) {
+  return parseHeaderBytes(data, size, out, error);
+}
+
+SectionHeader parseSectionBytes(const uint8_t* p) {
   SectionHeader sh{};
   sh.name = rd32(p);
   sh.type = rd32(p + 4);
@@ -183,6 +187,66 @@ SectionHeader readSection(const uint8_t* data, const ElfHeader& header, uint16_t
   sh.addralign = rd32(p + 32);
   sh.entsize = rd32(p + 36);
   return sh;
+}
+
+SectionHeader readSection(const uint8_t* data, const ElfHeader& header, uint16_t index) {
+  const uint8_t* p = data + header.shoff + static_cast<uint32_t>(index) * kShdrSize;
+  return parseSectionBytes(p);
+}
+
+bool readerInRange(const AppFileReader& reader, const uint32_t offset, const uint32_t length) {
+  return static_cast<uint64_t>(offset) + length <= reader.size;
+}
+
+bool readerRead(const AppFileReader& reader, const uint32_t offset, void* dst, const uint32_t length) {
+  if (reader.readAt == nullptr || !readerInRange(reader, offset, length)) return false;
+  if (length == 0) return true;
+  return reader.readAt(reader.ctx, offset, dst, length);
+}
+
+bool readSectionReader(const AppFileReader& reader, const ElfHeader& header, const uint16_t index, SectionHeader& out,
+                       AppErrorInfo& error) {
+  if (index >= header.shnum) {
+    setError(error, AppError::InvalidSectionTable, "section index out of range");
+    return false;
+  }
+  uint8_t bytes[kShdrSize];
+  const uint32_t offset = header.shoff + static_cast<uint32_t>(index) * kShdrSize;
+  if (!readerRead(reader, offset, bytes, sizeof(bytes))) {
+    setError(error, AppError::Truncated, "cannot read section header");
+    return false;
+  }
+  out = parseSectionBytes(bytes);
+  return true;
+}
+
+bool readSectionNameReader(const AppFileReader& reader, const SectionHeader& shstr, const SectionHeader& section,
+                           char* out, const size_t outSize, AppErrorInfo& error) {
+  if (shstr.type != kShtStrtab || !readerInRange(reader, shstr.offset, shstr.size)) {
+    setError(error, AppError::InvalidSectionTable, "bad section name table");
+    return false;
+  }
+  if (section.name >= shstr.size) {
+    setError(error, AppError::InvalidSectionTable, "section name out of range");
+    return false;
+  }
+  const uint32_t remaining = shstr.size - section.name;
+  const uint32_t toRead = remaining < outSize - 1 ? remaining : static_cast<uint32_t>(outSize - 1);
+  if (!readerRead(reader, shstr.offset + section.name, out, toRead)) {
+    setError(error, AppError::Truncated, "cannot read section name");
+    return false;
+  }
+  if (std::memchr(out, '\0', toRead) == nullptr) {
+    if (remaining > toRead) {
+      // Long section names cannot be .crosspoint_app; mark as non-matching.
+      out[0] = '\1';
+      out[1] = '\0';
+      return true;
+    }
+    setError(error, AppError::InvalidSectionTable, "unterminated section name");
+    return false;
+  }
+  return true;
 }
 
 Symbol readSymbol(const uint8_t* p) {
@@ -235,7 +299,7 @@ bool validateSections(const uint8_t* data, size_t size, const ElfHeader& header,
       return false;
     }
     if ((sh.flags & kShfAlloc) != 0) {
-      if (sh.type != kShtProgbits && sh.type != kShtNobits) {
+      if (sh.type != kShtProgbits && sh.type != kShtNobits && sh.type != kShtInitArray) {
         setError(error, AppError::UnsupportedElf, "unsupported allocated section type");
         return false;
       }
@@ -252,32 +316,11 @@ bool validateSections(const uint8_t* data, size_t size, const ElfHeader& header,
   return true;
 }
 
-bool parseMetadataInternal(const uint8_t* data, size_t size, const ElfHeader& header, AppMetadata& out,
-                           AppErrorInfo& error) {
-  const SectionHeader shstr = readSection(data, header, header.shstrndx);
-  bool found = false;
-  SectionHeader metaSection{};
-  for (uint16_t i = 0; i < header.shnum; ++i) {
-    const SectionHeader sh = readSection(data, header, i);
-    if (sh.type == kShtNull) continue;
-    const char* name = nullptr;
-    if (!sectionName(data, size, shstr, sh, name, error)) return false;
-    if (std::strcmp(name, ".crosspoint_app") == 0) {
-      metaSection = sh;
-      found = true;
-      break;
-    }
-  }
-  if (!found) {
-    setError(error, AppError::MissingMetadata, "missing .crosspoint_app");
+bool parseMetadataBytes(const uint8_t* meta, AppMetadata& out, AppErrorInfo& error) {
+  if (meta == nullptr) {
+    setError(error, AppError::InvalidMetadata, "missing metadata");
     return false;
   }
-  if (metaSection.type != kShtProgbits || (metaSection.flags & kShfAlloc) == 0 || metaSection.size < kMetaWireSize ||
-      !inRange(metaSection.offset, metaSection.size, size)) {
-    setError(error, AppError::InvalidMetadata, "invalid .crosspoint_app section");
-    return false;
-  }
-  const uint8_t* meta = data + metaSection.offset;
   if (rd32(meta) != kMetaMagic) {
     setError(error, AppError::InvalidMetadata, "bad metadata magic");
     return false;
@@ -315,6 +358,35 @@ bool parseMetadataInternal(const uint8_t* data, size_t size, const ElfHeader& he
   }
   out = parsed;
   return true;
+}
+
+bool parseMetadataInternal(const uint8_t* data, size_t size, const ElfHeader& header, AppMetadata& out,
+                           AppErrorInfo& error) {
+  const SectionHeader shstr = readSection(data, header, header.shstrndx);
+  bool found = false;
+  SectionHeader metaSection{};
+  for (uint16_t i = 0; i < header.shnum; ++i) {
+    const SectionHeader sh = readSection(data, header, i);
+    if (sh.type == kShtNull) continue;
+    const char* name = nullptr;
+    if (!sectionName(data, size, shstr, sh, name, error)) return false;
+    if (std::strcmp(name, ".crosspoint_app") == 0) {
+      metaSection = sh;
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    setError(error, AppError::MissingMetadata, "missing .crosspoint_app");
+    return false;
+  }
+  if (metaSection.type != kShtProgbits || (metaSection.flags & kShfAlloc) == 0 || metaSection.size < kMetaWireSize ||
+      !inRange(metaSection.offset, metaSection.size, size)) {
+    setError(error, AppError::InvalidMetadata, "invalid .crosspoint_app section");
+    return false;
+  }
+  const uint8_t* meta = data + metaSection.offset;
+  return parseMetadataBytes(meta, out, error);
 }
 
 bool lookupHost(const HostSymbolTable& hosts, const char* name, uint32_t& address, AppErrorInfo& error) {
@@ -622,6 +694,37 @@ bool applyRelocations(const uint8_t* data, size_t size, const ElfHeader& header,
   return true;
 }
 
+bool findInitArrays(const uint8_t* data, size_t size, const ElfHeader& header, LoadedApp& app, AppErrorInfo& error) {
+  const SectionHeader shstr = readSection(data, header, header.shstrndx);
+  for (uint16_t i = 0; i < header.shnum; ++i) {
+    const SectionHeader sh = readSection(data, header, i);
+    if (sh.type == kShtNull || (sh.flags & kShfAlloc) == 0) continue;
+    const char* name = nullptr;
+    if (!sectionName(data, size, shstr, sh, name, error)) return false;
+    const bool isInitArray = std::strcmp(name, ".init_array") == 0 || std::strncmp(name, ".init_array.", 12) == 0;
+    if (!isInitArray) continue;
+    if (sh.type != kShtProgbits && sh.type != kShtInitArray) {
+      setError(error, AppError::InvalidSectionTable, "invalid .init_array section type");
+      return false;
+    }
+    if ((sh.size % 4) != 0 || (sh.entsize != 0 && sh.entsize != 4)) {
+      setError(error, AppError::InvalidSectionTable, "invalid .init_array section size");
+      return false;
+    }
+    if (sh.size == 0) continue;
+    if (app.initArrayRangeCount >= kMaxInitArrayRanges) {
+      setError(error, AppError::InvalidSectionTable, "too many .init_array sections");
+      return false;
+    }
+    Placement placement{};
+    if (!sectionPlacement(data, header, i, app, placement, error)) return false;
+    InitArrayRange& range = app.initArrays[app.initArrayRangeCount++];
+    range.entries = placement.writePtr;
+    range.count = sh.size / 4;
+  }
+  return true;
+}
+
 bool findEntry(const uint8_t* data, size_t size, const ElfHeader& header, const LoadedApp& app, uint32_t& entry,
                AppErrorInfo& error) {
   for (uint16_t sectionIndex = 0; sectionIndex < header.shnum; ++sectionIndex) {
@@ -731,6 +834,103 @@ bool parseMetadata(const uint8_t* data, size_t size, AppMetadata& out, AppErrorI
   return parseMetadataInternal(data, size, header, out, error);
 }
 
+bool validateSectionsFromReader(const AppFileReader& reader, const ElfHeader& header, AppErrorInfo& error) {
+  SectionHeader shstr{};
+  if (!readSectionReader(reader, header, header.shstrndx, shstr, error)) return false;
+  if (shstr.type != kShtStrtab || !readerInRange(reader, shstr.offset, shstr.size)) {
+    setError(error, AppError::InvalidSectionTable, "bad section name table");
+    return false;
+  }
+  for (uint16_t i = 0; i < header.shnum; ++i) {
+    SectionHeader sh{};
+    if (!readSectionReader(reader, header, i, sh, error)) return false;
+    if (sh.type == kShtNull) continue;
+    if (sh.type != kShtNobits && !readerInRange(reader, sh.offset, sh.size)) {
+      setError(error, AppError::InvalidSectionTable, "section out of file bounds");
+      return false;
+    }
+    if (sh.size > kMaxAppFileBytes) {
+      setError(error, AppError::TooLarge);
+      return false;
+    }
+    if ((sh.flags & kShfAlloc) != 0) {
+      if (sh.type != kShtProgbits && sh.type != kShtNobits && sh.type != kShtInitArray) {
+        setError(error, AppError::UnsupportedElf, "unsupported allocated section type");
+        return false;
+      }
+      if (sh.addralign != 0 && (sh.addralign & (sh.addralign - 1)) != 0) {
+        setError(error, AppError::InvalidSectionTable, "non-power-of-two section alignment");
+        return false;
+      }
+      if (sh.addralign > 4096) {
+        setError(error, AppError::InvalidSectionTable, "excessive section alignment");
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool parseMetadataFromReaderInternal(const AppFileReader& reader, const ElfHeader& header, AppMetadata& out,
+                                     AppErrorInfo& error) {
+  SectionHeader shstr{};
+  if (!readSectionReader(reader, header, header.shstrndx, shstr, error)) return false;
+  bool found = false;
+  SectionHeader metaSection{};
+  for (uint16_t i = 0; i < header.shnum; ++i) {
+    SectionHeader sh{};
+    if (!readSectionReader(reader, header, i, sh, error)) return false;
+    if (sh.type == kShtNull) continue;
+    char name[64];
+    if (!readSectionNameReader(reader, shstr, sh, name, sizeof(name), error)) return false;
+    if (std::strcmp(name, ".crosspoint_app") == 0) {
+      metaSection = sh;
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    setError(error, AppError::MissingMetadata, "missing .crosspoint_app");
+    return false;
+  }
+  if (metaSection.type != kShtProgbits || (metaSection.flags & kShfAlloc) == 0 || metaSection.size < kMetaWireSize ||
+      !readerInRange(reader, metaSection.offset, metaSection.size)) {
+    setError(error, AppError::InvalidMetadata, "invalid .crosspoint_app section");
+    return false;
+  }
+  uint8_t metaBytes[kMetaWireSize];
+  if (!readerRead(reader, metaSection.offset, metaBytes, sizeof(metaBytes))) {
+    setError(error, AppError::Truncated, "cannot read .crosspoint_app section");
+    return false;
+  }
+  return parseMetadataBytes(metaBytes, out, error);
+}
+
+bool parseMetadataFromReader(const AppFileReader& reader, AppMetadata& out, AppErrorInfo& error) {
+  error = {};
+  if (reader.readAt == nullptr) {
+    setError(error, AppError::InvalidElf, "missing file reader");
+    return false;
+  }
+  if (reader.size > kMaxAppFileBytes) {
+    setError(error, AppError::TooLarge);
+    return false;
+  }
+  if (reader.size < kEhdrSize) {
+    setError(error, AppError::Truncated);
+    return false;
+  }
+  uint8_t headerBytes[kEhdrSize];
+  if (!readerRead(reader, 0, headerBytes, sizeof(headerBytes))) {
+    setError(error, AppError::Truncated, "cannot read ELF header");
+    return false;
+  }
+  ElfHeader header{};
+  if (!parseHeaderBytes(headerBytes, reader.size, header, error)) return false;
+  if (!validateSectionsFromReader(reader, header, error)) return false;
+  return parseMetadataFromReaderInternal(reader, header, out, error);
+}
+
 bool loadApp(const uint8_t* data, size_t size, const HostSymbolTable& hosts, const AppMemory& memory, LoadedApp& out,
              AppErrorInfo& error) {
   error = {};
@@ -792,7 +992,7 @@ bool loadApp(const uint8_t* data, size_t size, const HostSymbolTable& hosts, con
     if (placement.sh.size == 0) continue;
     if (placement.sh.type == kShtNobits) {
       std::memset(placement.writePtr, 0, placement.sh.size);
-    } else if (placement.sh.type == kShtProgbits) {
+    } else if (placement.sh.type == kShtProgbits || placement.sh.type == kShtInitArray) {
       std::memcpy(placement.writePtr, data + placement.sh.offset, placement.sh.size);
     } else {
       setError(error, AppError::UnsupportedElf, "unsupported allocated section type");
@@ -805,12 +1005,28 @@ bool loadApp(const uint8_t* data, size_t size, const HostSymbolTable& hosts, con
     unloadApp(out, memory);
     return false;
   }
+  if (!findInitArrays(data, size, header, out, error)) {
+    unloadApp(out, memory);
+    return false;
+  }
   if (!findEntry(data, size, header, out, out.entryAddress, error)) {
     unloadApp(out, memory);
     return false;
   }
   out.metadata = metadata;
   return true;
+}
+
+void runInitArray(const LoadedApp& app, InitArrayInvoke invoke, void* ctx) {
+  if (invoke == nullptr) return;
+  for (uint32_t rangeIndex = 0; rangeIndex < app.initArrayRangeCount; ++rangeIndex) {
+    const InitArrayRange& range = app.initArrays[rangeIndex];
+    if (range.entries == nullptr) continue;
+    for (uint32_t i = 0; i < range.count; ++i) {
+      const uint32_t entry = rd32(range.entries + i * 4);
+      if (entry != 0) invoke(ctx, entry);
+    }
+  }
 }
 
 void unloadApp(LoadedApp& app, const AppMemory& memory) {

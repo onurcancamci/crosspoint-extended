@@ -29,6 +29,7 @@ constexpr uint32_t kShtSymtab = 2;
 constexpr uint32_t kShtStrtab = 3;
 constexpr uint32_t kShtRela = 4;
 constexpr uint32_t kShtNobits = 8;
+constexpr uint32_t kShtInitArray = 14;
 
 void put16(std::vector<uint8_t>& out, size_t off, uint16_t value) {
   out[off] = static_cast<uint8_t>(value);
@@ -80,7 +81,7 @@ struct ElfFixture {
   uint32_t entryOffset = 0;
 };
 
-ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) {
+ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1, bool withInitArray = false) {
   ElfFixture fixture;
 
   // .text: entry, l32r, call8, retw + literal pool at offsets 16/20/24.
@@ -118,6 +119,7 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
   const uint32_t nameHost = addString("host_fn");
   const uint32_t nameNear = addString("host_near");
   const uint32_t nameAbi = addString("cp_host_abi_version");
+  const uint32_t nameInitFn = addString("init_fn");
 
   struct Sym {
     uint32_t name;
@@ -138,6 +140,7 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
   syms.push_back({nameHost, 0, 0, 0x10, 0, 0});    // 7 host_fn
   syms.push_back({nameNear, 0, 0, 0x10, 0, 0});    // 8 host_near
   syms.push_back({nameAbi, 0, 4, 0x11, 0, 0});     // 9 cp_host_abi_version
+  syms.push_back({nameInitFn, 4, 0, 0x12, 0, 1});  // 10 init_fn in .text
 
   std::vector<uint8_t> symtab(syms.size() * 16, 0);
   for (size_t i = 0; i < syms.size(); ++i) {
@@ -175,17 +178,35 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
     put32(relaBytes, i * 12 + 8, static_cast<uint32_t>(relas[i].addend));
   }
 
-  std::vector<SectionSpec> sections(10);
-  sections[0] = SectionSpec{};  // null
-  sections[1] = {".text", kShtProgbits, kShfAlloc | kShfExec, text, 0, 4};
-  sections[2] = {".rela.text", kShtRela, 0, relaBytes, 0, 4, 3, 1, 12};
-  sections[3] = {".symtab", kShtSymtab, 0, symtab, 0, 4, 4, 1, 16};
-  sections[4] = {".strtab", kShtStrtab, 0, strtab, 0, 1};
-  sections[5] = {".rodata", kShtProgbits, kShfAlloc, rodata, 0, 1};
-  sections[6] = {".crosspoint_app", kShtProgbits, kShfAlloc, makeMetadata("test", "Test App", 3, requiredAbi), 0, 4};
-  sections[7] = {".data", kShtProgbits, kShfAlloc | kShfWrite, data, 0, 4};
-  sections[8] = {".bss", kShtNobits, kShfAlloc | kShfWrite, {}, 16, 4};
-  sections[9] = {".shstrtab", kShtStrtab, 0, {}, 0, 1};
+  std::vector<SectionSpec> sections;
+  sections.push_back(SectionSpec{});                                              // 0 null
+  sections.push_back({".text", kShtProgbits, kShfAlloc | kShfExec, text, 0, 4});  // 1
+  sections.push_back({".rela.text", kShtRela, 0, relaBytes, 0, 4, 3, 1, 12});     // 2
+  sections.push_back({".symtab", kShtSymtab, 0, symtab, 0, 4, 4, 1, 16});         // 3
+  sections.push_back({".strtab", kShtStrtab, 0, strtab, 0, 1});                   // 4
+  sections.push_back({".rodata", kShtProgbits, kShfAlloc, rodata, 0, 1});         // 5
+  sections.push_back(
+      {".crosspoint_app", kShtProgbits, kShfAlloc, makeMetadata("test", "Test App", 3, requiredAbi), 0, 4});  // 6
+  sections.push_back({".data", kShtProgbits, kShfAlloc | kShfWrite, data, 0, 4});                             // 7
+  sections.push_back({".bss", kShtNobits, kShfAlloc | kShfWrite, {}, 16, 4});                                 // 8
+  if (withInitArray) {
+    std::vector<uint8_t> initData(8, 0);
+    std::vector<Rela> initRelas = {
+        {0, (10u << 8) | 1u, 0},
+        {4, (6u << 8) | 1u, 0},
+    };
+    std::vector<uint8_t> initRelaBytes(initRelas.size() * 12, 0);
+    for (size_t i = 0; i < initRelas.size(); ++i) {
+      put32(initRelaBytes, i * 12 + 0, initRelas[i].offset);
+      put32(initRelaBytes, i * 12 + 4, initRelas[i].info);
+      put32(initRelaBytes, i * 12 + 8, static_cast<uint32_t>(initRelas[i].addend));
+    }
+    const uint32_t initArrayIndex = static_cast<uint32_t>(sections.size());
+    sections.push_back({".init_array", kShtInitArray, kShfAlloc | kShfWrite, initData, 0, 4, 0, 0, 4});
+    sections.push_back({".rela.init_array", kShtRela, 0, initRelaBytes, 0, 4, 3, initArrayIndex, 12});
+  }
+  const uint16_t shstrIndex = static_cast<uint16_t>(sections.size());
+  sections.push_back({".shstrtab", kShtStrtab, 0, {}, 0, 1});
 
   std::vector<uint8_t> shstrtab(1, 0);
   std::vector<uint32_t> nameOffsets;
@@ -199,7 +220,7 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
     shstrtab.push_back(0);
     nameOffsets.push_back(offset);
   }
-  sections[9].data = shstrtab;
+  sections[shstrIndex].data = shstrtab;
 
   std::vector<uint8_t> out(52, 0);
   out[0] = 0x7f;
@@ -215,7 +236,7 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
   put16(out, 40, 52);
   put16(out, 46, 40);
   put16(out, 48, static_cast<uint16_t>(sections.size()));
-  put16(out, 50, 9);
+  put16(out, 50, shstrIndex);
 
   std::vector<uint32_t> offsets(sections.size(), 0);
   for (size_t i = 1; i < sections.size(); ++i) {
@@ -230,17 +251,17 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1) 
   out.resize(out.size() + sections.size() * 40, 0);
   for (size_t i = 0; i < sections.size(); ++i) {
     const size_t off = shoff + i * 40;
-    const auto& s = sections[i];
+    const auto& sh = sections[i];
     put32(out, off + 0, nameOffsets[i]);
-    put32(out, off + 4, s.type);
-    put32(out, off + 8, s.flags);
+    put32(out, off + 4, sh.type);
+    put32(out, off + 8, sh.flags);
     put32(out, off + 12, 0);
     put32(out, off + 16, offsets[i]);
-    put32(out, off + 20, s.type == kShtNobits ? s.nobitsSize : static_cast<uint32_t>(s.data.size()));
-    put32(out, off + 24, s.link);
-    put32(out, off + 28, s.info);
-    put32(out, off + 32, s.alignment);
-    put32(out, off + 36, s.entsize);
+    put32(out, off + 20, sh.type == kShtNobits ? sh.nobitsSize : static_cast<uint32_t>(sh.data.size()));
+    put32(out, off + 24, sh.link);
+    put32(out, off + 28, sh.info);
+    put32(out, off + 32, sh.alignment);
+    put32(out, off + 36, sh.entsize);
   }
   fixture.bytes = std::move(out);
   return fixture;
@@ -423,6 +444,114 @@ TEST(AppRuntime, RejectsUnknownRelocation) {
   EXPECT_EQ(error.error, AppError::UnsupportedRelocation);
 }
 
+TEST(AppRuntime, LoadsAbi1AppOnAbi2Host) {
+  const auto fixture = makeFixture(false, 1);
+  AllocState state;
+  const auto memory = makeMemory(state);
+  const auto hosts = makeHosts(0x42001234, 0x40379000, 0x50000100, 2);
+  LoadedApp app{};
+  AppErrorInfo error{};
+  ASSERT_TRUE(appruntime::loadApp(fixture.bytes.data(), fixture.bytes.size(), hosts.table, memory, app, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_EQ(app.metadata.requiredAbi, 1u);
+}
+
+TEST(AppRuntime, ScansLargeFileMetadataWithBoundedReads) {
+  auto fixture = makeFixture();
+  std::vector<uint8_t> large = fixture.bytes;
+  const size_t targetSize = 1024U * 1024U;
+  ASSERT_LT(large.size(), targetSize);
+  large.resize(targetSize, 0);
+
+  struct MemoryReader {
+    const std::vector<uint8_t>* bytes = nullptr;
+    uint64_t totalRead = 0;
+    uint32_t maxRead = 0;
+    uint32_t readCount = 0;
+  } state{&large};
+  const appruntime::AppFileReader reader{
+      &state,
+      large.size(),
+      [](void* ctx, uint32_t offset, void* buffer, uint32_t length) {
+        auto* s = static_cast<MemoryReader*>(ctx);
+        if (static_cast<uint64_t>(offset) + length > s->bytes->size()) return false;
+        std::memcpy(buffer, s->bytes->data() + offset, length);
+        s->totalRead += length;
+        s->maxRead = length > s->maxRead ? length : s->maxRead;
+        ++s->readCount;
+        return true;
+      },
+  };
+  AppMetadata metadata{};
+  AppErrorInfo error{};
+  ASSERT_TRUE(appruntime::parseMetadataFromReader(reader, metadata, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_EQ(std::string(metadata.id), "test");
+  EXPECT_EQ(std::string(metadata.name), "Test App");
+  EXPECT_GT(large.size(), 512U * 1024U);
+  EXPECT_LT(static_cast<size_t>(state.totalRead), 4096u);
+  EXPECT_LE(state.maxRead, 128u);
+
+  appruntime::AppFileReader oversized = reader;
+  oversized.size = static_cast<uint64_t>(appruntime::kMaxAppFileBytes) + 1;
+  EXPECT_FALSE(appruntime::parseMetadataFromReader(oversized, metadata, error));
+  EXPECT_EQ(error.error, AppError::TooLarge);
+}
+
+TEST(AppRuntime, RunsInitArrayEntriesInOrder) {
+  const auto fixture = makeFixture(false, 2, true);
+  AllocState state;
+  const auto memory = makeMemory(state);
+  const auto hosts = makeHosts(0x42001234, 0x40379000, 0x50000100, 2);
+  LoadedApp app{};
+  AppErrorInfo error{};
+  ASSERT_TRUE(appruntime::loadApp(fixture.bytes.data(), fixture.bytes.size(), hosts.table, memory, app, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  ASSERT_EQ(app.initArrayRangeCount, 1u);
+  ASSERT_EQ(app.initArrays[0].count, 2u);
+
+  struct Records {
+    std::vector<uint32_t> entries;
+  } records;
+  appruntime::runInitArray(
+      app, [](void* ctx, uint32_t entryAddress) { static_cast<Records*>(ctx)->entries.push_back(entryAddress); },
+      &records);
+  ASSERT_EQ(records.entries.size(), 2u);
+  EXPECT_EQ(records.entries[0], app.execBase + 4u);
+  EXPECT_EQ(records.entries[1], app.execBase);
+}
+
+TEST(AppRuntime, TrackedAbi1TallyBinaryLoadsOnAbi2Host) {
+  const std::string root = CROSSPOINT_REPO_ROOT;
+  std::ifstream appFile(root + "/apps/tally/build/tally.bin", std::ios::binary);
+  ASSERT_TRUE(appFile.good());
+  std::vector<uint8_t> tallyBytes((std::istreambuf_iterator<char>(appFile)), {});
+  ASSERT_GT(tallyBytes.size(), 64u);
+  std::ifstream manifest(root + "/scripts/app_exports.txt");
+  ASSERT_TRUE(manifest.good());
+  std::vector<std::string> names;
+  std::string line;
+  while (std::getline(manifest, line)) {
+    const size_t comment = line.find('#');
+    if (comment != std::string::npos) line.resize(comment);
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.pop_back();
+    if (!line.empty()) names.push_back(line);
+  }
+  std::vector<HostSymbol> symbols;
+  for (size_t i = 0; i < names.size(); ++i) {
+    symbols.push_back({names[i].c_str(), static_cast<uint32_t>(0x42001000u + i * 0x40u)});
+  }
+  const HostSymbolTable hosts{symbols.data(), static_cast<uint32_t>(symbols.size()), appruntime::kHostAbiVersion};
+  AllocState state;
+  const auto memory = makeMemory(state);
+  LoadedApp app{};
+  AppErrorInfo error{};
+  ASSERT_TRUE(appruntime::loadApp(tallyBytes.data(), tallyBytes.size(), hosts, memory, app, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_EQ(std::string(app.metadata.id), "tally");
+  EXPECT_EQ(app.metadata.requiredAbi, 1u);
+}
+
 TEST(AppRuntime, TallyLoadsAfterFirmwareSymbolShift) {
   const std::string root = CROSSPOINT_REPO_ROOT;
   const std::string probe =
@@ -467,8 +596,10 @@ TEST(AppRuntime, TallyLoadsAfterFirmwareSymbolShift) {
     firstSymbols.push_back({names[i].c_str(), static_cast<uint32_t>(0x42001000u + i * 0x40u)});
     secondSymbols.push_back({names[i].c_str(), static_cast<uint32_t>(0x42008000u + i * 0x40u)});
   }
-  const HostSymbolTable firstHosts{firstSymbols.data(), static_cast<uint32_t>(firstSymbols.size()), 1};
-  const HostSymbolTable secondHosts{secondSymbols.data(), static_cast<uint32_t>(secondSymbols.size()), 1};
+  const HostSymbolTable firstHosts{firstSymbols.data(), static_cast<uint32_t>(firstSymbols.size()),
+                                   appruntime::kHostAbiVersion};
+  const HostSymbolTable secondHosts{secondSymbols.data(), static_cast<uint32_t>(secondSymbols.size()),
+                                    appruntime::kHostAbiVersion};
   AllocState firstState;
   AllocState secondState;
   const auto firstMemory = makeMemory(firstState);
@@ -483,7 +614,7 @@ TEST(AppRuntime, TallyLoadsAfterFirmwareSymbolShift) {
   EXPECT_EQ(hashBytes(tallyBytes), beforeHash);
   EXPECT_EQ(std::string(first.metadata.id), "tally");
   EXPECT_EQ(std::string(first.metadata.name), "Tally");
-  EXPECT_EQ(first.metadata.requiredAbi, 1u);
+  EXPECT_EQ(first.metadata.requiredAbi, appruntime::kHostAbiVersion);
   ASSERT_EQ(first.codeSize, second.codeSize);
   ASSERT_EQ(first.dataSize, second.dataSize);
   bool differs = false;
