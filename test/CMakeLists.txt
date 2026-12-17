@@ -1,12 +1,28 @@
 cmake_minimum_required(VERSION 3.16)
 project(crosspoint_reader_tests C CXX)
 
+set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# Use the shared sccache/S3 cache when the environment was configured by
+# scripts/build_cache.py or scripts/with_object_cache.py.
+if(DEFINED ENV{SCCACHE_BUCKET})
+  find_program(CROSSPOINT_SCCACHE_PROGRAM sccache)
+  if(CROSSPOINT_SCCACHE_PROGRAM)
+    if(NOT CMAKE_C_COMPILER_LAUNCHER)
+      set(CMAKE_C_COMPILER_LAUNCHER "${CROSSPOINT_SCCACHE_PROGRAM}")
+    endif()
+    if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
+      set(CMAKE_CXX_COMPILER_LAUNCHER "${CROSSPOINT_SCCACHE_PROGRAM}")
+    endif()
+  endif()
 endif()
 
 include(FetchContent)
@@ -21,8 +37,6 @@ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
-
-set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 # lib/OtShaper, the Indic shaping engine, for tests that shape.
 file(GLOB OT_SHAPER_SOURCES ${REPO_ROOT}/lib/OtShaper/*.cpp)
