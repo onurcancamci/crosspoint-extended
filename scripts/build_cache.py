@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""PlatformIO pre-build integration for the shared sccache S3 object cache.
+"""Shared sccache/S3 object-cache configuration for local builds.
 
-Activates only for the X4 Pro firmware environments (x4pro and
-x4pro-gh_release). Compilation of C/C++ translation units is wrapped with
-sccache; linking, archiving, assembly, images, tests, the simulator and
-web-preview are left untouched.
+Every local PlatformIO environment that loads this script wraps C/C++
+compilations with sccache, and helper scripts reuse its configuration for the
+simulator, host unit tests, web-preview and native-app builds. GitHub Actions
+builds are intentionally excluded. Linking, archiving, assembly, images, test
+execution and generated assets are not cached.
 
 Configuration reuses the existing S3 publishing environment variables:
   AWS_BUCKET_NAME, AWS_USER_ID, AWS_USER_KEY
 Optional:
   AWS_REGION / AWS_DEFAULT_REGION (auto-discovered when absent)
   AWS_ENDPOINT_URL / S3_ENDPOINT_URL
+  SCCACHE_DIR (defaults to an ephemeral directory under the system temp dir)
+  SCCACHE_CACHE_SIZE (defaults to 2G)
 
 Set CROSSPOINT_OBJECT_CACHE=0 to disable the cache explicitly. Missing sccache,
 missing S3 configuration, an unavailable bucket region or an unreachable cache
@@ -27,12 +30,14 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
-CACHE_ENVS = frozenset({"x4pro", "x4pro-gh_release"})
 DISABLE_ENV = "CROSSPOINT_OBJECT_CACHE"
 CACHE_PREFIX = "build-cache/crosspoint/v1"
 CACHE_CHAIN = "disk,s3"
+DEFAULT_SCCACHE_DIR = os.path.join(tempfile.gettempdir(), "sccache")
+DEFAULT_CACHE_SIZE = "2G"
 WRITE_ERROR_POLICY = "ignore"
 READ_TIMEOUT_SECS = "10"
 NOTICE_PREFIX = "[build-cache]"
@@ -48,7 +53,7 @@ def _disabled_flag(value: str | None) -> bool:
 
 
 def is_cache_env(pioenv: str | None) -> bool:
-    return pioenv in CACHE_ENVS
+    return bool(pioenv)
 
 
 def is_github_actions(environ: dict[str, str]) -> bool:
@@ -289,6 +294,9 @@ def build_environment(
         "SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY": WRITE_ERROR_POLICY,
         "SCCACHE_IGNORE_SERVER_IO_ERROR": "1",
         "SCCACHE_CACHE_READ_TIMEOUT_SECS": READ_TIMEOUT_SECS,
+        "SCCACHE_DIR": _clean(environ.get("SCCACHE_DIR")) or DEFAULT_SCCACHE_DIR,
+        "SCCACHE_CACHE_SIZE": _clean(environ.get("SCCACHE_CACHE_SIZE"))
+        or DEFAULT_CACHE_SIZE,
     }
     if endpoint_url:
         updates["SCCACHE_ENDPOINT"] = endpoint_url
@@ -325,6 +333,64 @@ def make_wrapped_commands(
     return {"CCCOM": wrapped_c, "CXXCOM": wrapped_cxx}
 
 
+def _prepare_cache_dir(updates: dict[str, str]) -> bool:
+    cache_dir = updates.get("SCCACHE_DIR")
+    if not cache_dir:
+        return True
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def configure_process_environment(
+    project_root: str | None = None,
+    environ: dict[str, str] | None = None,
+) -> tuple[bool, str | None, str]:
+    """Configure sccache for a non-PlatformIO Python build helper.
+
+    Returns (enabled, sccache_path, one-line non-sensitive notice). The
+    supplied environment (default os.environ) is updated in place when the
+    cache is enabled so child compiler processes inherit the configuration.
+    """
+    target = os.environ if environ is None else environ
+    root = project_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    sccache_path = shutil.which("sccache", path=target.get("PATH"))
+    enabled, updates, notice = build_environment(
+        target,
+        root,
+        sccache_path,
+    )
+    if not enabled:
+        return False, None, notice
+    if not _prepare_cache_dir(updates):
+        return False, None, "SCCACHE_DIR unavailable; building without object cache"
+    target.update(updates)
+    return True, sccache_path, notice
+
+
+def _wrap_native_compile(build_env, node):
+    """Wrap native-platform compiles after PlatformIO reloads gcc/g++.
+
+    The PlatformIO native builder replaces the default environment's compiler
+    tools during its build script, after pre-scripts have run. This build
+    middleware updates the actual build environment in place on its first
+    source node and returns the node unchanged so other middlewares still see
+    the original source node.
+    """
+    if build_env.get("__CROSSPOINT_OBJECT_CACHE_WRAPPED"):
+        return node
+    wrapped = make_wrapped_commands(build_env.get("CCCOM"), build_env.get("CXXCOM"))
+    if wrapped is not None and (
+        build_env.get("CCCOM") != wrapped["CCCOM"]
+        or build_env.get("CXXCOM") != wrapped["CXXCOM"]
+    ):
+        build_env.Replace(CCCOM=wrapped["CCCOM"], CXXCOM=wrapped["CXXCOM"])
+    build_env["__CROSSPOINT_OBJECT_CACHE_WRAPPED"] = 1
+    return node
+
+
 def configure_scons_env(env, source_environ: dict[str, str] | None = None) -> bool:
     if not is_cache_env(env.get("PIOENV")):
         return False
@@ -347,6 +413,12 @@ def configure_scons_env(env, source_environ: dict[str, str] | None = None) -> bo
         )
         return False
 
+    if not _prepare_cache_dir(updates):
+        print(
+            f"{NOTICE_PREFIX} SCCACHE_DIR unavailable; building without object cache"
+        )
+        return False
+
     for key, value in updates.items():
         os.environ[key] = value
     action_env = env.get("ENV")
@@ -355,6 +427,8 @@ def configure_scons_env(env, source_environ: dict[str, str] | None = None) -> bo
     else:
         env.Append(ENV=dict(updates))
     env.Replace(CCCOM=wrapped["CCCOM"], CXXCOM=wrapped["CXXCOM"])
+    if env.get("PIOPLATFORM") == "native":
+        env.AddBuildMiddleware(_wrap_native_compile)
     print(f"{NOTICE_PREFIX} {notice}")
     return True
 
@@ -402,12 +476,21 @@ def run_self_test() -> None:
     assert updates["SCCACHE_MULTILEVEL_CHAIN"] == "disk,s3"
     assert updates["SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY"] == "ignore"
     assert updates["SCCACHE_IGNORE_SERVER_IO_ERROR"] == "1"
-    assert "SCCACHE_DIR" not in updates
-    assert "SCCACHE_CACHE_SIZE" not in updates
-    preserved = {"SCCACHE_DIR": "/tmp/custom-cache", "SCCACHE_CACHE_SIZE": "3G"}
-    preserved.update(updates)
-    assert preserved["SCCACHE_DIR"] == "/tmp/custom-cache"
-    assert preserved["SCCACHE_CACHE_SIZE"] == "3G"
+    assert updates["SCCACHE_DIR"] == DEFAULT_SCCACHE_DIR
+    assert updates["SCCACHE_CACHE_SIZE"] == DEFAULT_CACHE_SIZE
+    preserved_env = dict(base_env)
+    preserved_env["SCCACHE_DIR"] = "/tmp/custom-cache"
+    preserved_env["SCCACHE_CACHE_SIZE"] = "3G"
+    enabled, updates, notice = build_environment(
+        preserved_env,
+        root,
+        "/usr/local/bin/sccache",
+        discover_region=no_discovery,
+        probe_backend_fn=lambda endpoint, region: True,
+    )
+    assert enabled, notice
+    assert updates["SCCACHE_DIR"] == "/tmp/custom-cache"
+    assert updates["SCCACHE_CACHE_SIZE"] == "3G"
     assert_no_secrets(notice)
 
     # Explicit region variables bypass discovery.
@@ -525,11 +608,17 @@ def run_self_test() -> None:
     assert "unreachable" in notice
     assert_no_secrets(notice)
 
-    # Only the two firmware environments are eligible.
-    assert is_cache_env("x4pro")
-    assert is_cache_env("x4pro-gh_release")
-    for other in ("default", "simulator", "x4pro-gh_release_rc", None):
-        assert not is_cache_env(other)
+    # Every local PlatformIO environment that loads the script is eligible.
+    for env_name in (
+        "x4pro",
+        "x4pro-gh_release",
+        "x4pro-gh_release_rc",
+        "default",
+        "simulator",
+        "simulator_x4_pro",
+    ):
+        assert is_cache_env(env_name)
+    assert not is_cache_env(None)
 
     # Wrapping touches CCCOM/CXXCOM only and leaves compiler/linker/assembler vars intact.
     commands = {
@@ -554,11 +643,18 @@ def run_self_test() -> None:
     assert make_wrapped_commands("", "") is None
 
 
+def _platformio_main() -> bool:
+    try:
+        Import("env")  # noqa: F821 -- provided by PlatformIO at script load
+    except NameError:
+        return False
+    configure_scons_env(env)  # noqa: F821
+    return True
+
+
 if "--self-test" in sys.argv:
     run_self_test()
     print("build_cache.py self-test passed")
     raise SystemExit(0)
 
-Import("env")  # noqa: F821 -- provided by PlatformIO at script load
-
-configure_scons_env(env)  # noqa: F821
+_platformio_main()

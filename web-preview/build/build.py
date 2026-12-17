@@ -127,8 +127,17 @@ def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) ->
         source = pathlib.Path(entry["directory"]) / source
     source = source.resolve()
 
+    # The PlatformIO compile database may start with the shared cache wrapper.
+    compiler_index = 0
+    while compiler_index < len(tokens) and pathlib.Path(tokens[compiler_index]).name in (
+        "sccache",
+        "ccache",
+    ):
+        compiler_index += 1
+    compiler = tokens[compiler_index] if compiler_index < len(tokens) else ""
+
     flags: list[str] = []
-    index = 1
+    index = compiler_index + 1
     while index < len(tokens):
         token = tokens[index]
         if token == "-o":
@@ -151,7 +160,7 @@ def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) ->
 
     # Put our SDL stub include directory ahead of every other include path.
     flags = [f"-I{stubs_dir}", "-include", f"{stubs_dir / 'compat.h'}", "-O2", "-pthread", "-Wno-error", f'-DCROSSPOINT_VERSION="{version}"', *flags]
-    return tokens[0], flags, source
+    return compiler, flags, source
 
 
 def stubs_digest(stubs_dir: pathlib.Path) -> str:
@@ -175,9 +184,23 @@ def object_paths(
     return obj, meta
 
 
-def compile_one(compiler: str, source: pathlib.Path, flags: list[str], output: pathlib.Path) -> None:
+def compile_one(
+    compiler: str,
+    source: pathlib.Path,
+    flags: list[str],
+    output: pathlib.Path,
+    sccache_path: str | None = None,
+) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
-    command = [compiler, *flags, "-c", str(source), "-o", str(output)]
+    command = [
+        *([sccache_path] if sccache_path else []),
+        compiler,
+        *flags,
+        "-c",
+        str(source),
+        "-o",
+        str(output),
+    ]
     result = subprocess.run(command, cwd=str(ROOT), text=True, capture_output=True)
     if result.returncode != 0:
         raise RuntimeError(
@@ -203,6 +226,15 @@ def main() -> int:
             "compile_commands.json is missing. Run:\n"
             "  pio run -e simulator_x4_pro -t compiledb"
         )
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import build_cache
+
+    cache_enabled, sccache_path, notice = build_cache.configure_process_environment(
+        str(ROOT)
+    )
+    print(f"{build_cache.NOTICE_PREFIX} {notice}", flush=True)
+    compiler_cache = sccache_path if cache_enabled else None
 
     emcc = find_tool("emcc")
     emxx = find_tool("em++")
@@ -282,7 +314,9 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         future_map = {}
         for compiler, source, flags, obj, meta in pending:
-            future = pool.submit(compile_one, compiler, source, flags, obj)
+            future = pool.submit(
+                compile_one, compiler, source, flags, obj, compiler_cache
+            )
             future_map[future] = (source, flags, obj, meta)
         for future in concurrent.futures.as_completed(future_map):
             source, flags, obj, meta = future_map[future]

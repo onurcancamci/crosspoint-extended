@@ -14,6 +14,11 @@ import subprocess
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import build_cache  # noqa: E402
+
 INCLUDE_DIR = os.path.join(REPO_ROOT, "include")
 RUNTIME_SOURCE = os.path.join(REPO_ROOT, "sdk", "runtime", "cp_app_minlibc.c")
 TOOL_NAMES = {
@@ -116,13 +121,18 @@ def main():
 
     gcc = find_tool("gcc")
     gxx = find_tool("g++")
+    cache_enabled, sccache_path, notice = build_cache.configure_process_environment(
+        REPO_ROOT
+    )
+    print(f"{build_cache.NOTICE_PREFIX} {notice}")
+    compiler_cache = [sccache_path] if cache_enabled and sccache_path else []
     objects = []
 
     def compile_one(src, index, extra_flags=()):
         is_cpp = src.endswith((".cc", ".cpp"))
         compiler = gxx if is_cpp else gcc
         obj = os.path.join(build_dir, f"obj_{index}_{os.path.basename(src)}.o")
-        cmd = [compiler, *(extra_flags or COMMON_FLAGS)]
+        cmd = [*compiler_cache, compiler, *(extra_flags or COMMON_FLAGS)]
         if is_cpp:
             cmd += ["-fno-rtti", "-std=gnu++20"]
         else:

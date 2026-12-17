@@ -1,16 +1,21 @@
 # Shared S3 object cache
 
-X4 Pro firmware builds can share compiled C/C++ object files (and the
-compiler-generated `.d` dependency files) through the existing private S3
-bucket. The cache is implemented with
-[sccache 0.21.0](https://github.com/mozilla/sccache/releases/tag/v0.21.0), which
-wraps PlatformIO's C and C++ compiler invocations.
+X4 Pro firmware, simulator, host unit-test, web-preview and native-app C/C++
+builds share compiled object files (and the compiler-generated `.d` dependency
+files) through the existing private S3 bucket. The cache is implemented with
+[sccache 0.21.0](https://github.com/mozilla/sccache/releases/tag/v0.21.0),
+which wraps local C and C++ compiler invocations.
 
-- Only `x4pro` and `x4pro-gh_release` use the cache.
+- Every local C/C++ build path uses the cache by default:
+  - all PlatformIO environments that load `scripts/build_cache.py` (including
+    `x4pro`, `x4pro-gh_release`, release-candidate envs and `simulator_*`),
+  - host unit tests (`pio run -t unit-tests` or the wrapper for direct CMake),
+  - web-preview builds (`web-preview/build/build.py`),
+  - native SD-card app builds (`scripts/build_app.py` / `build_apps.py`).
+- GitHub Actions builds are explicitly left uncached.
 - Only C/C++ compilation is cached. Linking, archiving, assembly, final firmware
-  images, host unit tests, the simulator, web-preview builds and GitHub Actions
-  firmware builds are not cached.
-- Cache entries live under the `build-cache/` prefix and never touch
+  images, test execution (`ctest`) and generated assets are not cached.
+- Cache entries live under `build-cache/crosspoint/v1/` and never touch
   `firmwares/`.
 
 ## Local setup
@@ -29,7 +34,14 @@ wraps PlatformIO's C and C++ compiler invocations.
    ```
 
    The custom runner image also bakes in sccache 0.21.0 for both `linux/amd64`
-   and `linux/arm64`; see [runner-image.md](./runner-image.md).
+   and `linux/arm64`; see [runner-image.md](./runner-image.md). No container
+   changes are needed for the cache.
+
+   The local disk cache is ephemeral: `scripts/build_cache.py` defaults
+   `SCCACHE_DIR` to `${TMPDIR:-/tmp}/sccache` and `SCCACHE_CACHE_SIZE` to `2G`.
+   Stateless CI/Aglio containers therefore start with an empty local disk cache
+   every run and rely on S3 for reuse; no persistent directory is required.
+   An explicitly exported `SCCACHE_DIR` / `SCCACHE_CACHE_SIZE` is preserved.
 
 2. Export the same S3 variables used by `scripts/publish_firmware_s3.py`:
 
@@ -52,7 +64,22 @@ wraps PlatformIO's C and C++ compiler invocations.
 
    ```sh
    pio run -e x4pro
+   pio run -e simulator_x4_pro
+   pio run -t unit-tests
+   python3 web-preview/build/build.py
+   python3 scripts/build_apps.py
    ```
+
+   Direct CMake invocations can use the shared environment wrapper:
+
+   ```sh
+   python3 scripts/with_object_cache.py -- cmake -S test -B build/test -DCMAKE_BUILD_TYPE=Release
+   python3 scripts/with_object_cache.py -- cmake --build build/test
+   ```
+
+   `test/CMakeLists.txt` enables sccache as the C/C++ compiler launcher when
+   `SCCACHE_BUCKET` is present, so `pio run -t unit-tests` and wrapper-driven
+   CMake builds use the cache automatically.
 
 `scripts/build_cache.py` runs as a PlatformIO pre-build script and maps the
 existing variables to sccache:
@@ -64,14 +91,16 @@ existing variables to sccache:
 - `AWS_ENDPOINT_URL` / `S3_ENDPOINT_URL` → `SCCACHE_ENDPOINT`
 - `SCCACHE_S3_KEY_PREFIX=build-cache/crosspoint/v1`
 - `SCCACHE_BASEDIRS=<project root>` (absolute checkout path is stripped from keys)
+- `SCCACHE_DIR=${TMPDIR:-/tmp}/sccache` (ephemeral default; existing value preserved)
+- `SCCACHE_CACHE_SIZE=2G` (existing value preserved)
 - `SCCACHE_MULTILEVEL_CHAIN=disk,s3`
 - `SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY=ignore`
 - `SCCACHE_IGNORE_SERVER_IO_ERROR=1` and a bounded S3 read timeout so cache
   failures fall back to local compilation instead of failing the build.
 
-An existing `SCCACHE_DIR` or `SCCACHE_CACHE_SIZE` is preserved; otherwise
-sccache's defaults are used. Credentials, the bucket name and the endpoint are
-never printed.
+The same settings are applied by `scripts/with_object_cache.py`, the CMake
+launcher, the simulator pre-build hook, the web-preview builder and the native
+app builder. Credentials, the bucket name and the endpoint are never printed.
 
 ## Expected logs and stats
 
@@ -104,8 +133,8 @@ CROSSPOINT_OBJECT_CACHE=0 pio run -e x4pro
 The build also proceeds normally without the cache, with one concise
 non-sensitive notice, when sccache is not installed, a required S3 variable is
 missing, the bucket region cannot be discovered, or the cache backend is
-unreachable. Cache errors never fail the build. GitHub Actions firmware builds
-are explicitly left uncached.
+unreachable. Cache errors never fail the build. GitHub Actions builds are
+explicitly left uncached (`is_github_actions` in `scripts/build_cache.py`).
 
 ## Cache keys and correctness limits
 
@@ -122,11 +151,18 @@ cache entry.
 - `scripts/git_branch.py` adds the Git branch/commit define only to sources
   that reference `CROSSPOINT_VERSION`, so a commit change misses only those
   translation units.
-- `SdFirmwareUpdateActivity.cpp` embeds `__DATE__`/`__TIME__`. sccache disables
-  its preprocessor fast path for such sources and keys on preprocessed output,
-  so a stale timestamp is never served; that unit may miss across time.
-- The link step is not cached. Archives, firmware images, host tests,
-  simulator and web-preview outputs are outside sccache.
+- SdFat's `CompileDateTime.h` is patched by
+  `scripts/sdfat_patches/0004-deterministic-compile-datetime.patch` to use a
+  fixed fallback timestamp of `2026-01-01T00:00:00Z` instead of `__DATE__` /
+  `__TIME__`. The X4 Pro has a runtime clock; this fixed date is only the
+  library's fallback for filesystem metadata and keeps SdFat object keys stable.
+- `SdFirmwareUpdateActivity.cpp` and two ESP32 framework files
+  (`chip-debug-report.cpp`, `firmware_msc_fat.c`) still embed
+  `__DATE__`/`__TIME__`. sccache disables its preprocessor fast path for such
+  sources and keys on preprocessed output, so a stale timestamp is never served;
+  those few units (about 3 of 842 on `x4pro`) may miss across time.
+- The link step is not cached. Archives, firmware images, test execution,
+  simulator links and web-preview links are outside sccache.
 
 ## Retention, lifecycle and IAM
 
