@@ -1,0 +1,137 @@
+#pragma once
+#include <float.h>
+#include <limits.h>
+
+namespace std {
+template <class T>
+struct numeric_limits {
+  static constexpr bool is_specialized = false;
+  static constexpr int digits = 0;
+  static constexpr int digits10 = 0;
+  static constexpr T min() noexcept { return T(); }
+  static constexpr T max() noexcept { return T(); }
+  static constexpr T lowest() noexcept { return T(); }
+  static constexpr T infinity() noexcept { return T(); }
+  static constexpr T quiet_NaN() noexcept { return T(); }
+  static constexpr bool is_signed = false;
+};
+
+template <>
+struct numeric_limits<int> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr int digits = (int)(sizeof(int) * 8) - 1;
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr int min() noexcept { return INT_MIN; }
+  static constexpr int max() noexcept { return INT_MAX; }
+  static constexpr int lowest() noexcept { return INT_MIN; }
+};
+template <>
+struct numeric_limits<unsigned int> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = false;
+  static constexpr int digits = (int)(sizeof(int) * 8);
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr unsigned int min() noexcept { return 0u; }
+  static constexpr unsigned int max() noexcept { return UINT_MAX; }
+  static constexpr unsigned int lowest() noexcept { return 0u; }
+};
+template <>
+struct numeric_limits<long> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr int digits = (int)(sizeof(long) * 8) - 1;
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr long min() noexcept { return LONG_MIN; }
+  static constexpr long max() noexcept { return LONG_MAX; }
+  static constexpr long lowest() noexcept { return LONG_MIN; }
+};
+template <>
+struct numeric_limits<unsigned long> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = false;
+  static constexpr int digits = (int)(sizeof(long) * 8);
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr unsigned long min() noexcept { return 0ul; }
+  static constexpr unsigned long max() noexcept { return ULONG_MAX; }
+  static constexpr unsigned long lowest() noexcept { return 0ul; }
+};
+template <>
+struct numeric_limits<long long> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr int digits = (int)(sizeof(long long) * 8) - 1;
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr long long min() noexcept { return LLONG_MIN; }
+  static constexpr long long max() noexcept { return LLONG_MAX; }
+  static constexpr long long lowest() noexcept { return LLONG_MIN; }
+};
+template <>
+struct numeric_limits<unsigned long long> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = false;
+  static constexpr int digits = (int)(sizeof(long long) * 8);
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr unsigned long long min() noexcept { return 0ull; }
+  static constexpr unsigned long long max() noexcept { return ULLONG_MAX; }
+  static constexpr unsigned long long lowest() noexcept { return 0ull; }
+};
+template <>
+struct numeric_limits<double> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr int digits = DBL_MANT_DIG;
+  static constexpr int digits10 = DBL_DIG;
+  static constexpr int max_digits10 = DBL_DECIMAL_DIG;
+  static constexpr double min() noexcept { return DBL_MIN; }
+  static constexpr double max() noexcept { return DBL_MAX; }
+  static constexpr double lowest() noexcept { return -DBL_MAX; }
+  static constexpr double epsilon() noexcept { return DBL_EPSILON; }
+  static constexpr double infinity() noexcept { return __builtin_inf(); }
+  static constexpr double quiet_NaN() noexcept { return __builtin_nan(""); }
+};
+template <>
+struct numeric_limits<float> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr int digits = FLT_MANT_DIG;
+  static constexpr int digits10 = FLT_DIG;
+  static constexpr int max_digits10 = FLT_DECIMAL_DIG;
+  static constexpr float min() noexcept { return FLT_MIN; }
+  static constexpr float max() noexcept { return FLT_MAX; }
+  static constexpr float lowest() noexcept { return -FLT_MAX; }
+  static constexpr float epsilon() noexcept { return FLT_EPSILON; }
+  static constexpr float infinity() noexcept { return __builtin_inff(); }
+  static constexpr float quiet_NaN() noexcept { return __builtin_nanf(""); }
+};
+template <>
+struct numeric_limits<unsigned char> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = false;
+  static constexpr int digits = CHAR_BIT;
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr unsigned char min() noexcept { return 0; }
+  static constexpr unsigned char max() noexcept { return UCHAR_MAX; }
+  static constexpr unsigned char lowest() noexcept { return 0; }
+};
+template <>
+struct numeric_limits<signed char> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr int digits = CHAR_BIT - 1;
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr signed char min() noexcept { return SCHAR_MIN; }
+  static constexpr signed char max() noexcept { return SCHAR_MAX; }
+  static constexpr signed char lowest() noexcept { return SCHAR_MIN; }
+};
+template <>
+struct numeric_limits<char> {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = (char)-1 < 0;
+  static constexpr int digits = is_signed ? CHAR_BIT - 1 : CHAR_BIT;
+  static constexpr int digits10 = digits * 301 / 1000;
+  static constexpr char min() noexcept { return CHAR_MIN; }
+  static constexpr char max() noexcept { return CHAR_MAX; }
+  static constexpr char lowest() noexcept { return CHAR_MIN; }
+};
+}  // namespace std

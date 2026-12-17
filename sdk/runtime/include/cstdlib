@@ -1,0 +1,22 @@
+#pragma once
+#include <stdlib.h>
+namespace std {
+using ::abort;
+using ::abs;
+using ::aligned_alloc;
+using ::atof;
+using ::atoi;
+using ::atol;
+using ::calloc;
+using ::exit;
+using ::free;
+using ::labs;
+using ::llabs;
+using ::malloc;
+using ::realloc;
+using ::strtod;
+using ::strtol;
+using ::strtoll;
+using ::strtoul;
+using ::strtoull;
+}  // namespace std

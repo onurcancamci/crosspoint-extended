@@ -1,0 +1,112 @@
+#pragma once
+#include <initializer_list>
+#include <utility>
+
+namespace std {
+template <class T>
+constexpr const T& min(const T& a, const T& b) {
+  return b < a ? b : a;
+}
+template <class T>
+constexpr const T& max(const T& a, const T& b) {
+  return a < b ? b : a;
+}
+template <class T, class Compare>
+constexpr const T& min(const T& a, const T& b, Compare compare) {
+  return compare(b, a) ? b : a;
+}
+template <class T>
+constexpr T min(initializer_list<T> values) {
+  const T* best = values.begin();
+  for (const T* it = best + 1; it != values.end(); ++it) {
+    if (*it < *best) best = it;
+  }
+  return *best;
+}
+template <class T, class Compare>
+constexpr const T& max(const T& a, const T& b, Compare compare) {
+  return compare(a, b) ? b : a;
+}
+template <class T>
+constexpr T max(initializer_list<T> values) {
+  const T* best = values.begin();
+  for (const T* it = best + 1; it != values.end(); ++it) {
+    if (*best < *it) best = it;
+  }
+  return *best;
+}
+template <class T>
+constexpr const T& clamp(const T& value, const T& low, const T& high) {
+  return value < low ? low : (high < value ? high : value);
+}
+template <class T, class Compare>
+constexpr const T& clamp(const T& value, const T& low, const T& high, Compare compare) {
+  return compare(value, low) ? low : (compare(high, value) ? high : value);
+}
+
+template <class InputIt, class T>
+InputIt find(InputIt first, InputIt last, const T& value) {
+  for (; first != last; ++first) {
+    if (*first == value) return first;
+  }
+  return last;
+}
+template <class InputIt, class Predicate>
+InputIt find_if(InputIt first, InputIt last, Predicate predicate) {
+  for (; first != last; ++first) {
+    if (predicate(*first)) return first;
+  }
+  return last;
+}
+template <class InputIt, class T>
+void fill(InputIt first, InputIt last, const T& value) {
+  for (; first != last; ++first) *first = value;
+}
+template <class InputIt, class OutputIt>
+OutputIt copy(InputIt first, InputIt last, OutputIt out) {
+  for (; first != last; ++first, ++out) *out = *first;
+  return out;
+}
+template <class BidirIt>
+void reverse(BidirIt first, BidirIt last) {
+  while (first != last) {
+    --last;
+    if (first == last) break;
+    swap(*first, *last);
+    ++first;
+  }
+}
+template <class InputIt, class T>
+InputIt min_element(InputIt first, InputIt last) {
+  if (first == last) return last;
+  InputIt best = first;
+  for (++first; first != last; ++first) {
+    if (*first < *best) best = first;
+  }
+  return best;
+}
+template <class InputIt, class T>
+InputIt max_element(InputIt first, InputIt last) {
+  if (first == last) return last;
+  InputIt best = first;
+  for (++first; first != last; ++first) {
+    if (*best < *first) best = first;
+  }
+  return best;
+}
+template <class RandomIt>
+void sort(RandomIt first, RandomIt last) {
+  if (last - first < 2) return;
+  // Small in-place insertion sort: deterministic, allocation-free, and enough
+  // for the small arrays used by calculator/framework code.
+  for (RandomIt i = first + 1; i != last; ++i) {
+    auto value = *i;
+    RandomIt j = i;
+    while (j != first && value < *(j - 1)) {
+      *j = *(j - 1);
+      --j;
+    }
+    *j = value;
+  }
+}
+}  // namespace std

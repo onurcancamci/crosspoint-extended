@@ -1,0 +1,18 @@
+#pragma once
+#include <type_traits>
+
+namespace std {
+template <class T1, class T2>
+struct pair {
+  T1 first{};
+  T2 second{};
+  constexpr pair() = default;
+  constexpr pair(const T1& a, const T2& b) : first(a), second(b) {}
+  template <class U1, class U2>
+  constexpr pair(U1&& a, U2&& b) : first(forward<U1>(a)), second(forward<U2>(b)) {}
+};
+template <class T1, class T2>
+constexpr pair<T1, T2> make_pair(T1 a, T2 b) {
+  return pair<T1, T2>(a, b);
+}
+}  // namespace std

@@ -10,6 +10,8 @@ against the C ABI in `include/crosspoint_apps/cp_app.h`.
 ```bash
 python3 scripts/build_app.py apps/tally
 # → apps/tally/build/tally.bin
+python3 scripts/build_app.py examples/apps/smoke
+# → examples/apps/smoke/build/smoke.bin (+ .sdk.json report)
 ```
 
 Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
@@ -23,6 +25,10 @@ persisted state path (`/.crosspoint/apps/tally/state`).
 ## App folders and building
 
 - `apps/tally/` — runnable Tally counter app (C source + README).
+- `examples/apps/tally/` — same Tally source exposed at the SDK examples path.
+- `examples/apps/smoke/` — C++ smoke app used by host tests: std::string/vector,
+  new/delete, snprintf floats, sin/cos, an SDK framework component, the small
+  font cut and FreeInkUI's `defaultThemeTokens()`.
 - `apps/calculator/`, `apps/chess/`, `apps/sudoku/` — documentation/placeholder
   folders for the built-in apps. The built-in implementations stay in
   `src/activities/`; these folders are reserved for future external app sources.
@@ -35,6 +41,57 @@ once if the toolchain is not installed yet. The nightly release workflow builds
 the apps in `apps/` and attaches their `.bin` files alongside the firmware
 images.
 
+### Build and runtime rules
+
+- App sources are compiled as C11 or C++20 with `-ffreestanding`, `-fno-builtin`,
+  `-fno-exceptions`, `-fno-rtti`, `-fno-threadsafe-statics`, `-fno-common`,
+  `-fno-jump-tables`, `-fno-stack-protector` and `-mlongcalls`. The final ELF
+  is linked with `ld -r`; only compiler support helpers from the toolchain's
+  `libgcc` archive (soft-float and 64-bit division) are pulled in, and
+  non-loadable debug/unwind/vendor sections from archive members are stripped
+  after the link. No firmware libc, libm, libstdc++ or firmware-private symbol
+  is linked.
+- Default SDK include roots are `include/`, `sdk/runtime/include/`,
+  `sdk/framework/include/` and the pinned `freeink-sdk/libs/ui/FreeInkUI/include/`.
+  Add more with repeatable `--sdk-include DIR` and `--sdk-source DIR` options.
+  A source root containing `sdk_sources.json` participates in selective
+  framework/font-cut linking; a plain source root is compiled in full.
+- `sdk/runtime/` is always included and provides:
+  - `operator new`/`delete` (including nothrow and aligned forms) backed by
+    `cp_malloc_psram`, falling back to `cp_malloc_internal`, and `cp_free`;
+    nothrow allocation returns null on failure.
+  - minimal in-tree C++ headers (`string`, `vector`, `algorithm`, `limits`,
+    `memory`, `utility`, `atomic`, `new`, `type_traits`, `initializer_list`)
+    and C wrappers (`cstring`, `cstdio`, `cstdlib`, `cmath`, `cstdint`,
+    `cstddef`, `cctype`, `climits`, `cfloat`, `cstdarg`).
+  - freestanding C string/memory helpers, `strtol`/`strtoul`/`strtoll`/
+    `strtoull`/`strtod`, `sscanf`, `snprintf` (integer and exact binary-double
+    decimal formatting) and double math used by the calculator/framework.
+  - app-side helper shims in `include/crosspoint_apps/cp_app_support.h`
+    (`cpapp::log*` → `cp_log`, `cpapp::millis/uptimeUs` → `cp_millis`/
+    `cp_uptime_us`, `cpapp::convertInput`/`pollInput` snapshot conversion and
+    `cpapp::present*` → `cp_display` with an app-side paint clock timestamped
+    from `cp_millis()`).
+- Optional SDK framework sources and font cuts are declared in
+  `sdk/framework/sdk_sources.json` (name, kind `framework`/`font_cut`, source
+  path, and the symbols or C++ symbol prefix it provides). `scripts/build_app.py`
+  compiles the app and runtime first, scans undefined symbols, and compiles only
+  matching components, repeating transitively. It never links an
+  all-fonts/all-framework registry object: an app that references only one
+  framework component and one font cut pulls in exactly those plus their
+  transitive dependencies. A final symbol check fails the build if an
+  unselected manifest component leaked symbols into the ELF.
+- Each build writes `<output>.sdk.json` and prints the exact list of runtime
+  sources, SDK framework sources and font cuts linked into that app (plus the
+  host symbols it references). The app's undefined symbols are checked against
+  `scripts/app_exports.txt`; any reference outside the app and the export list
+  fails the build instead of producing an unloadable ELF.
+- Host runtime tests live in `test/app_sdk/`: formatting/math are compared
+  against the host libc/libm on representative cases, the C++ headers/runtime
+  are exercised under the freestanding flags, helper shims are tested with a
+  fake host, and the build test verifies tally/smoke ET_REL output, SDK report
+  selectivity and rejection of private firmware symbol references.
+
 ## Application model
 
 - One app runs at a time; the firmware remains responsible for display
@@ -43,7 +100,8 @@ images.
   or app-to-app linking.
 - Apps call the host only through exported `cp_*` C symbols. They do not link
   firmware-private symbols or the firmware's libc; `scripts/build_app.py`
-  links a tiny freestanding memory/string runtime into the app.
+  links the freestanding SDK runtime (C string/stdio/math plus C++ allocation
+  and header support) into the app.
 - Persisted app data can live under `/.crosspoint/apps/<app-id>/` through the
   scoped storage API, or anywhere on the SD card through the ABI v2 absolute
   path APIs. Write handles commit atomically when closed, and every allocation
@@ -58,8 +116,9 @@ images.
 
 The `.bin` file is a standard ELF32 little-endian, `EM_XTENSA`, `ET_REL`
 relocatable object. `scripts/build_app.py` compiles sources with the pinned
-PlatformIO Xtensa toolchain using `-mlongcalls -ffreestanding -fno-common`
-and links them with `ld -r`.
+PlatformIO Xtensa toolchain using the freestanding C++20/C11 flags above and
+links them with `ld -r`; the metadata section and undefined-symbol checks are
+validated before the build succeeds.
 
 - `cp_app_entry` (`int cp_app_entry(void)`) is the entry point. Returning exits
   the app; `cp_request_exit()` asks the app loop to stop and `cp_exit_requested()`
@@ -102,8 +161,10 @@ apply:
    host ABI version while older symbols remain available.
 3. Firmware internal refactors are free to change as long as the exported
    symbol set and this contract do not change.
-4. Apps may not depend on firmware-private symbols, firmware libc, C++ types,
-   STL, exceptions or RTTI.
+4. Apps may not depend on firmware-private symbols or firmware libc, and no
+   C++ types, STL objects, exceptions or RTTI may cross the host ABI boundary.
+   App-internal C++20/STL-style code is supported through the in-tree
+   `sdk/runtime/` headers and runtime described above.
 
 ## API summary
 
@@ -162,15 +223,22 @@ do not assume DMA/panel timing beyond that call.
 
 ## Author workflow
 
-1. Add an app directory under `apps/<name>/` with C/C++ source using
-   only `crosspoint_apps/cp_app.h` and one `CP_APP_METADATA(...)` declaration.
+1. Add an app directory under `apps/<name>/` (or `examples/apps/<name>/`)
+   with C/C++ source using `crosspoint_apps/cp_app.h`, optional
+   `crosspoint_apps/cp_app_support.h` / SDK framework headers, and one
+   `CP_APP_METADATA(...)` declaration.
 2. Build with `python3 scripts/build_app.py apps/<name>` (or build every app
-   with `python3 scripts/build_apps.py`).
+   with `python3 scripts/build_apps.py`). Check `<output>.sdk.json` to see the
+   framework sources and font cuts linked into the app.
 3. Copy the output `.bin` to `/Apps/<name>.bin` on the SD card. Nightly
    releases attach the built apps as release assets as well.
 4. Launch from **Home → APPS**. Invalid ELF files, unsupported ABI versions,
    missing host symbols and unsupported relocations produce an error screen and
    return to the Apps menu without rebooting.
+
+When adding a new optional framework component or font cut, add a separate
+source file and symbol list to `sdk/framework/sdk_sources.json` instead of a
+monolithic registry object, so apps only link what they reference.
 
 ## Limits and failure behaviour
 
@@ -192,3 +260,6 @@ do not assume DMA/panel timing beyond that call.
 - Host tests for ELF validation, relocations, bounded large-file metadata
   scanning, `.init_array` discovery/order, ABI v1/v2 input snapshots and
   unscoped path validation/atomic writes live in `test/app_runtime/`.
+- Host tests for the freestanding runtime (formatting/math vs system libc/libm,
+  C++ headers, allocations, helper shims) and selective SDK/font-cut builds live
+  in `test/app_sdk/`.
