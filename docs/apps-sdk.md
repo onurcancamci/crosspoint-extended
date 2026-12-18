@@ -7,12 +7,10 @@ against the C ABI in `include/crosspoint_apps/cp_app.h`.
 
 ## Quick start
 
-```bash
-python3 scripts/build_app.py apps/tally
-# → apps/tally/build/tally.bin
-python3 scripts/build_app.py examples/apps/smoke
-# → examples/apps/smoke/build/smoke.bin (+ .sdk.json report)
-```
+For the end-to-end walkthrough — cloning and toolchain setup, building and
+installing Tally, creating a new app, and diagnosing build or launch failures —
+see [`docs/building-apps.md`](building-apps.md). This document is the ABI, API
+and file-format reference.
 
 Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
 **Home → APPS**. SD apps (Calculator from `apps/calculator/`, Chess from
@@ -288,20 +286,12 @@ is compiled into apps, never into the firmware, and exports no host ABI symbols.
 
 ## Author workflow
 
-1. Add an app directory under `apps/<name>/` (or `examples/apps/<name>/`)
-   with C/C++ source using `crosspoint_apps/cp_app.h`, optional
-   `crosspoint_apps/cp_app_support.h` / SDK framework headers, and one
-   `CP_APP_METADATA(...)` declaration.
-2. Build with `python3 scripts/build_app.py apps/<name>` (or build every app
-   with `python3 scripts/build_apps.py`). Check `<output>.sdk.json` to see the
-   framework sources and font cuts linked into the app.
-3. Copy the output `.bin` to `/Apps/<name>.bin` on the SD card. Nightly
-   releases attach the built apps as release assets named
-   `<app>-abi<required_abi>-<app_version>.bin`, derived from the app's
-   `cp_app_metadata` (see below).
-4. Launch from **Home → APPS**. Invalid ELF files, unsupported ABI versions,
-   missing host symbols and unsupported relocations produce an error screen and
-   return to the Apps menu without rebooting.
+Follow [`docs/building-apps.md`](building-apps.md) for onboarding, creating,
+building and installing an app, and troubleshooting build or launch errors.
+Nightly releases attach metadata-named app assets as described in
+[Release assets and app-only distribution](#release-assets-and-app-only-distribution).
+Keep this file as the reference for metadata, APIs, file format, ABI rules and
+limits.
 
 When adding a new optional framework component or font cut, add a separate
 source file and symbol list to `sdk/framework/sdk_sources.json` instead of a

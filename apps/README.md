@@ -3,7 +3,10 @@
 This folder holds SD-card native app sources.
 External apps are compiled against the public SDK in `include/crosspoint_apps/`
 and copied to `/Apps/<name>.bin` on the device SD card. See
-[`docs/apps-sdk.md`](../docs/apps-sdk.md) for the ABI, API and file format.
+[`docs/building-apps.md`](../docs/building-apps.md) for the end-to-end guide
+(clone and toolchain setup, building and running an app, creating a new app and
+troubleshooting), and [`docs/apps-sdk.md`](../docs/apps-sdk.md) for the ABI, API
+and file format.
 
 ## Building
 
@@ -22,6 +25,9 @@ python3 scripts/build_app.py apps/sudoku
 python3 scripts/build_apps.py --output-dir build/apps
 # → build/apps/tally.bin
 ```
+
+Each build also writes `<output>.sdk.json`, recording the runtime sources,
+framework sources, font cuts and host symbols linked into that app.
 
 The build script uses the PlatformIO-managed Xtensa toolchain. If it is not
 found, install PlatformIO packages with `pio pkg install` or set

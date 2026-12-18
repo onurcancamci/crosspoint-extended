@@ -1,4 +1,22 @@
-# CrossPoint Reader
+# CrossPoint Extended (fork)
+
+This is a fork of [upstream CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) focused on application support.
+
+The firmware ships the reader and built-in firmware features; it contains no built-in app code. Calculator, Sudoku, Chess and Tally are standalone SD-card apps built as `.bin` files, copied to `/Apps/`, and launched from **Home → APPS** without rebuilding or reflashing the firmware. Developers can build their own with the public App SDK.
+
+**Hardware support:** this fork supports only devices with **PSRAM**; the current maintained target is the **Xteink X4 Pro**. The upstream device list and instructions further down are not a statement of support for this fork.
+
+**App documentation:**
+
+- [Building SD-card apps](./docs/building-apps.md) — start here to build, install and create an app
+- [App SDK reference](./docs/apps-sdk.md) — ABI, API, file format and limits
+- [Apps folder](./apps/README.md) — examples and build commands
+
+---
+
+# CrossPoint Reader (upstream)
+
+> The rest of this README is upstream CrossPoint documentation, kept for reference. Its supported-device list and instructions do not describe the hardware supported by this fork.
 
 [![Fund contributors](https://img.shields.io/badge/%F0%9F%91%91_Fund_contributors-royalty.dev-BB953A?style=for-the-badge&labelColor=1a1a1a)](https://app.royalty.dev/crosspoint-reader/crosspoint-reader)
 
@@ -160,6 +178,8 @@ Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` 
 ## Documentation
 
 - [User Guide](./USER_GUIDE.md)
+- [Building SD-card apps](./docs/building-apps.md)
+- [App SDK reference](./docs/apps-sdk.md)
 - [Web server usage](./docs/webserver.md)
 - [Web server endpoints](./docs/webserver-endpoints.md)
 - [Project scope](./SCOPE.md)
