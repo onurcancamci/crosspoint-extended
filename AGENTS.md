@@ -18,7 +18,7 @@ CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK.
 - `apps/calculator/` — standalone SD-card scientific calculator, solver/CAS/grapher; docs `apps/calculator/README.md`.
 - `apps/sudoku/` — standalone SD-card Sudoku app; docs `apps/sudoku/README.md`.
 - `apps/chess/` — standalone SD-card Chess app (rules, engine, screens, entrypoint); docs `apps/chess/README.md`.
-- `apps/` holds the four SD-card native app sources, built with `scripts/build_app.py` / `scripts/build_apps.py`; docs `docs/apps-sdk.md`, `apps/README.md`. The full app-side Toybox framework lives only under `sdk/framework/toybox/` (there is no `src/components/toybox/`).
+- `apps/` holds the four SD-card native app sources, built with `scripts/build_app.py` / `scripts/build_apps.py`; docs `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md`. The full app-side Toybox framework lives only under `sdk/framework/toybox/` (there is no `src/components/toybox/`).
 - Nightly releases attach four app binaries named from each app's `cp_app_metadata` as `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-1.bin`, `sudoku-abi2-1.bin`), never the firmware version. `scripts/validate_release_apps.py` guards app build size/selectivity/host symbols before publishing.
 - SD state lives under `/.crosspoint/apps/<id>/`: calculator `{calc.cfg,calc.hist,calc.vars}`, sudoku `sudoku.sav`, chess `{chess.cfg,chess.sav}`, tally `state`. Saves survive OTA.
 - Calculator, Sudoku, Chess UI/rules and the app-side Toybox framework are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
@@ -96,6 +96,12 @@ Docs are not authoritative and may lag the code; current source and `platformio.
 - `docs/contributing/` — architecture, development workflow, getting started, testing/debugging, touch and UI.
 - `docs/` — `file-formats.md`, `i18n.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
 - `apps/calculator/README.md`, `apps/sudoku/README.md`, `apps/chess/README.md` — fork app behavior, data and verification.
-- `docs/apps-sdk.md`, `apps/README.md` — SD-card native app SDK, folder layout, build and release workflow.
+- `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md` — SD-card native app onboarding guide, SDK reference, folder layout, build and release workflow.
 - `USER_GUIDE.md` — end-user documentation.
 - `SCOPE.md` — upstream scope (says no interactive apps); this fork intentionally adds them, with the fork app docs above as authority.
+
+## Notes
+
+- **Supported hardware:** Only PSRAM-equipped devices are supported (current target: Xteink X4 Pro). User-facing docs must not present non-PSRAM upstream boards as supported by this fork.
+- **README requirement:** Keep a top section stating fork identity, app support and the PSRAM-only support boundary; upstream content below remains upstream documentation.
+- **App docs ownership:** `docs/building-apps.md` is the task-oriented onboarding/how-to guide, `docs/apps-sdk.md` is the ABI/API/file-format reference, and `apps/README.md` lists folders, examples and build commands. Keep commands, paths and app examples in sync when app build scripts or the app ABI change.

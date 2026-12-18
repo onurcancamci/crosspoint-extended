@@ -1,0 +1,245 @@
+# Building SD-card apps
+
+This is the step-by-step guide for building, installing and creating standalone
+CrossPoint SD-card apps. For the ABI contract, API reference, file format and
+build/runtime rules, see [`docs/apps-sdk.md`](apps-sdk.md).
+
+## Orientation
+
+CrossPoint loads apps from `/Apps/*.bin` on the SD card; the firmware contains no
+built-in app code (no built-in Calculator, Sudoku, Chess, Tally or Toybox).
+
+- **Built-in firmware features** are compiled into the firmware image with the
+  rest of the reader.
+- **Standalone SD-card apps** are native Xtensa `.bin` files built against the
+  public App SDK. They are copied to `/Apps/` on the SD card and launched from
+  **Home → APPS** without rebuilding or reflashing the firmware. The fork's
+  Calculator, Sudoku, Chess and Tally apps are standalone SD-card apps, and
+  developers can build their own. `/Apps/` is the only app source; a missing or
+  empty directory simply shows an empty Apps list.
+
+This guide covers standalone SD-card apps only.
+
+**Hardware support:** this fork supports only devices with PSRAM; the current
+maintained target is the **Xteink X4 Pro**. Other upstream CrossPoint device
+profiles are not supported or verified by this fork.
+
+SD-card apps are trusted native code. They are not sandboxed, and only one app
+runs at a time.
+
+## Prerequisites and source setup
+
+Clone the fork and initialize the submodules (the build uses headers from
+`freeink-sdk/`):
+
+```bash
+git clone --recursive https://github.com/onurcancamci/crosspoint-extended.git
+cd crosspoint-extended
+# If the repository was cloned without --recursive:
+git submodule update --init --recursive
+```
+
+You need:
+
+- **Python 3** (used by the build scripts).
+- **PlatformIO / pioarduino**, with the Xtensa ESP32-S3 toolchain installed.
+  `scripts/build_app.py` finds `xtensa-esp32s3-elf-gcc`/`g++`/`readelf`/`objcopy`
+  under PlatformIO packages or `PATH`, or honours `CROSSPOINT_XTENSA_GCC` (and
+  `CROSSPOINT_XTENSA_GXX` for C++ sources) when those point to the toolchain
+  binaries. If the toolchain is missing, install the PlatformIO packages (for
+  example `pio pkg install`) or platforms; compiling an app does **not** require
+  building or flashing the firmware.
+
+Running an app on hardware requires a supported PSRAM device with the fork
+firmware installed and a copy of the built `.bin` under `/Apps/`.
+
+## Build and run an existing app
+
+Start with the Tally example from the repository root:
+
+```bash
+python3 scripts/build_app.py apps/tally
+```
+
+This writes `apps/tally/build/tally.bin` and its build report
+`apps/tally/build/tally.bin.sdk.json`. Copy the binary to the SD card:
+
+```text
+/Apps/tally.bin
+```
+
+Then open **Home → APPS** on the device and select **Tally**. It runs without
+rebooting; Back exits to the Apps menu. Tally stores its count at
+`/.crosspoint/apps/tally/state`.
+
+Nightly releases also attach validated, metadata-named app assets
+`<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,
+`calculator-abi2-1.bin`, `chess-abi2-1.bin` and `sudoku-abi2-1.bin`). Copy a
+release `.bin` into `/Apps/` the same way; the filename does not need to match
+the app id.
+
+To choose the output path, pass `--output`:
+
+```bash
+python3 scripts/build_app.py apps/tally --output build/tally.bin
+# writes build/tally.bin and build/tally.bin.sdk.json
+```
+
+Run `python3 scripts/build_app.py --help` for the remaining options
+(`--keep-objects`, repeatable `--sdk-include` and `--sdk-source` for extra SDK
+roots).
+
+Build every app folder under `apps/` with sources:
+
+```bash
+python3 scripts/build_apps.py --output-dir build/apps
+```
+
+This writes `build/apps/tally.bin`, `build/apps/calculator.bin`,
+`build/apps/chess.bin` and `build/apps/sudoku.bin` (plus each app's
+`.sdk.json` report). Run `python3 scripts/build_apps.py --help` for
+`--apps-dir` and the default output directory.
+
+### Read the SDK report
+
+Every build writes `<output>.sdk.json` next to the `.bin`. It records the app
+name, output path, the exact runtime sources, SDK framework sources and font
+cuts linked into the app, the selected components, and the `cp_*` host symbols
+the app references. Use it to confirm that optional framework components or
+font cuts were linked as expected and that the app only references public host
+symbols. For a release-style check of all four built apps, run
+`python3 scripts/validate_release_apps.py --input-dir <dir>` on a directory such
+as `build/apps` from `build_apps.py`; it validates metadata, size, selective
+linkage and the host symbol allowlist, and `--output-dir <dir>` stages
+metadata-named assets.
+
+## Create a new app
+
+Start from the Tally example:
+
+```bash
+cp -r apps/tally apps/myapp
+rm -rf apps/myapp/build
+```
+
+Edit `apps/myapp/tally.c` (or rename it) and change its metadata to match your
+app. A minimal source needs:
+
+- `#include <crosspoint_apps/cp_app.h>` (and optionally
+  `crosspoint_apps/cp_app_support.h` for helper shims).
+- Exactly one `CP_APP_METADATA(id, name, version, abi)` declaration. For
+  example:
+
+  ```c
+  CP_APP_METADATA("myapp", "My App", 1, CP_HOST_ABI_VERSION);
+  ```
+
+  The `id` must be a non-empty, null-terminated string of at most 31 characters
+  using only `[A-Za-z0-9._-]`, and must not be `.` or `..`; it is used for the
+  app's state folder `/.crosspoint/apps/<id>/`. The display `name` must be
+  non-empty and fit in 47 characters. `required_abi` must not be newer than the
+  device firmware's host ABI; use `CP_HOST_ABI_VERSION` when building for the
+  current firmware.
+- An `int cp_app_entry(void)` entry point. Returning exits the app;
+  `cp_request_exit()`/`cp_exit_requested()` provide cooperative exit.
+
+The default output name comes from the app directory, so build and install your
+copy with:
+
+```bash
+python3 scripts/build_app.py apps/myapp
+# writes apps/myapp/build/myapp.bin
+```
+
+Copy it to `/Apps/myapp.bin` and launch it from **Home → APPS**.
+
+### SDK capabilities and optional components
+
+The public API in `include/crosspoint_apps/cp_app.h` covers:
+
+- Display drawing helpers and the panel-native 1-bit framebuffer
+  (`cp_framebuffer*`, ABI v2), plus refresh control through `cp_display()`.
+- Input snapshots with buttons, touch, swipe and `cp_input_swallow_touch()`,
+  plus time helpers (`cp_millis`, `cp_uptime_us`, `cp_delay_ms`).
+- Scoped storage under `/.crosspoint/apps/<id>/` with atomic writes on close,
+  and ABI v2 unscoped absolute-path storage APIs.
+- Explicit PSRAM/internal allocations (`cp_malloc_psram`,
+  `cp_malloc_internal`, `cp_free`), with all app allocations released on exit.
+- Logging through `cp_log()` and lifecycle calls (`cp_request_exit`,
+  `cp_exit_requested`).
+
+Optional Toybox/FreeInkUI components and font cuts are available when the
+`freeink-sdk` submodule is initialized. They are declared in
+`sdk/framework/sdk_sources.json` and linked only when the app references their
+symbols, so unused components and font cuts do not bloat the `.bin`; see
+`examples/apps/toybox/` and [`docs/apps-sdk.md`](apps-sdk.md) for details.
+
+Apps may call only exported `cp_*`/app-support runtime symbols. They must not
+link firmware-private APIs or the firmware's libc; the build uses the
+freestanding SDK runtime and fails on any unresolved symbol that is not app-local
+or listed in `scripts/app_exports.txt`.
+
+## Verify, debug and understand limits
+
+### Build failures
+
+- **Unresolved or private symbols:** the build fails with the disallowed symbol
+  names. Use only declarations from `cp_app.h`/`cp_app_support.h` and the SDK
+  runtime; do not include firmware-private headers or call firmware internals.
+- **Toolchain lookup errors:** install the PlatformIO Xtensa packages or set
+  `CROSSPOINT_XTENSA_GCC` (and `CROSSPOINT_XTENSA_GXX` for C++) to the
+  toolchain compilers, with `readelf`/`objcopy` available as well.
+- **Check the SDK report:** `<output>.sdk.json` shows the runtime sources,
+  framework sources, font cuts and host symbols actually pulled into the app.
+  Missing metadata or an invalid ELF is rejected by the build before output is
+  accepted.
+
+### Launch failures
+
+At launch the device validates the `.bin` and its `.crosspoint_app` metadata.
+Invalid ELF or metadata, a `required_abi` newer than the installed firmware, a
+missing host symbol, unsupported/invalid relocations, or allocation failure
+produce an error screen with the reason; dismissing it returns to the Apps menu
+without rebooting.
+
+### Runtime logs and faults
+
+Use `cp_log()` (or the `cpapp::log*` helpers) for app logs and read them with
+the normal serial monitor, for example `python3 scripts/debugging_monitor.py` or
+`pio device monitor`. If a running app faults, the device resets to a safe
+screen (Apps/Home or the crash report) with SD state intact instead of wedging
+the reader.
+
+### Limits
+
+- The app file limit is **4 MiB**.
+- Executable sections load into internal executable RAM (not PSRAM); data and
+  read-only sections use PSRAM when available. Large apps can therefore fail at
+  launch even under the file-size limit.
+- One app runs at a time; apps are trusted native code and are not sandboxed.
+- The Linux simulator and browser preview cannot execute arbitrary Xtensa
+  `.bin` files. They compile the bundled `apps/tally` source for the host/wasm
+  target and run it when `/Apps/tally.bin` (app id `tally`) is opened; other SD
+  apps show an unsupported-platform error screen.
+
+### Sharing apps
+
+Copy the built `.bin` (or a metadata-named release asset) to `/Apps/` on
+another supported device; the filename does not need to match the app id. It is
+relocatable Xtensa code: symbol names and relocations are resolved against the
+firmware's export table at launch, so firmware rebuilds that preserve the app
+ABI do not break it. It remains tied to the public SDK and host ABI, so an app
+built for a newer ABI requires a newer firmware. Apps are not signed or
+sandboxed and do not run on other architectures.
+
+## Next steps
+
+- [`docs/apps-sdk.md`](apps-sdk.md) — complete ABI, API and file-format
+  reference.
+- [`include/crosspoint_apps/cp_app.h`](../include/crosspoint_apps/cp_app.h) —
+  public declarations and constants.
+- [`apps/README.md`](../apps/README.md) — app folders and build commands.
+- Working examples: [`apps/tally/`](../apps/tally/README.md),
+  [`apps/chess/`](../apps/chess/README.md),
+  [`examples/apps/smoke/`](../examples/apps/smoke/README.md) and
+  [`examples/apps/toybox/`](../examples/apps/toybox/README.md).
