@@ -72,6 +72,46 @@ TEST(AppSdkBuild, TallyAndSmokeBuildAsValidSelectiveEtRel) {
   EXPECT_EQ(smokeBytes.find("cp_sdk_font_cut_large"), std::string::npos);
 }
 
+TEST(AppSdkBuild, ToyboxSampleLinksOnlyUsedFrameworkAndFontCuts) {
+  if (!xtensaToolchainAvailable()) GTEST_SKIP() << "Xtensa toolchain not installed";
+  const std::string root = CROSSPOINT_REPO_ROOT;
+  const std::string out = "/tmp/crosspoint_sdk_toybox.bin";
+  buildApp(root, "examples/apps/toybox", out);
+  const std::string bytes = readFile(out);
+  ASSERT_GT(bytes.size(), 64u);
+  EXPECT_EQ(bytes.compare(0, 4,
+                          "\x7f"
+                          "ELF"),
+            0);
+
+  const std::string report = readFile(out + ".sdk.json");
+  EXPECT_NE(report.find("sdk/framework/toybox/ToyboxFonts.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("sdk/framework/toybox/ToyboxSeed.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("sdk/framework/toybox/fonts/toybox_20.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("sdk/framework/toybox/fonts/toybox_30.cpp"), std::string::npos) << report;
+  ASSERT_NE(report.find("\"font_cuts\""), std::string::npos) << report;
+  EXPECT_EQ(report.find("calc_"), std::string::npos) << report;
+  EXPECT_EQ(report.find("toybox_10"), std::string::npos) << report;
+  EXPECT_EQ(report.find("ToyboxKeyboard"), std::string::npos) << report;
+  EXPECT_EQ(report.find("unused_panel"), std::string::npos) << report;
+  EXPECT_EQ(report.find("status_panel"), std::string::npos) << report;
+
+  // The ELF carries the selected Toybox components/cuts only: no calculator,
+  // Instrument or reading cuts, no unused Toybox cut, no keyboard or fixture
+  // component symbols.
+  EXPECT_NE(bytes.find("cp_sdk_font_toybox_20"), std::string::npos);
+  EXPECT_NE(bytes.find("cp_sdk_font_toybox_30"), std::string::npos);
+  EXPECT_NE(bytes.find("_ZN6toybox4seedEv"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_font_toybox_10"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_font_calc_"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_font_instrument_"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_font_reading_"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_draw_unused_panel"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_draw_status_header"), std::string::npos);
+  EXPECT_EQ(bytes.find("drawSearchKeyboard"), std::string::npos);
+}
+
 TEST(AppSdkBuild, RejectsPrivateFirmwareSymbolReferences) {
   if (!xtensaToolchainAvailable()) GTEST_SKIP() << "Xtensa toolchain not installed";
   const std::string root = CROSSPOINT_REPO_ROOT;

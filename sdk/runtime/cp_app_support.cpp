@@ -1,6 +1,8 @@
 // App-side helper shims implemented only through the public cp_* host ABI.
 #include <crosspoint_apps/cp_app_support.h>
 
+#include "../framework/toybox/PaintClock.h"
+
 namespace {
 
 cp_app_paint_clock_t gPaintClock = {};
@@ -42,6 +44,7 @@ uint64_t cp_app_uptime_us(void) { return cp_uptime_us(); }
 
 void cp_app_present(uint32_t refresh_mode) {
   cp_display(refresh_mode);
+  paintclock::notePainted();
   const uint32_t now = cp_millis();
   if (gPaintClock.paint_count == 0) {
     gPaintClock.first_paint_millis = now;

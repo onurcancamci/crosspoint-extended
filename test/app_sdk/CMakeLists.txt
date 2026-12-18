@@ -91,3 +91,22 @@ target_link_libraries(AppSdkBuildTest PRIVATE
 )
 
 gtest_discover_tests(AppSdkBuildTest)
+
+# Toybox framework host test. Deliberately no firmware lib/ or src/ include
+# path: only FreeInkUI, the Icons header and sdk/framework/toybox are visible.
+add_executable(AppSdkToyboxFrameworkTest
+  ToyboxFrameworkTest.cpp
+  ${REPO_ROOT}/sdk/framework/toybox/fonts/toybox_20.cpp
+  ${REPO_ROOT}/sdk/framework/toybox/fonts/toybox_30.cpp
+  ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp
+)
+target_include_directories(AppSdkToyboxFrameworkTest PRIVATE
+  ${REPO_ROOT}/include
+  ${REPO_ROOT}/sdk/framework/toybox
+  ${REPO_ROOT}/freeink-sdk/libs/ui/FreeInkUI/include
+  ${REPO_ROOT}/freeink-sdk/libs/assets/Icons/include
+)
+target_link_libraries(AppSdkToyboxFrameworkTest PRIVATE
+  GTest::gtest_main
+)
+gtest_discover_tests(AppSdkToyboxFrameworkTest)

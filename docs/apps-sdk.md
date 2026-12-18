@@ -29,6 +29,11 @@ persisted state path (`/.crosspoint/apps/tally/state`).
 - `examples/apps/smoke/` — C++ smoke app used by host tests: std::string/vector,
   new/delete, snprintf floats, sin/cos, an SDK framework component, the small
   font cut and FreeInkUI's `defaultThemeTokens()`.
+- `examples/apps/toybox/` — Toybox framework sample: builds a Toybox
+  `Frame`/`Screen` over `cp_framebuffer()` with FreeInkUI `DisplayTarget` and
+  only the `toybox_20`/`toybox_30` generated `BitmapFont` cuts plus
+  `ToyboxFonts.cpp`/`ToyboxSeed.cpp`; used by host tests and the
+  payload-selectivity check.
 - `apps/calculator/`, `apps/chess/`, `apps/sudoku/` — documentation/placeholder
   folders for the built-in apps. The built-in implementations stay in
   `src/activities/`; these folders are reserved for future external app sources.
@@ -52,8 +57,11 @@ images.
   after the link. No firmware libc, libm, libstdc++ or firmware-private symbol
   is linked.
 - Default SDK include roots are `include/`, `sdk/runtime/include/`,
-  `sdk/framework/include/` and the pinned `freeink-sdk/libs/ui/FreeInkUI/include/`.
-  Add more with repeatable `--sdk-include DIR` and `--sdk-source DIR` options.
+  `sdk/framework/include/`, `sdk/framework/toybox/`,
+  `freeink-sdk/libs/ui/FreeInkUI/include/` and
+  `freeink-sdk/libs/assets/Icons/include/` (for `Icon.h` used by
+  `FreeInkUIIcon.h`/`ToyboxIcons.h`). Add more with repeatable
+  `--sdk-include DIR` and `--sdk-source DIR` options.
   A source root containing `sdk_sources.json` participates in selective
   framework/font-cut linking; a plain source root is compiled in full.
 - `sdk/runtime/` is always included and provides:
@@ -220,6 +228,46 @@ do not assume DMA/panel timing beyond that call.
 - An app exit closes all handles; unclosed writes are discarded rather than
   committed. All allocations are freed by the host on exit even if the app
   forgot to call `cp_free()`.
+
+## Toybox app SDK framework
+
+`sdk/framework/toybox/` vendors the full CrossPlay Toybox framework as app SDK
+source only (MIT; font license notices in `sdk/framework/toybox/licenses/`). It
+is compiled into apps, never into the firmware, and exports no host ABI symbols.
+
+- The framework target is FreeInkUI's `DisplayTarget` over the app's native 1-bit
+  framebuffer (`cp_framebuffer()`, `cp_framebuffer_width()/height()/stride()`),
+  with generated FreeInkUI `BitmapFont` cuts instead of `GfxRenderer`/
+  `GfxRendererTarget`/`EpdFont`/`UITheme`.
+  `toybox::Frame`/`toybox::Screen`, `themeTokens()`, `headerBand()`,
+  `absoluteChrome()`, hit-testing via `toybox::Interactions`, and the
+  screen-builder API match the framework used by Sudoku/Chess. Screen builders
+  remain freestanding and host-testable against a fake `DrawTarget`.
+- `PaintClock.h` and `RevealedInteractions.h` are vendored and adapted for apps;
+  `cpapp::present()` calls `paintclock::notePainted()` after each successful
+  `cp_display()` (`sdk/runtime/cp_app_support.cpp`), so taps route only after the
+  panel has revealed the table they were built with.
+- Font cuts are separate headers/sources under `sdk/framework/toybox/fonts/` and
+  separate `sdk_sources.json` entries: Toybox UI cuts (`toybox_10/14/20/30/44/64`,
+  `instrument_10/13/24`, `reading_serif_11/14`, `reading_serif_bold_12/16/18`)
+  and the five fork calculator cuts (`calc_6_regular`, `calc_8_regular`,
+  `calc_8_bold`, `calc_10_regular`, `calc_10_bold`). Each header exposes an
+  app-ready BitmapFont (`toybox::fonts::kToybox30`, etc.) and the matching
+  `.cpp` defines it. Referencing a cut links only that cut; there is no
+  all-fonts registry object. Headers are generated offline by
+  `scripts/gen_toybox_fonts.py` from the committed 1-bit cuts, so app builds need
+  no TTF/font tools; CrossPlay's separate `calc_jersey_*` cuts are excluded.
+- Bind only the font slots a screen uses, e.g.
+  `target.setFont(fui::FONT_SLOT_TITLE, toybox::fonts::kToybox30);` or
+  `toybox::applyFaces(target, toybox::Faces{&kToybox20, &kToybox20, &kToybox30})`.
+  Optional components are also per-source manifest entries (`ToyboxFonts.cpp`,
+  `ToyboxKeyboard.cpp`, `ToyboxSeed.cpp`); headers such as `ToyboxIcons.h`,
+  `ToyboxInk.h`, `ToyboxWrappedText.h` and `Toybox.h` are include-driven.
+- `<output>.sdk.json` records the exact `framework_sources` and `font_cuts`
+  linked into each app. The build fails if an unselected manifest component or
+  cut leaks symbols into the ELF; host tests in `test/app_sdk/` cover both the
+  Toybox screen builders/font cuts against a fake `DrawTarget` and the sample
+  app's selective ELF contents.
 
 ## Author workflow
 
