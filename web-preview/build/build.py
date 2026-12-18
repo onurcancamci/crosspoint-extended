@@ -10,9 +10,9 @@ Usage:
     python3 web-preview/build/build.py [--jobs N] [--clean] [--build-id ID] [--title TITLE]
 
 The preview title shown by the switcher and firmware manager defaults to the
-current git branch name (or the firmware version when detached), and can be
-overridden with --title or WEB_PREVIEW_TITLE (for example
-"aglio/card-name fixed-header-issue").
+current git branch name, or the HEAD commit subject on main/detached checkouts
+(falling back to the firmware version), and can be overridden with --title or
+WEB_PREVIEW_TITLE (for example "aglio/card-name fixed-header-issue").
 """
 
 from __future__ import annotations
@@ -79,13 +79,33 @@ def git_dirty() -> bool:
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
-def preview_title(cli_title: str | None, firmware_version: str) -> str:
+GENERIC_BRANCHES = {"", "HEAD", "main", "master"}
+
+
+def commit_subject() -> str:
+    return git_value("log", "-1", "--format=%s").strip()
+
+
+def preview_title(
+    cli_title: str | None,
+    firmware_version: str,
+    *,
+    branch: str | None = None,
+    subject: str | None = None,
+) -> str:
     override = (cli_title or "").strip() or os.environ.get("WEB_PREVIEW_TITLE", "").strip()
     if override:
         return override
-    branch = git_value("rev-parse", "--abbrev-ref", "HEAD").strip()
-    if branch and branch != "HEAD":
+    if branch is None:
+        branch = git_value("rev-parse", "--abbrev-ref", "HEAD").strip()
+    branch = (branch or "").strip()
+    if branch not in GENERIC_BRANCHES:
         return branch
+    if subject is None:
+        subject = commit_subject()
+    subject = (subject or "").strip()
+    if subject:
+        return subject
     return firmware_version
 
 
@@ -217,7 +237,8 @@ def main() -> int:
     parser.add_argument(
         "--title",
         default=None,
-        help="display title (default: current git branch, or WEB_PREVIEW_TITLE env override)",
+        help="display title (default: git branch, or commit subject on main/detached; "
+        "WEB_PREVIEW_TITLE env override)",
     )
     args = parser.parse_args()
 
@@ -246,7 +267,9 @@ def main() -> int:
     built_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     build_id = args.build_id or f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{short}" + ("-dirty" if dirty else "")
     firmware_version = f"web-{short}" + ("-dirty" if dirty else "")
-    title = preview_title(args.title, firmware_version)
+    branch = git_value("rev-parse", "--abbrev-ref", "HEAD").strip()
+    subject = commit_subject()
+    title = preview_title(args.title, firmware_version, branch=branch, subject=subject)
 
     if args.clean:
         shutil.rmtree(CACHE_DIR, ignore_errors=True)
@@ -373,6 +396,8 @@ def main() -> int:
         "schema": 1,
         "build_id": build_id,
         "title": title,
+        "branch": branch,
+        "commit_subject": subject,
         "git_sha": sha,
         "short_sha": short,
         "dirty": dirty,

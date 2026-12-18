@@ -26,6 +26,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -50,6 +51,7 @@ CONTENT_TYPES = {
 
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 REVALIDATE_CACHE = "no-cache, max-age=0, must-revalidate"
+GENERIC_TITLES = {"", "head", "latest", "main", "master"}
 
 
 def content_type(rel: str) -> str:
@@ -107,6 +109,34 @@ def make_s3_client(bucket: str, region: str | None, endpoint: str | None):
         if not discovered:
             raise
     return session.client("s3", region_name=discovered, endpoint_url=endpoint)
+
+
+def meaningful_title(value, *, build_id: str = "", version: str = "") -> str:
+    title = str(value or "").strip()
+    if not title:
+        return ""
+    lowered = title.casefold()
+    if lowered in GENERIC_TITLES:
+        return ""
+    if any(code and lowered == str(code).casefold() for code in (build_id, version)):
+        return ""
+    return title
+
+
+def commit_subject_for(sha: str) -> str:
+    if not sha or sha == "unknown":
+        return ""
+    try:
+        result = subprocess.run(
+            ["git", "show", "-s", "--format=%s", sha],
+            cwd=str(ROOT),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def copy_build(source_root: pathlib.Path, dest_root: pathlib.Path) -> None:
@@ -175,15 +205,25 @@ def build_staging(stage_root: pathlib.Path, existing_manifest: dict) -> dict:
     copy_build(WEB_PREVIEW, published_root / "latest")
     shutil.copy2(WEB_PREVIEW / "switcher" / "index.html", published_root / "index.html")
 
-    title = str(provenance.get("title") or provenance.get("version") or build_id)
+    version = str(provenance.get("version") or "")
+    subject = str(provenance.get("commit_subject") or "").strip()
+    if not subject:
+        subject = commit_subject_for(str(provenance.get("git_sha") or ""))
+    title = meaningful_title(
+        provenance.get("title"), build_id=build_id, version=version
+    ) or meaningful_title(
+        subject, build_id=build_id, version=version
+    ) or str(provenance.get("title") or subject or version or build_id)
     entry = {
         "build_id": build_id,
         "title": title,
+        "commit_subject": subject,
+        "branch": str(provenance.get("branch") or ""),
         "git_sha": provenance.get("git_sha", ""),
         "short_sha": provenance.get("short_sha", ""),
         "dirty": bool(provenance.get("dirty", False)),
         "built_at": provenance.get("built_at", ""),
-        "version": provenance.get("version", ""),
+        "version": version,
         "path": f"{build_id}/",
         "provenance_path": f"{build_id}/provenance.json",
         "provenance": provenance,

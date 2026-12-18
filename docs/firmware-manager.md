@@ -22,7 +22,10 @@ firmwares/
 `scripts/firmware_manager.py` is a small local-only Python + boto3 server with
 an embedded browser UI. It shows one row per firmware version or web-preview
 build (newest first) under `firmwares/firmware/` and
-`firmwares/web-preview/`:
+`firmwares/web-preview/`. Web-preview rows use the descriptive display title
+from `manifest.json`/`provenance.json`/`commit_subject` rather than the
+path-safe build id or `web-<sha>` version, and the `latest/` row shows the
+copied build's descriptive title plus the source build id:
 
 - **Run** appears on web-preview rows. It downloads that build into a local
   temporary cache and serves it on the manager's localhost port with the
