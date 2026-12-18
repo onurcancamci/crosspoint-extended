@@ -31,8 +31,10 @@ INCLUDE_DIR = os.path.join(REPO_ROOT, "include")
 RUNTIME_DIR = os.path.join(REPO_ROOT, "sdk", "runtime")
 RUNTIME_INCLUDE_DIR = os.path.join(RUNTIME_DIR, "include")
 FRAMEWORK_INCLUDE_DIR = os.path.join(REPO_ROOT, "sdk", "framework", "include")
+FRAMEWORK_TOYBOX_DIR = os.path.join(REPO_ROOT, "sdk", "framework", "toybox")
 FREEINKUI_DIR = os.path.join(REPO_ROOT, "freeink-sdk", "libs", "ui", "FreeInkUI")
 FREEINKUI_INCLUDE_DIR = os.path.join(FREEINKUI_DIR, "include")
+FREEINK_ICONS_INCLUDE_DIR = os.path.join(REPO_ROOT, "freeink-sdk", "libs", "assets", "Icons", "include")
 DEFAULT_MANIFEST = os.path.join(REPO_ROOT, "sdk", "framework", "sdk_sources.json")
 EXPORTS_MANIFEST = os.path.join(REPO_ROOT, "scripts", "app_exports.txt")
 TOOL_NAMES = {
@@ -305,7 +307,14 @@ def main():
     os.makedirs(os.path.dirname(output), exist_ok=True)
 
     include_roots = []
-    for candidate in (INCLUDE_DIR, RUNTIME_INCLUDE_DIR, FRAMEWORK_INCLUDE_DIR, FREEINKUI_INCLUDE_DIR):
+    for candidate in (
+        INCLUDE_DIR,
+        RUNTIME_INCLUDE_DIR,
+        FRAMEWORK_INCLUDE_DIR,
+        FRAMEWORK_TOYBOX_DIR,
+        FREEINKUI_INCLUDE_DIR,
+        FREEINK_ICONS_INCLUDE_DIR,
+    ):
         if os.path.isdir(candidate) and candidate not in include_roots:
             include_roots.append(candidate)
     for extra in args.sdk_include:

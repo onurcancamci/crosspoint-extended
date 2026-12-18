@@ -4,33 +4,239 @@
       "name": "sdk.status_panel",
       "kind": "framework",
       "source": "sdk/framework/src/status_panel.cpp",
-      "provides": ["cp_sdk_draw_status_header"]
+      "provides": [
+        "cp_sdk_draw_status_header"
+      ]
     },
     {
       "name": "sdk.unused_panel",
       "kind": "framework",
       "source": "sdk/framework/src/unused_panel.cpp",
-      "provides": ["cp_sdk_draw_unused_panel"]
+      "provides": [
+        "cp_sdk_draw_unused_panel"
+      ]
     },
     {
       "name": "font.small",
       "kind": "font_cut",
       "cut": "small",
       "source": "sdk/framework/fonts/cut_small.c",
-      "provides": ["cp_sdk_font_cut_small"]
+      "provides": [
+        "cp_sdk_font_cut_small"
+      ]
     },
     {
       "name": "font.large",
       "kind": "font_cut",
       "cut": "large",
       "source": "sdk/framework/fonts/cut_large.c",
-      "provides": ["cp_sdk_font_cut_large"]
+      "provides": [
+        "cp_sdk_font_cut_large"
+      ]
     },
     {
       "name": "FreeInkUI",
       "kind": "framework",
       "source": "freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp",
-      "provides_prefix": ["_ZN7freeink2ui"]
+      "provides_prefix": [
+        "_ZN7freeink2ui"
+      ]
+    },
+    {
+      "name": "toybox.fonts",
+      "kind": "framework",
+      "source": "sdk/framework/toybox/ToyboxFonts.cpp",
+      "provides_prefix": [
+        "_ZN6toybox16verifyCutMetricsE"
+      ]
+    },
+    {
+      "name": "toybox.keyboard",
+      "kind": "framework",
+      "source": "sdk/framework/toybox/ToyboxKeyboard.cpp",
+      "provides_prefix": [
+        "_ZN6toybox18searchKeyboardRectE",
+        "_ZN6toybox18drawSearchKeyboardE"
+      ]
+    },
+    {
+      "name": "toybox.seed",
+      "kind": "framework",
+      "source": "sdk/framework/toybox/ToyboxSeed.cpp",
+      "provides": [
+        "_ZN6toybox4seedEv"
+      ]
+    },
+    {
+      "name": "font.toybox_10",
+      "kind": "font_cut",
+      "cut": "toybox_10",
+      "source": "sdk/framework/toybox/fonts/toybox_10.cpp",
+      "provides": [
+        "cp_sdk_font_toybox_10"
+      ]
+    },
+    {
+      "name": "font.toybox_14",
+      "kind": "font_cut",
+      "cut": "toybox_14",
+      "source": "sdk/framework/toybox/fonts/toybox_14.cpp",
+      "provides": [
+        "cp_sdk_font_toybox_14"
+      ]
+    },
+    {
+      "name": "font.toybox_20",
+      "kind": "font_cut",
+      "cut": "toybox_20",
+      "source": "sdk/framework/toybox/fonts/toybox_20.cpp",
+      "provides": [
+        "cp_sdk_font_toybox_20"
+      ]
+    },
+    {
+      "name": "font.toybox_30",
+      "kind": "font_cut",
+      "cut": "toybox_30",
+      "source": "sdk/framework/toybox/fonts/toybox_30.cpp",
+      "provides": [
+        "cp_sdk_font_toybox_30"
+      ]
+    },
+    {
+      "name": "font.toybox_44",
+      "kind": "font_cut",
+      "cut": "toybox_44",
+      "source": "sdk/framework/toybox/fonts/toybox_44.cpp",
+      "provides": [
+        "cp_sdk_font_toybox_44"
+      ]
+    },
+    {
+      "name": "font.toybox_64",
+      "kind": "font_cut",
+      "cut": "toybox_64",
+      "source": "sdk/framework/toybox/fonts/toybox_64.cpp",
+      "provides": [
+        "cp_sdk_font_toybox_64"
+      ]
+    },
+    {
+      "name": "font.instrument_10",
+      "kind": "font_cut",
+      "cut": "instrument_10",
+      "source": "sdk/framework/toybox/fonts/instrument_10.cpp",
+      "provides": [
+        "cp_sdk_font_instrument_10"
+      ]
+    },
+    {
+      "name": "font.instrument_13",
+      "kind": "font_cut",
+      "cut": "instrument_13",
+      "source": "sdk/framework/toybox/fonts/instrument_13.cpp",
+      "provides": [
+        "cp_sdk_font_instrument_13"
+      ]
+    },
+    {
+      "name": "font.instrument_24",
+      "kind": "font_cut",
+      "cut": "instrument_24",
+      "source": "sdk/framework/toybox/fonts/instrument_24.cpp",
+      "provides": [
+        "cp_sdk_font_instrument_24"
+      ]
+    },
+    {
+      "name": "font.reading_serif_11",
+      "kind": "font_cut",
+      "cut": "reading_serif_11",
+      "source": "sdk/framework/toybox/fonts/reading_serif_11.cpp",
+      "provides": [
+        "cp_sdk_font_reading_serif_11"
+      ]
+    },
+    {
+      "name": "font.reading_serif_14",
+      "kind": "font_cut",
+      "cut": "reading_serif_14",
+      "source": "sdk/framework/toybox/fonts/reading_serif_14.cpp",
+      "provides": [
+        "cp_sdk_font_reading_serif_14"
+      ]
+    },
+    {
+      "name": "font.reading_serif_bold_12",
+      "kind": "font_cut",
+      "cut": "reading_serif_bold_12",
+      "source": "sdk/framework/toybox/fonts/reading_serif_bold_12.cpp",
+      "provides": [
+        "cp_sdk_font_reading_serif_bold_12"
+      ]
+    },
+    {
+      "name": "font.reading_serif_bold_16",
+      "kind": "font_cut",
+      "cut": "reading_serif_bold_16",
+      "source": "sdk/framework/toybox/fonts/reading_serif_bold_16.cpp",
+      "provides": [
+        "cp_sdk_font_reading_serif_bold_16"
+      ]
+    },
+    {
+      "name": "font.reading_serif_bold_18",
+      "kind": "font_cut",
+      "cut": "reading_serif_bold_18",
+      "source": "sdk/framework/toybox/fonts/reading_serif_bold_18.cpp",
+      "provides": [
+        "cp_sdk_font_reading_serif_bold_18"
+      ]
+    },
+    {
+      "name": "font.calc_6_regular",
+      "kind": "font_cut",
+      "cut": "calc_6_regular",
+      "source": "sdk/framework/toybox/fonts/calc_6_regular.cpp",
+      "provides": [
+        "cp_sdk_font_calc_6_regular"
+      ]
+    },
+    {
+      "name": "font.calc_8_regular",
+      "kind": "font_cut",
+      "cut": "calc_8_regular",
+      "source": "sdk/framework/toybox/fonts/calc_8_regular.cpp",
+      "provides": [
+        "cp_sdk_font_calc_8_regular"
+      ]
+    },
+    {
+      "name": "font.calc_8_bold",
+      "kind": "font_cut",
+      "cut": "calc_8_bold",
+      "source": "sdk/framework/toybox/fonts/calc_8_bold.cpp",
+      "provides": [
+        "cp_sdk_font_calc_8_bold"
+      ]
+    },
+    {
+      "name": "font.calc_10_regular",
+      "kind": "font_cut",
+      "cut": "calc_10_regular",
+      "source": "sdk/framework/toybox/fonts/calc_10_regular.cpp",
+      "provides": [
+        "cp_sdk_font_calc_10_regular"
+      ]
+    },
+    {
+      "name": "font.calc_10_bold",
+      "kind": "font_cut",
+      "cut": "calc_10_bold",
+      "source": "sdk/framework/toybox/fonts/calc_10_bold.cpp",
+      "provides": [
+        "cp_sdk_font_calc_10_bold"
+      ]
     }
   ]
 }
