@@ -1,0 +1,66 @@
+#pragma once
+#include <math.h>
+#include <stdlib.h>
+
+namespace std {
+using ::abs;
+using ::acos;
+using ::acosh;
+using ::asin;
+using ::asinh;
+using ::atan;
+using ::atan2;
+using ::atanh;
+using ::cbrt;
+using ::ceil;
+using ::cos;
+using ::cosh;
+using ::erf;
+using ::erfc;
+using ::exp;
+using ::fabs;
+using ::fabsf;
+using ::floor;
+using ::fmax;
+using ::fmin;
+using ::fmod;
+using ::frexp;
+using ::hypot;
+using ::ldexp;
+using ::lgamma;
+using ::llround;
+using ::log;
+using ::log10;
+using ::log2;
+using ::lround;
+using ::pow;
+using ::round;
+using ::sin;
+using ::sinh;
+using ::sqrt;
+using ::tan;
+using ::tanh;
+using ::tgamma;
+using ::trunc;
+
+inline float fabs(float x) { return static_cast<float>(::fabs(static_cast<double>(x))); }
+inline float sqrt(float x) { return static_cast<float>(::sqrt(static_cast<double>(x))); }
+inline float sin(float x) { return static_cast<float>(::sin(static_cast<double>(x))); }
+inline float cos(float x) { return static_cast<float>(::cos(static_cast<double>(x))); }
+inline float tan(float x) { return static_cast<float>(::tan(static_cast<double>(x))); }
+inline float pow(float x, float y) { return static_cast<float>(::pow(x, y)); }
+inline float exp(float x) { return static_cast<float>(::exp(x)); }
+inline float log(float x) { return static_cast<float>(::log(x)); }
+inline float floor(float x) { return static_cast<float>(::floor(static_cast<double>(x))); }
+inline float ceil(float x) { return static_cast<float>(::ceil(static_cast<double>(x))); }
+inline float round(float x) { return static_cast<float>(::round(static_cast<double>(x))); }
+inline float fmod(float x, float y) { return static_cast<float>(::fmod(x, y)); }
+inline float atan2(float y, float x) { return static_cast<float>(::atan2(y, x)); }
+
+inline bool isfinite(double x) { return __builtin_isfinite(x); }
+inline bool isinf(double x) { return __builtin_isinf(x); }
+inline bool isnan(double x) { return __builtin_isnan(x); }
+inline bool isfinite(float x) { return __builtin_isfinite(x); }
+inline bool isinf(float x) { return __builtin_isinf(x); }
+inline bool isnan(float x) { return __builtin_isnan(x); }
+}  // namespace std

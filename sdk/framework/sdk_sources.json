@@ -1,0 +1,36 @@
+{
+  "components": [
+    {
+      "name": "sdk.status_panel",
+      "kind": "framework",
+      "source": "sdk/framework/src/status_panel.cpp",
+      "provides": ["cp_sdk_draw_status_header"]
+    },
+    {
+      "name": "sdk.unused_panel",
+      "kind": "framework",
+      "source": "sdk/framework/src/unused_panel.cpp",
+      "provides": ["cp_sdk_draw_unused_panel"]
+    },
+    {
+      "name": "font.small",
+      "kind": "font_cut",
+      "cut": "small",
+      "source": "sdk/framework/fonts/cut_small.c",
+      "provides": ["cp_sdk_font_cut_small"]
+    },
+    {
+      "name": "font.large",
+      "kind": "font_cut",
+      "cut": "large",
+      "source": "sdk/framework/fonts/cut_large.c",
+      "provides": ["cp_sdk_font_cut_large"]
+    },
+    {
+      "name": "FreeInkUI",
+      "kind": "framework",
+      "source": "freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp",
+      "provides_prefix": ["_ZN7freeink2ui"]
+    }
+  ]
+}

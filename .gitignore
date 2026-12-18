@@ -44,3 +44,6 @@ flake.*
 /web-preview/emulator/provenance.json
 /web-preview/build/.build/
 /web-preview/build/.publish/
+
+# Generated example app outputs (tests build to temp paths).
+/examples/apps/*/build/
