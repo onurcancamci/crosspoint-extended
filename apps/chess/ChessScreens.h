@@ -7,7 +7,7 @@
 // is worth testing because it changes shape with the opponent, which is exactly
 // where a screen bug hides.
 
-#include "../../components/toybox/ToyboxScreen.h"
+#include <ToyboxScreen.h>
 
 namespace chessui {
 

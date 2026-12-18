@@ -15,8 +15,9 @@ python3 scripts/build_app.py examples/apps/smoke
 ```
 
 Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
-**Home → APPS**. Built-in Calculator, Sudoku and Chess stay first in the list;
-SD apps follow in case-insensitive name order. Selecting an SD app loads it
+**Home → APPS**. Built-in Calculator and Sudoku stay first in the list;
+SD apps (including Chess from `apps/chess/`) follow in case-insensitive name
+order. Selecting an SD app loads it
 into RAM and runs it in place; Back exits to the Apps menu.
 
 See `apps/tally/README.md` for the hello-world app, its controls and
@@ -34,8 +35,12 @@ persisted state path (`/.crosspoint/apps/tally/state`).
   only the `toybox_20`/`toybox_30` generated `BitmapFont` cuts plus
   `ToyboxFonts.cpp`/`ToyboxSeed.cpp`; used by host tests and the
   payload-selectivity check.
-- `apps/calculator/`, `apps/chess/`, `apps/sudoku/` — documentation/placeholder
-  folders for the built-in apps. The built-in implementations stay in
+- `apps/chess/` — runnable Chess SD-card app (`ChessCore`, `ChessEngine`,
+  `ChessPieces`, `ChessScreens`, `ChessApp`), saves under
+  `/.crosspoint/apps/chess/`. Build it with
+  `python3 scripts/build_app.py apps/chess` → `apps/chess/build/chess.bin`.
+- `apps/calculator/`, `apps/sudoku/` — documentation/placeholder folders for
+  the remaining built-in apps. Their implementations stay in
   `src/activities/`; these folders are reserved for future external app sources.
 - `apps/README.md` — app folder overview and build commands.
 

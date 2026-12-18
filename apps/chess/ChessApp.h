@@ -1,14 +1,16 @@
 #pragma once
 
-#include <memory>
+#include <FreeInkUIDisplayTarget.h>
+#include <Toybox.h>
+#include <ToyboxFonts.h>
+#include <ToyboxScreen.h>
+#include <ToyboxTheme.h>
+#include <crosspoint_apps/cp_app.h>
+#include <crosspoint_apps/cp_app_support.h>
 
-#include "../../components/toybox/ToyboxScreen.h"
-#include "../Activity.h"
 #include "ChessCore.h"
 #include "ChessEngine.h"
 #include "ChessScreens.h"
-
-struct Rect;
 
 // Chess board screen. Tap a piece, then tap a destination.
 //
@@ -18,23 +20,18 @@ struct Rect;
 //
 // Ported from CrossPlay's Chess with the local modes only (engine, pass and
 // play, face to face). Nearby multiplayer was removed because this fork has no
-// link layer; the rules and UI stay the same.
-class ChessActivity final : public Activity {
+// link layer; the rules and UI stay the same. This is the SD-card app version
+// over the app SDK framebuffer, fonts and storage ABI.
+class ChessApp final {
  public:
-  ChessActivity(GfxRenderer& renderer, MappedInputManager& mappedInput) : Activity("Chess", renderer, mappedInput) {}
-  ~ChessActivity() override = default;
+  explicit ChessApp(freeink::ui::DisplayTarget& target);
+  ~ChessApp();
 
-  static std::unique_ptr<Activity> create(GfxRenderer& renderer, MappedInputManager& mappedInput);
-
-  void onEnter() override;
-  void onExit() override;
-  void loop() override;
-  void render(RenderLock&&) override;
-
-  // Like Sudoku: stop an in-flight engine search before the screen goes away.
-  bool handleHomeGesture() override;
+  int run();
 
  private:
+  using Rect = freeink::ui::Rect;
+
   // Board placement, derived once and used by both painting and hit-testing so
   // the drawn squares and the tappable squares cannot drift apart.
   struct BoardGeometry {
@@ -67,7 +64,13 @@ class ChessActivity final : public Activity {
   MenuRow menuRowAt(const int visibleIndex) const { return chessui::rowAt(settingsModel(), visibleIndex); }
   Rect gearRect() const;
   void drawSettings();
-  void routeSettings();
+  void handleInput(const cpapp::InputState& input);
+  void routeStartMenu(const cpapp::InputState& input);
+  void routeSettings(const cpapp::InputState& input);
+  void routeBoard(const cpapp::InputState& input);
+  void requestUpdate() { updateRequested = true; }
+  void initialize();
+  void render();
   void activateMenuRow(MenuRow row);
   // Closes the overlay, starting a new game only if a setting that cannot apply
   // mid-game was changed while it was open.
@@ -109,7 +112,6 @@ class ChessActivity final : public Activity {
   void goToMenu();
   // Draws the saved position into the menu's art slot.
   void drawMiniBoard(const Rect& slot) const;
-  void routeStartMenu();
   void activateStartRow(chessui::StartRow row);
   void requestNewGame();
   // Leaving the board: save if solo, then the menu.
@@ -154,7 +156,8 @@ class ChessActivity final : public Activity {
 
   int selectedSquare = -1;
   bool gameOver = false;
-  uint32_t surfaceMeaning() const override;
+  uint32_t surfaceMeaning() const;
+  bool surfaceRevealed() const { return surfaceGate.routable(surfaceMeaning()); }
 
   bool engineThinking = false;
 
@@ -182,4 +185,7 @@ class ChessActivity final : public Activity {
 
   toybox::Interactions interactions;
   bool interactionsReady = false;
+  paintclock::SurfaceGate surfaceGate;
+  freeink::ui::DisplayTarget& target;
+  bool updateRequested = true;
 };

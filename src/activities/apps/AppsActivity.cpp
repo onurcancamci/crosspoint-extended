@@ -7,7 +7,6 @@
 #include <algorithm>
 
 #include "../calculator/CalculatorActivity.h"
-#include "../chess/ChessActivity.h"
 #include "../sudoku/SudokuActivity.h"
 #include "AppHostActivity.h"
 #include "MappedInputManager.h"
@@ -18,7 +17,7 @@ namespace fui = freeink::ui;
 
 namespace {
 constexpr int16_t ICON_SIZE = 32;
-constexpr const char* BUILTIN_LABELS[] = {"Calculator", "Sudoku", "Chess"};
+constexpr const char* BUILTIN_LABELS[] = {"Calculator", "Sudoku"};
 }  // namespace
 
 AppsActivity::AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -80,10 +79,8 @@ void AppsActivity::activateIndex(const int index) {
   if (index < kBuiltInCount) {
     if (index == 0) {
       activity = CalculatorActivity::create(renderer, mappedInput);
-    } else if (index == 1) {
-      activity = SudokuActivity::create(renderer, mappedInput);
     } else {
-      activity = ChessActivity::create(renderer, mappedInput);
+      activity = SudokuActivity::create(renderer, mappedInput);
     }
   } else {
     const size_t sdIndex = static_cast<size_t>(index - kBuiltInCount);

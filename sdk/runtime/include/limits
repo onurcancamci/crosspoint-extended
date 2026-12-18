@@ -2,6 +2,17 @@
 #include <float.h>
 #include <limits.h>
 
+// Newlib's freestanding <limits.h> on Xtensa omits the C99 long-long limits.
+#ifndef LLONG_MIN
+#define LLONG_MIN (-__LONG_LONG_MAX__ - 1LL)
+#endif
+#ifndef LLONG_MAX
+#define LLONG_MAX __LONG_LONG_MAX__
+#endif
+#ifndef ULLONG_MAX
+#define ULLONG_MAX (__LONG_LONG_MAX__ * 2ULL + 1ULL)
+#endif
+
 namespace std {
 template <class T>
 struct numeric_limits {

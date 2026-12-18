@@ -11,6 +11,8 @@ and copied to `/Apps/<name>.bin` on the device SD card. See
 # Build one app
 python3 scripts/build_app.py apps/tally
 # → apps/tally/build/tally.bin
+python3 scripts/build_app.py apps/chess
+# → apps/chess/build/chess.bin
 
 # Build every app folder that has C/C++ sources
 python3 scripts/build_apps.py --output-dir build/apps
@@ -27,7 +29,7 @@ found, install PlatformIO packages with `pio pkg install` or set
 | --- | --- |
 | `apps/tally/` | Runnable Tally counter example: source, README and persisted state at `/.crosspoint/apps/tally/state`. |
 | `apps/calculator/` | Calculator documentation; built-in implementation lives in `src/activities/calculator/`. Reserved for a future external app. |
-| `apps/chess/` | Chess documentation; built-in implementation lives in `src/activities/chess/`. Reserved for a future external app. |
+| `apps/chess/` | Runnable Chess SD-card app: source, README and persisted state under `/.crosspoint/apps/chess/`. |
 | `apps/sudoku/` | Sudoku documentation; built-in implementation lives in `src/activities/sudoku/`. Reserved for a future external app. |
 
 Nightly releases build the apps and attach their `.bin` files alongside the
