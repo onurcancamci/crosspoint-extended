@@ -1,11 +1,11 @@
 add_executable(ChessTest
   ChessTest.cpp
-  ${REPO_ROOT}/src/activities/chess/ChessCore.cpp
-  ${REPO_ROOT}/src/activities/chess/ChessEngine.cpp
+  ${REPO_ROOT}/apps/chess/ChessCore.cpp
+  ${REPO_ROOT}/apps/chess/ChessEngine.cpp
 )
 
 target_include_directories(ChessTest PRIVATE
-  ${REPO_ROOT}/src/activities/chess
+  ${REPO_ROOT}/apps/chess
 )
 
 target_link_libraries(ChessTest PRIVATE

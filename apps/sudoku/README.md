@@ -9,13 +9,13 @@ Sudoku, and Chess with a new stronger engine. Both are reachable from the Home
 menu and ship inside the firmware, so they update over OTA like everything else.
 
 - `src/activities/sudoku/` — the Sudoku game, rules, save format and screens.
-- `src/activities/chess/` — CrossPlay's Chess UI and rules plus this fork's
-  engine. See [apps/chess/README.md](../chess/README.md).
+- `apps/chess/` — standalone SD-card Chess app (CrossPlay's Chess UI and rules
+  plus this fork's engine). See [apps/chess/README.md](../chess/README.md).
 - `src/activities/calculator/` — text-first scientific calculator and grapher.
   See [apps/calculator/README.md](../calculator/README.md).
 - `src/components/toybox/` — the small Toybox/FreeInkUI subset the screens use.
-- `APPS` is appended to the Home menu in `HomeActivity`; it lists
-  `CALCULATOR`, `SUDOKU` and `CHESS`.
+- `APPS` is appended to the Home menu in `HomeActivity`; it lists built-in
+  `CALCULATOR` and `SUDOKU`, followed by SD-card apps such as `/Apps/chess.bin`.
 
 The reader, library, settings and all other upstream features are unchanged.
 

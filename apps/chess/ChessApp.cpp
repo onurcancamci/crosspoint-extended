@@ -1,76 +1,28 @@
-#include "ChessActivity.h"
+#include "ChessApp.h"
 
-#include <HalStorage.h>
-#include <Logging.h>
-#include <Memory.h>
+#include <ToyboxFormat.h>
+#include <fonts/toybox_10.h>
+#include <fonts/toybox_20.h>
+#include <fonts/toybox_30.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <string>
 
-#include "../../components/UITheme.h"
-#include "../../components/toybox/ToyboxFonts.h"
-#include "../../components/toybox/ToyboxFormat.h"
-#include "../../components/toybox/ToyboxScreen.h"
-#include "../../components/toybox/ToyboxTheme.h"
 #include "ChessPieces.h"
-#include "ChessScreens.h"
+
+CP_APP_METADATA("chess", "Chess", 1, CP_HOST_ABI_VERSION);
 
 namespace {
 
+namespace fui = freeink::ui;
+using Rect = fui::Rect;
+
 constexpr int fileOf(const int square) { return square & 7; }
 constexpr int rankOf(const int square) { return square >> 3; }
-
-// Toybox's drawing vocabulary, carried here rather than in a shared header:
-// chess is the only app in this fork that draws 1bpp piece art, corners or the
-// settings gear.
-inline void gear(const GfxRenderer& renderer, const Rect& box, const bool ink) {
-  const int cx = box.x + box.width / 2;
-  const int cy = box.y + box.height / 2;
-  const int outer = box.width / 2;
-  const int tooth = std::max(3, outer / 3);
-  const int body = outer - tooth / 2;
-  for (int i = 0; i < 8; ++i) {
-    static constexpr int kDx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
-    static constexpr int kDy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
-    const int reach = (kDx[i] != 0 && kDy[i] != 0) ? (body * 7) / 10 : body;
-    renderer.fillRoundedRect(cx + kDx[i] * reach - tooth / 2, cy + kDy[i] * reach - tooth / 2, tooth, tooth, 1,
-                             ink ? Black : White);
-  }
-  renderer.fillRoundedRect(cx - body, cy - body, body * 2, body * 2, body, ink ? Black : White);
-  const int hole = std::max(2, body / 2);
-  renderer.fillRoundedRect(cx - hole, cy - hole, hole * 2, hole * 2, hole, ink ? White : Black);
-}
-
-inline void cornerMarks(const GfxRenderer& renderer, const Rect& box, const int arm, const int weight) {
-  const int x = box.x;
-  const int y = box.y;
-  const int w = box.width;
-  const int h = box.height;
-  renderer.fillRect(x, y, arm, weight, true);
-  renderer.fillRect(x, y, weight, arm, true);
-  renderer.fillRect(x + w - arm, y, arm, weight, true);
-  renderer.fillRect(x + w - weight, y, weight, arm, true);
-  renderer.fillRect(x, y + h - weight, arm, weight, true);
-  renderer.fillRect(x, y + h - arm, weight, arm, true);
-  renderer.fillRect(x + w - arm, y + h - weight, arm, weight, true);
-  renderer.fillRect(x + w - weight, y + h - arm, weight, arm, true);
-}
-
-inline void blit1bpp(const GfxRenderer& renderer, const uint8_t* bitmap, const int size, const int x, const int y,
-                     const bool ink = true, const bool turned = false) {
-  const int rowBytes = (size + 7) / 8;
-  for (int row = 0; row < size; ++row) {
-    for (int col = 0; col < size; ++col) {
-      if ((bitmap[row * rowBytes + (col >> 3)] >> (7 - (col & 7))) & 1) {
-        const int px = turned ? size - 1 - col : col;
-        const int py = turned ? size - 1 - row : row;
-        renderer.drawPixel(x + px, y + py, ink);
-      }
-    }
-  }
-}
 
 // Solid silhouette for black, outline for white. Colour reads from the drawing
 // itself, so no background chip is needed and the board stays uncluttered.
@@ -120,7 +72,7 @@ const uint8_t* outlineFor(const uint8_t type, const bool small) {
 // every theme because it was never a theme problem. The fix is to knock the
 // silhouette out to the page colour first and only then stroke the outline over
 // it, which is what a white piece physically is.
-void drawPieceAt(const GfxRenderer& renderer, const uint8_t piece, const int size, const int x, const int y,
+void drawPieceAt(fui::DrawTarget& target, const uint8_t piece, const int size, const int x, const int y,
                  const bool turned = false) {
   const uint8_t type = chess::pieceType(piece);
   const bool small = size == chessart::kSmallPieceSize;
@@ -129,11 +81,11 @@ void drawPieceAt(const GfxRenderer& renderer, const uint8_t piece, const int siz
   if (solid == nullptr || outline == nullptr) return;
 
   if (chess::isBlack(piece)) {
-    blit1bpp(renderer, solid, size, x, y, true, turned);
+    toybox::blit1bpp(target, solid, size, x, y, true, turned);
     return;
   }
-  blit1bpp(renderer, solid, size, x, y, false, turned);
-  blit1bpp(renderer, outline, size, x, y, true, turned);
+  toybox::blit1bpp(target, solid, size, x, y, false, turned);
+  toybox::blit1bpp(target, outline, size, x, y, true, turned);
 }
 
 // Kings are never captured, so a strip only ever needs these five.
@@ -142,20 +94,48 @@ constexpr int kStartingCount[7] = {0, 8, 2, 2, 2, 1, 1};
 // Optical gap between captured pieces, measured from ink to ink.
 constexpr int kCapturedGap = 4;
 
-// Next to the reader's own state, so a user clearing .crosspoint/ clears this
-// too and there is one place to look.
-constexpr char kSettingsPath[] = "/.crosspoint/chess.cfg";
-constexpr char kSavePath[] = "/.crosspoint/chess.sav";
+// App-private state lives below /.crosspoint/apps/<id>/. Legacy files from the
+// built-in app (/.crosspoint/chess.*) are deliberately ignored.
+constexpr char kStateDir[] = "/.crosspoint/apps/chess";
+constexpr char kSettingsPath[] = "/.crosspoint/apps/chess/chess.cfg";
+constexpr char kSavePath[] = "/.crosspoint/apps/chess/chess.sav";
 constexpr int kSaveVersion = 1;
+
+bool readFileText(const char* path, const size_t cap, std::string& out) {
+  out.clear();
+  cp_file_t file = cp_storage_open_path(path, CP_STORAGE_READ);
+  if (file == CP_FILE_INVALID) return false;
+  const int32_t size = cp_storage_size(file);
+  if (size <= 0 || static_cast<uint32_t>(size) > cap) {
+    cp_storage_close(file);
+    return false;
+  }
+  out.resize(static_cast<size_t>(size));
+  const int32_t read = cp_storage_read(file, out.data(), static_cast<uint32_t>(size));
+  cp_storage_close(file);
+  return read == size;
+}
+
+bool writeFileText(const char* path, const char* text) {
+  cp_file_t file = cp_storage_open_path(path, CP_STORAGE_WRITE);
+  if (file == CP_FILE_INVALID) return false;
+  const size_t length = std::strlen(text);
+  const int32_t written = cp_storage_write(file, text, static_cast<uint32_t>(length));
+  cp_storage_close(file);
+  return written == static_cast<int32_t>(length);
+}
+
+int bodyTextWidth(const fui::DrawTarget& drawTarget, const char* text) {
+  fui::TextStyle style;
+  style.font = fui::FONT_SLOT_BODY;
+  style.color = fui::Color::Black;
+  return drawTarget.measureText(fui::FONT_SLOT_BODY, text, style).width;
+}
 
 }  // namespace
 
-std::unique_ptr<Activity> ChessActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  return makeUniqueNoThrow<ChessActivity>(renderer, mappedInput);
-}
-
-void ChessActivity::resetGame() {
-  Storage.remove(kSavePath);
+void ChessApp::resetGame() {
+  cp_storage_delete_path(kSavePath);
   hasSavedGame = false;
   startedOpponent = opponent;
   startedHumanWhite = humanPlaysWhite;
@@ -174,9 +154,12 @@ void ChessActivity::resetGame() {
   requestUpdate();
 }
 
-void ChessActivity::onEnter() {
-  Activity::onEnter();
-  toybox::ensureFonts(renderer);
+ChessApp::ChessApp(fui::DisplayTarget& displayTarget) : target(displayTarget) {}
+
+ChessApp::~ChessApp() = default;
+
+void ChessApp::initialize() {
+  cp_storage_mkdir(kStateDir);
   loadSettings();
   hasSavedGame = loadGame();
   if (!hasSavedGame) {
@@ -189,7 +172,23 @@ void ChessActivity::onEnter() {
   goToMenu();
 }
 
-chessui::StartModel ChessActivity::startModel() const {
+int ChessApp::run() {
+  initialize();
+  while (!cp_exit_requested()) {
+    if (updateRequested) {
+      render();
+      updateRequested = false;
+    }
+    if (cp_exit_requested()) break;
+    const cpapp::InputState input = cpapp::pollInput();
+    handleInput(input);
+    if (!updateRequested && !engineThinking) cp_delay_ms(20);
+  }
+  saveGame();
+  return 0;
+}
+
+chessui::StartModel ChessApp::startModel() const {
   chessui::StartModel model;
   model.hasSavedGame = hasSavedGame;
   model.continueDetail = continueDetail;
@@ -197,21 +196,20 @@ chessui::StartModel ChessActivity::startModel() const {
   return model;
 }
 
-void ChessActivity::drawStartMenu() {
+void ChessApp::drawStartMenu() {
   namespace fui = freeink::ui;
-  renderer.clearScreen();
-  fui::GfxRendererTarget target = toybox::makeTarget(renderer);
+  target.fill(target.deviceContext().screen(), fui::Paint::solid(fui::Color::White));
   const fui::InputSnapshot noInput{};
   interactionsReady = false;
   toybox::Frame frame(target, target.deviceContext(), noInput, interactions);
   toybox::Screen screen(frame);
   const fui::Rect slot = chessui::buildStartMenu(screen, startModel());
-  drawMiniBoard(Rect{slot.x, slot.y, slot.width, slot.height});
+  drawMiniBoard(slot);
   interactionsReady = true;
   toybox::reportOverflow(interactions, "Chess start");
 }
 
-void ChessActivity::drawMiniBoard(const Rect& slot) const {
+void ChessApp::drawMiniBoard(const Rect& slot) const {
   // Square art comes in two cuts and this uses the small one, so the mini board
   // is the real piece set rather than a scaled-down blur -- 1-bit artwork does
   // not survive resampling, which is why the SDK ships both sizes.
@@ -234,10 +232,11 @@ void ChessActivity::drawMiniBoard(const Rect& slot) const {
 
   // The frame the board screen uses, so the two read as the same object seen at
   // two sizes rather than as a board and a thumbnail.
-  cornerMarks(renderer,
-              Rect{originX - toybox::kGutter, originY - toybox::kGutter, side + toybox::kGutter * 2,
-                   side + toybox::kGutter * 2},
-              toybox::kGutter * 2, toybox::kFrame);
+  toybox::cornerMarks(
+      target,
+      Rect{static_cast<int16_t>(originX - toybox::kGutter), static_cast<int16_t>(originY - toybox::kGutter),
+           static_cast<int16_t>(side + toybox::kGutter * 2), static_cast<int16_t>(side + toybox::kGutter * 2)},
+      toybox::kGutter * 2, toybox::kFrame);
 
   for (int index = 0; index < 64; ++index) {
     const int file = fileOf(index);
@@ -247,27 +246,29 @@ void ChessActivity::drawMiniBoard(const Rect& slot) const {
     // different ones depending on which colour you happened to be.
     const int x = originX + file * square;
     const int y = originY + (7 - rank) * square;
-    if (((file + rank) & 1) == 0) renderer.fillRectDither(x, y, square, square, LightGray);
+    if (((file + rank) & 1) == 0) {
+      target.fill(fui::makeRect(x, y, square, square), fui::Paint::dither(fui::Color::LightGray));
+    }
     if (position.squares[index] == chess::Empty) continue;
     const int inset = (square - piece) / 2;
-    drawPieceAt(renderer, position.squares[index], piece, x + inset, y + inset);
+    drawPieceAt(target, position.squares[index], piece, x + inset, y + inset);
   }
 }
 
-void ChessActivity::leaveBoard() {
+void ChessApp::leaveBoard() {
   saveGame();
   hasSavedGame = !gameOver;
   goToMenu();
 }
 
-void ChessActivity::requestNewGame() { resetGame(); }
+void ChessApp::requestNewGame() { resetGame(); }
 
-void ChessActivity::refreshContinueDetail() {
-  snprintf(continueDetail, sizeof(continueDetail), "%d %s", historyCount / 2 + 1,
-           gameOver ? "OVER" : (position.whiteToMove ? "WHITE" : "BLACK"));
+void ChessApp::refreshContinueDetail() {
+  std::snprintf(continueDetail, sizeof(continueDetail), "%d %s", historyCount / 2 + 1,
+                gameOver ? "OVER" : (position.whiteToMove ? "WHITE" : "BLACK"));
 }
 
-void ChessActivity::goToMenu() {
+void ChessApp::goToMenu() {
   refreshContinueDetail();
   showingMenu = true;
   showingSettings = false;
@@ -275,7 +276,7 @@ void ChessActivity::goToMenu() {
   requestUpdate();
 }
 
-void ChessActivity::activateStartRow(const chessui::StartRow row) {
+void ChessApp::activateStartRow(const chessui::StartRow row) {
   switch (row) {
     case chessui::StartRow::Continue:
       showingMenu = false;
@@ -296,22 +297,20 @@ void ChessActivity::activateStartRow(const chessui::StartRow row) {
   requestUpdate();
 }
 
-void ChessActivity::routeStartMenu() {
+void ChessApp::routeStartMenu(const cpapp::InputState& inputState) {
   namespace fui = freeink::ui;
 
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+  if (inputState.wasReleased(CP_BUTTON_BACK)) {
     saveGame();
-    finish();
+    cp_request_exit(0);
     return;
   }
 
   fui::InputSnapshot input;
-  int tapX = 0;
-  int tapY = 0;
-  if (mappedInput.wasScreenTapped(tapX, tapY)) {
+  if (inputState.wasTapped()) {
     input.touchReleased = true;
-    input.touchX = static_cast<int16_t>(tapX);
-    input.touchY = static_cast<int16_t>(tapY);
+    input.touchX = static_cast<int16_t>(inputState.touchX);
+    input.touchY = static_cast<int16_t>(inputState.touchY);
   }
   // No focusNext/focusPrev/confirm. Rows are tapped. Confirm does not exist on
   // this device, so a row selection only a button could open was a dead end.
@@ -325,34 +324,19 @@ void ChessActivity::routeStartMenu() {
   }
 }
 
-bool ChessActivity::handleHomeGesture() {
-  saveGame();
-  // Do not start a search during the one pass the deferred swap may still let
-  // this activity run.
-  engineThinking = false;
-  return false;
-}
-
-void ChessActivity::onExit() {
-  // Runs on sleep and on an app switch as well as on the way out, which is why
-  // this was the door that mattered: you press nothing to sleep.
-  saveGame();
-  Activity::onExit();
-}
-
-void ChessActivity::saveGame() const {
+void ChessApp::saveGame() const {
   // A finished game has nothing to resume; clearing the stale prep-move save
   // stops the menu offering CONTINUE into a position that is already over.
   if (gameOver) {
-    Storage.remove(kSavePath);
+    cp_storage_delete_path(kSavePath);
     return;
   }
   // Written line by line rather than assembled in one buffer: a full history is
   // ~1.4KB, far past the 256-byte stack-local limit, and this is a cold path
   // where a few small writes cost nothing.
-  HalFile file;
-  if (!Storage.openFileForWrite("CHESS", kSavePath, file)) {
-    LOG_ERR("CHESS", "Could not open %s for write", kSavePath);
+  const cp_file_t file = cp_storage_open_path(kSavePath, CP_STORAGE_WRITE);
+  if (file == CP_FILE_INVALID) {
+    cpapp::logError("CHESS", "Could not open save file for write");
     return;
   }
   // One buffer, three formats, so it is sized for the widest: "%s\n%d\n" with a
@@ -363,32 +347,32 @@ void ChessActivity::saveGame() const {
   constexpr int kFenChars = 90;
   constexpr int kSaveLineChars = (kFenChars - 1) + toybox::kIntChars + toybox::literalChars("\n\n") + 1;
   char line[kSaveLineChars];
-  snprintf(line, sizeof(line), "%d\n", kSaveVersion);
-  file.write(reinterpret_cast<const uint8_t*>(line), strlen(line));
+  std::snprintf(line, sizeof(line), "%d\n", kSaveVersion);
+  cp_storage_write(file, line, static_cast<uint32_t>(std::strlen(line)));
   char fen[kFenChars];
   chess::positionToFen(position, fen);
-  snprintf(line, sizeof(line), "%s\n%d\n", fen, historyBase);
-  file.write(reinterpret_cast<const uint8_t*>(line), strlen(line));
+  std::snprintf(line, sizeof(line), "%s\n%d\n", fen, historyBase);
+  cp_storage_write(file, line, static_cast<uint32_t>(std::strlen(line)));
   for (int i = 0; i < historyCount; ++i) {
-    snprintf(line, sizeof(line), "%s\n", history[i]);
-    file.write(reinterpret_cast<const uint8_t*>(line), strlen(line));
+    std::snprintf(line, sizeof(line), "%s\n", history[i]);
+    cp_storage_write(file, line, static_cast<uint32_t>(std::strlen(line)));
   }
+  cp_storage_close(file);
 }
 
-void ChessActivity::saveSettings() const {
+void ChessApp::saveSettings() const {
   // "%d %d %d %d %d\n"
   constexpr int kSettingsLineChars = toybox::kIntChars + toybox::kIntChars + toybox::kIntChars + toybox::kIntChars +
                                      toybox::kIntChars + toybox::literalChars("    \n") + 1;
   char line[kSettingsLineChars];
-  snprintf(line, sizeof(line), "%d %d %d %d %d\n", kSaveVersion, static_cast<int>(level), humanPlaysWhite ? 1 : 0,
-           showHints ? 1 : 0, static_cast<int>(opponent));
-  Storage.writeFile(kSettingsPath, String(line));
+  std::snprintf(line, sizeof(line), "%d %d %d %d %d\n", kSaveVersion, static_cast<int>(level), humanPlaysWhite ? 1 : 0,
+                showHints ? 1 : 0, static_cast<int>(opponent));
+  if (!writeFileText(kSettingsPath, line)) cpapp::logError("CHESS", "Could not save settings");
 }
 
-void ChessActivity::loadSettings() {
-  if (!Storage.exists(kSettingsPath)) return;
+void ChessApp::loadSettings() {
   std::string saved;
-  if (!Storage.readFileToString("CHESS", kSettingsPath, 48, saved) || saved.empty()) return;
+  if (!readFileText(kSettingsPath, 48, saved) || saved.empty()) return;
   const char* buffer = saved.c_str();
   int version = 0;
   int storedLevel = 1;
@@ -397,7 +381,7 @@ void ChessActivity::loadSettings() {
   int computer = 1;
   // Files written before the opponent setting existed simply lack the field,
   // so accept four and default the fifth rather than discarding the lot.
-  const int fields = sscanf(buffer, "%d %d %d %d %d", &version, &storedLevel, &white, &hints, &computer);
+  const int fields = std::sscanf(buffer, "%d %d %d %d %d", &version, &storedLevel, &white, &hints, &computer);
   if (fields < 4) return;
   if (version != kSaveVersion) return;
   level = static_cast<uint8_t>(storedLevel < 0 || storedLevel > 2 ? 1 : storedLevel);
@@ -412,11 +396,10 @@ void ChessActivity::loadSettings() {
   startedHumanWhite = humanPlaysWhite;
 }
 
-bool ChessActivity::loadGame() {
-  if (!Storage.exists(kSavePath)) return false;
+bool ChessApp::loadGame() {
   // 2KB: version + FEN + base + up to 128 SAN lines. Heap, not stack.
   std::string saved;
-  if (!Storage.readFileToString("CHESS", kSavePath, 2048, saved) || saved.empty()) return false;
+  if (!readFileText(kSavePath, 2048, saved) || saved.empty()) return false;
 
   char* cursor = saved.data();
   const auto nextLine = [&cursor]() -> char* {
@@ -428,24 +411,24 @@ bool ChessActivity::loadGame() {
   };
 
   const char* version = nextLine();
-  if (version == nullptr || atoi(version) != kSaveVersion) {
-    LOG_INF("CHESS", "Ignoring save with unknown version");
+  if (version == nullptr || std::atoi(version) != kSaveVersion) {
+    cpapp::logInfo("CHESS", "Ignoring save with unknown version");
     return false;
   }
   const char* fen = nextLine();
   const char* base = nextLine();
   chess::Position restored;
   if (fen == nullptr || base == nullptr || !chess::parseFen(fen, restored)) {
-    LOG_ERR("CHESS", "Corrupt save, starting fresh");
+    cpapp::logError("CHESS", "Corrupt save, starting fresh");
     return false;
   }
 
   position = restored;
-  historyBase = atoi(base);
+  historyBase = std::atoi(base);
   historyCount = 0;
   for (const char* line = nextLine(); line != nullptr && historyCount < kMaxHistory; line = nextLine()) {
     if (*line == '\0') continue;
-    snprintf(history[historyCount], sizeof(history[0]), "%s", line);
+    std::snprintf(history[historyCount], sizeof(history[0]), "%s", line);
     ++historyCount;
   }
 
@@ -461,38 +444,33 @@ bool ChessActivity::loadGame() {
   // out: it would end a live game in a draw that never happened.
   resetRepetition();
   refreshLegalMoves();
-  LOG_INF("CHESS", "Resumed saved game (%d plies)", historyCount);
+  char message[64];
+  std::snprintf(message, sizeof(message), "Resumed saved game (%d plies)", historyCount);
+  cpapp::logInfo("CHESS", message);
   return true;
 }
 
-void ChessActivity::applyMove(const chess::Move& move) {
-  {
-    // The renderer runs on its own task and draws these squares directly, so
-    // the board has to change under the same lock the render task holds.
-    // Without it a repaint landing inside makeMove() shows the moving piece on
-    // both squares or on neither.
-    RenderLock lock;
-    // recordMove appends and may shift the whole buffer down first, so the slot
-    // to fill is only known afterwards.
-    recordMove(move);
-    chess::Undo undo;
-    chess::makeMove(position, move, undo);
-    historyMove[historyCount - 1] = move;
-    historyUndo[historyCount - 1] = undo;
-    // After the move, so the key is the position this ply produced. Before
-    // refreshLegalMoves, which is what reads the window back.
-    pushRepetitionKey();
-    refreshLegalMoves();
-  }
+void ChessApp::applyMove(const chess::Move& move) {
+  // recordMove appends and may shift the whole buffer down first, so the slot
+  // to fill is only known afterwards.
+  recordMove(move);
+  chess::Undo undo;
+  chess::makeMove(position, move, undo);
+  historyMove[historyCount - 1] = move;
+  historyUndo[historyCount - 1] = undo;
+  // After the move, so the key is the position this ply produced. Before
+  // refreshLegalMoves, which is what reads the window back.
+  pushRepetitionKey();
+  refreshLegalMoves();
 }
 
-bool ChessActivity::canTakeBack() const {
+bool ChessApp::canTakeBack() const {
   // undoableFrom rather than 0: a resumed game has notation for its earlier
   // plies but no way to unmake them.
   return historyCount > undoableFrom && !engineThinking;
 }
 
-void ChessActivity::takeBack() {
+void ChessApp::takeBack() {
   if (!canTakeBack()) return;
   // Undo back to your own turn, which is one ply if the engine has not replied
   // yet and two if it has. Anything else hands the move straight back to it.
@@ -500,25 +478,22 @@ void ChessActivity::takeBack() {
   // to the other player. Against the engine, undoing one ply would just let it
   // move again, so it takes back the pair.
   const int plies = vsComputer() ? (engineToMove() ? 1 : 2) : 1;
-  {
-    RenderLock lock;
-    for (int i = 0; i < plies && historyCount > undoableFrom; ++i) {
-      --historyCount;
-      chess::unmakeMove(position, historyMove[historyCount], historyUndo[historyCount]);
-      // One key per ply applied, so one key per ply undone. Never below the
-      // position the window started from.
-      if (repCount > 1) --repCount;
-    }
-    selectedSquare = -1;
-    // gameOver is refreshLegalMoves()'s to set now that a draw can end the
-    // game: clearing it here would have been overwritten a line later anyway.
-    refreshLegalMoves();
+  for (int i = 0; i < plies && historyCount > undoableFrom; ++i) {
+    --historyCount;
+    chess::unmakeMove(position, historyMove[historyCount], historyUndo[historyCount]);
+    // One key per ply applied, so one key per ply undone. Never below the
+    // position the window started from.
+    if (repCount > 1) --repCount;
   }
+  selectedSquare = -1;
+  // gameOver is refreshLegalMoves()'s to set now that a draw can end the
+  // game: clearing it here would have been overwritten a line later anyway.
+  refreshLegalMoves();
   saveGame();
   requestUpdate();
 }
 
-void ChessActivity::recordMove(const chess::Move& move) {
+void ChessApp::recordMove(const chess::Move& move) {
   if (historyCount == kMaxHistory) {
     // Drop the oldest ply and remember that we did, so printed move numbers
     // stay correct rather than restarting from 1.
@@ -535,9 +510,9 @@ void ChessActivity::recordMove(const chess::Move& move) {
   ++historyCount;
 }
 
-ChessActivity::BoardGeometry ChessActivity::boardGeometry() const {
-  const int screenWidth = renderer.getScreenWidth();
-  const int screenHeight = renderer.getScreenHeight();
+ChessApp::BoardGeometry ChessApp::boardGeometry() const {
+  const int screenWidth = target.logicalWidth();
+  const int screenHeight = target.logicalHeight();
   // The first row below the CHROME, not below the black band: the captured
   // strip hangs off this, and measured from kHeaderHeight it sat five pixels
   // under the header rule.
@@ -568,7 +543,7 @@ ChessActivity::BoardGeometry ChessActivity::boardGeometry() const {
   return geometry;
 }
 
-bool ChessActivity::whiteAtBottom() const {
+bool ChessApp::whiteAtBottom() const {
   switch (opponent) {
     case chessui::Opponent::Computer:
       // The same person holds it all game, so it stays put.
@@ -585,15 +560,13 @@ bool ChessActivity::whiteAtBottom() const {
   return true;
 }
 
-int ChessActivity::screenColumnOf(const int square) const {
-  return whiteAtBottom() ? fileOf(square) : 7 - fileOf(square);
-}
+int ChessApp::screenColumnOf(const int square) const { return whiteAtBottom() ? fileOf(square) : 7 - fileOf(square); }
 
-int ChessActivity::screenRowOf(const int square) const { return whiteAtBottom() ? 7 - rankOf(square) : rankOf(square); }
+int ChessApp::screenRowOf(const int square) const { return whiteAtBottom() ? 7 - rankOf(square) : rankOf(square); }
 
-bool ChessActivity::engineToMove() const { return vsComputer() && position.whiteToMove != humanPlaysWhite; }
+bool ChessApp::engineToMove() const { return vsComputer() && position.whiteToMove != humanPlaysWhite; }
 
-int ChessActivity::squareAtPoint(const int x, const int y) const {
+int ChessApp::squareAtPoint(const int x, const int y) const {
   const BoardGeometry geometry = boardGeometry();
   const int boardSize = geometry.squareSize * 8;
   if (x < geometry.originX || x >= geometry.originX + boardSize) return -1;
@@ -607,7 +580,7 @@ int ChessActivity::squareAtPoint(const int x, const int y) const {
   return rank * 8 + file;
 }
 
-void ChessActivity::refreshLegalMoves() {
+void ChessApp::refreshLegalMoves() {
   chess::generateLegalMoves(position, legalMoves);
   drawReason = DrawReason::None;
   // Mate and stalemate first. Mate on the hundredth halfmove is mate, and a
@@ -626,12 +599,12 @@ void ChessActivity::refreshLegalMoves() {
   gameOver = drawReason != DrawReason::None;
 }
 
-void ChessActivity::resetRepetition() {
+void ChessApp::resetRepetition() {
   repCount = 0;
   pushRepetitionKey();
 }
 
-void ChessActivity::pushRepetitionKey() {
+void ChessApp::pushRepetitionKey() {
   const uint64_t key = chess::positionKey(position);
   // Two consecutive positions can never share a key: the side to move flips
   // every ply, and it is hashed. So an equal key is the same state offered
@@ -648,11 +621,11 @@ void ChessActivity::pushRepetitionKey() {
   repKeys[repCount++] = key;
 }
 
-int ChessActivity::currentRepetitionCount() const {
+int ChessApp::currentRepetitionCount() const {
   return chess::repetitionCount(repKeys, repCount, position.halfmoveClock);
 }
 
-bool ChessActivity::isLegalDestination(const int square) const {
+bool ChessApp::isLegalDestination(const int square) const {
   if (selectedSquare < 0) return false;
   for (int i = 0; i < legalMoves.count; ++i) {
     if (legalMoves.moves[i].from == selectedSquare && legalMoves.moves[i].to == square) return true;
@@ -660,7 +633,7 @@ bool ChessActivity::isLegalDestination(const int square) const {
   return false;
 }
 
-bool ChessActivity::tryMove(const int from, const int to) {
+bool ChessApp::tryMove(const int from, const int to) {
   for (int i = 0; i < legalMoves.count; ++i) {
     const chess::Move& move = legalMoves.moves[i];
     if (move.from != from || move.to != to) continue;
@@ -672,7 +645,7 @@ bool ChessActivity::tryMove(const int from, const int to) {
   return false;
 }
 
-void ChessActivity::handleSquareActivated(const int square) {
+void ChessApp::handleSquareActivated(const int square) {
   if (engineThinking) return;
   if (!gameOver && engineToMove()) return;
   // Confirm still restarts without aiming, for the button-only devices.
@@ -705,7 +678,7 @@ void ChessActivity::handleSquareActivated(const int square) {
   requestUpdate();
 }
 
-void ChessActivity::playEngineMove() {
+void ChessApp::playEngineMove() {
   engineThinking = false;
   // Iterative deepening up to a per-level depth, with a node cap as the safety
   // net: a combinatorial position stops early and still returns the best move
@@ -726,8 +699,10 @@ void ChessActivity::playEngineMove() {
   chess::Position scratch = position;
   const chess::SearchResult result =
       chess::search(scratch, kDepthForLevel[level], searchBuffers, kNodeBudgetForLevel[level]);
-  LOG_DBG("CHESS", "engine: %u nodes, score %d%s", static_cast<unsigned>(result.nodes), result.score,
-          result.budgetExhausted ? " (budget hit)" : "");
+  char message[80];
+  std::snprintf(message, sizeof(message), "engine: %u nodes, score %d%s", static_cast<unsigned>(result.nodes),
+                result.score, result.budgetExhausted ? " (budget hit)" : "");
+  cpapp::logDebug("CHESS", message);
   if (!result.hasMove) {
     gameOver = true;
     requestUpdate();
@@ -740,7 +715,7 @@ void ChessActivity::playEngineMove() {
   requestUpdate();
 }
 
-const char* ChessActivity::resultText() const {
+const char* ChessApp::resultText() const {
   if (!gameOver) return "";
   // Named rather than a bare "DRAW". A game that stops on its own needs to say
   // why, or it reads as the app having given up: both of these arrive with no
@@ -751,7 +726,7 @@ const char* ChessActivity::resultText() const {
   return "STALEMATE";
 }
 
-const char* ChessActivity::statusText() const {
+const char* ChessApp::statusText() const {
   // At game over the capsule stops reporting and starts acting: the result
   // moves to its own line and the capsule becomes the button.
   if (gameOver) return "PLAY AGAIN";
@@ -776,7 +751,7 @@ const char* ChessActivity::statusText() const {
 // The position is absent for the same reason -- it changes on every move and
 // does not move which square a pixel is, except through whiteAtBottom(), which
 // is hashed above precisely because it does.
-uint32_t ChessActivity::surfaceMeaning() const {
+uint32_t ChessApp::surfaceMeaning() const {
   uint32_t meaning = paintclock::mixMeaning(paintclock::kMeaningSeed, showingMenu ? 1u : 0u);
   meaning = paintclock::mixMeaning(meaning, showingSettings ? 1u : 0u);
   meaning = paintclock::mixMeaning(meaning, whiteAtBottom() ? 1u : 0u);
@@ -784,18 +759,18 @@ uint32_t ChessActivity::surfaceMeaning() const {
   return paintclock::mixMeaning(meaning, live ? 1u : 0u);
 }
 
-void ChessActivity::loop() {
+void ChessApp::handleInput(const cpapp::InputState& input) {
   if (showingMenu) {
-    routeStartMenu();
+    routeStartMenu(input);
     return;
   }
 
   if (showingSettings) {
-    routeSettings();
+    routeSettings(input);
     return;
   }
 
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+  if (input.wasReleased(CP_BUTTON_BACK)) {
     leaveBoard();
     return;
   }
@@ -807,63 +782,50 @@ void ChessActivity::loop() {
     return;
   }
 
-  int touchX = 0;
-  int touchY = 0;
-  if (mappedInput.wasScreenTapped(touchX, touchY)) {
-    // Chrome first, from the table the last paint filled in. The board's own
-    // squares are not components: 64 of them would be 64 interactions, and
-    // squareAtPoint() already derives them from the geometry that drew them.
-    if (interactionsReady) {
-      freeink::ui::InputSnapshot tap;
-      tap.touchReleased = true;
-      tap.touchX = static_cast<int16_t>(touchX);
-      tap.touchY = static_cast<int16_t>(touchY);
-      const freeink::ui::ActionEvent event = interactions.route(tap);
-      if (event.action == chessui::ActionOpenSettings) {
-        showingSettings = true;
-        settingsFrom = SettingsFrom::Board;
-        menuIndex = 0;
-        requestUpdate();
-        return;
-      }
-      if (event.action == chessui::ActionPlayAgain) {
-        requestNewGame();
-        return;
-      }
-    }
-    // Everything below the chrome is the board. A stray tap on a finished game
-    // does nothing, because only the button restarts it.
-    if (!gameOver) {
-      const int square = squareAtPoint(touchX, touchY);
-      if (square >= 0) {
-        // Sixty-four squares do not fit the interaction table, so this never
-        // reaches route(). See Activity::surfaceMeaning().
-        if (!surfaceRevealed()) return;
-        handleSquareActivated(square);
-      }
-    }
-    return;
-  }
-
+  if (input.wasTapped()) routeBoard(input);
   // No button navigation. The board is pointing, and pointing is fingers.
-  //
-  // There was a D-pad cursor here, moved by Up/Down/Left/Right and committed
-  // with Confirm. On the X4 Pro three of those four buttons do not exist --
-  // left, right and confirm are PIN_UNASSIGNED in the board profile and are
-  // never configured as inputs -- so the cursor could move up and down a file
-  // and could never be acted on.
-  //
-  // It was worse than the shelf's version, which at least drew itself: this one
-  // was guarded by `!mappedInput.hasTouch()`, so on a touch device it was
-  // INVISIBLE, and Up/Down still moved it and still called requestUpdate(). A
-  // guaranteed full-panel repaint that changed nothing on screen, which is
-  // exactly what a bug looks like on e-ink.
-  //
-  // See docs/buttons.md. Up and Down are the two side page keys and they page;
-  // they do not push things around a board.
+  // Up and Down are the two side page keys and they page; they do not push
+  // things around a board.
 }
 
-void ChessActivity::drawSquareContents(const BoardGeometry& geometry, const int square) const {
+void ChessApp::routeBoard(const cpapp::InputState& inputState) {
+  const int touchX = inputState.touchX;
+  const int touchY = inputState.touchY;
+  // Chrome first, from the table the last paint filled in. The board's own
+  // squares are not components: 64 of them would be 64 interactions, and
+  // squareAtPoint() already derives them from the geometry that drew them.
+  if (interactionsReady) {
+    freeink::ui::InputSnapshot tap;
+    tap.touchReleased = true;
+    tap.touchX = static_cast<int16_t>(touchX);
+    tap.touchY = static_cast<int16_t>(touchY);
+    const freeink::ui::ActionEvent event = interactions.route(tap);
+    if (event.action == chessui::ActionOpenSettings) {
+      showingSettings = true;
+      settingsFrom = SettingsFrom::Board;
+      menuIndex = 0;
+      requestUpdate();
+      return;
+    }
+    if (event.action == chessui::ActionPlayAgain) {
+      requestNewGame();
+      return;
+    }
+  }
+  // Everything below the chrome is the board. A stray tap on a finished game
+  // does nothing, because only the button restarts it.
+  if (!gameOver) {
+    const int square = squareAtPoint(touchX, touchY);
+    if (square >= 0) {
+      // Sixty-four squares do not fit the interaction table, so this never
+      // reaches route().
+      if (!surfaceRevealed()) return;
+      handleSquareActivated(square);
+    }
+  }
+}
+
+void ChessApp::drawSquareContents(const BoardGeometry& geometry, const int square) const {
   const int x = geometry.originX + screenColumnOf(square) * geometry.squareSize;
   const int y = geometry.originY + screenRowOf(square) * geometry.squareSize;
   const int size = geometry.squareSize;
@@ -875,7 +837,7 @@ void ChessActivity::drawSquareContents(const BoardGeometry& geometry, const int 
   // ink as the pieces, and the board reads as texture competing with the
   // position instead of a surface it sits on.
   const bool darkSquare = ((fileOf(square) + rankOf(square)) & 1) == 0;
-  if (darkSquare) renderer.fillRectDither(x, y, size, size, LightGray);
+  if (darkSquare) target.fill(fui::makeRect(x, y, size, size), fui::Paint::dither(fui::Color::LightGray));
 
   const uint8_t piece = position.squares[square];
   if (piece != chess::Empty) {
@@ -884,27 +846,27 @@ void ChessActivity::drawSquareContents(const BoardGeometry& geometry, const int 
     // their pieces are turned to be upright from where they are sitting. Only
     // there: every other mode has one person looking at it at a time.
     const bool turned = opponent == chessui::Opponent::FaceToFace && chess::isBlack(piece);
-    drawPieceAt(renderer, piece, chessart::kPieceSize, x + inset, y + inset, turned);
+    drawPieceAt(target, piece, chessart::kPieceSize, x + inset, y + inset, turned);
   }
 
   if (showHints && isLegalDestination(square)) {
     if (piece == chess::Empty) {
       // Empty square: a solid dot in the middle. Nothing to hide behind it.
       const int diameter = std::max(8, size / 4);
-      renderer.fillRoundedRect(x + (size - diameter) / 2, y + (size - diameter) / 2, diameter, diameter, diameter / 2,
-                               Black);
+      target.fill(fui::makeRect(x + (size - diameter) / 2, y + (size - diameter) / 2, diameter, diameter),
+                  fui::Paint::solid(fui::Color::Black), static_cast<uint8_t>(diameter / 2));
     } else {
       // Occupied square: mark the corners instead. A dot in the middle of a
       // capture sits on top of the piece, where it vanishes into a solid black
       // silhouette and looks like a blemish on a light one. The corners are
       // free of piece art at every size, so the mark reads on either colour and
       // you can still see what you are taking.
-      cornerMarks(renderer, Rect{x, y, size, size}, std::max(10, size / 4), toybox::kFrame);
+      toybox::cornerMarks(target, fui::makeRect(x, y, size, size), std::max(10, size / 4), toybox::kFrame);
     }
   }
 }
 
-void ChessActivity::drawCapturedStrip(const int y, const bool capturedFromBlack) const {
+void ChessApp::drawCapturedStrip(const int y, const bool capturedFromBlack) const {
   int x = toybox::kMargin;
   for (const uint8_t type : kTrackedTypes) {
     int present = 0;
@@ -921,16 +883,16 @@ void ChessActivity::drawCapturedStrip(const int y, const bool capturedFromBlack)
     // stride that suited pawns made a queen collide with the rook beside it.
     const chessart::SmallInk ink = chessart::kSmallInk[type];
     for (int i = kStartingCount[type] - present; i > 0; --i) {
-      drawPieceAt(renderer, piece, chessart::kSmallPieceSize, x - ink.left, y);
+      drawPieceAt(target, piece, chessart::kSmallPieceSize, x - ink.left, y);
       x += ink.width + kCapturedGap;
     }
   }
 }
 
-int ChessActivity::statusPillY() const { return renderer.getScreenHeight() - toybox::kMargin - toybox::kPillHeight; }
+int ChessApp::statusPillY() const { return target.logicalHeight() - toybox::kMargin - toybox::kPillHeight; }
 
-void ChessActivity::drawMoveList(const int top, const int height) const {
-  const toybox::FontMetrics metrics = toybox::metricsFor(toybox::kUiFontId);
+void ChessApp::drawMoveList(const int top, const int height) const {
+  const toybox::FontMetrics metrics = toybox::metricsFor(toybox::fonts::kToybox20);
   const int lineHeight = metrics.capHeight + 16;
   const int lines = height / lineHeight;
   if (lines <= 0) return;
@@ -938,8 +900,8 @@ void ChessActivity::drawMoveList(const int top, const int height) const {
   if (gameOver) {
     // At game over the one thing you need to know is how to start again, and
     // that matters more than reviewing the score sheet.
-    toybox::drawCapsCentered(renderer, toybox::kUiFontId,
-                             (renderer.getScreenWidth() - renderer.getTextWidth(toybox::kUiFontId, resultText())) / 2,
+    toybox::drawCapsCentered(target, fui::FONT_SLOT_BODY, toybox::fonts::kToybox20,
+                             (target.logicalWidth() - bodyTextWidth(target, resultText())) / 2,
                              top + height - lineHeight, lineHeight, resultText(), true);
     if (historyCount == 0) return;
   }
@@ -964,22 +926,24 @@ void ChessActivity::drawMoveList(const int top, const int height) const {
     } else {
       snprintf(text, sizeof(text), "%d. %s", moveNumber, history[ply]);
     }
-    const int width = renderer.getTextWidth(toybox::kUiFontId, text);
-    toybox::drawCapsCentered(renderer, toybox::kUiFontId, (renderer.getScreenWidth() - width) / 2,
+    const int width = bodyTextWidth(target, text);
+    toybox::drawCapsCentered(target, fui::FONT_SLOT_BODY, toybox::fonts::kToybox20, (target.logicalWidth() - width) / 2,
                              top + line * lineHeight, lineHeight, text, true);
   }
 }
 
-Rect ChessActivity::gearRect() const {
+Rect ChessApp::gearRect() const {
   const int size = 40;
   // Centred in the VISIBLE part of the band, the same rule toybox::bandCenterY
   // gives the shelf's folder mark and toy battle's medals: the bezel covers the
   // band's top rows, so centring over the whole band rides high on the panel.
   // Asked for rather than open-coded: the band's height belongs to the chrome.
-  return Rect{renderer.getScreenWidth() - toybox::kMargin - size, toybox::bandCenterY(renderer, size), size, size};
+  return Rect{static_cast<int16_t>(target.logicalWidth() - toybox::kMargin - size),
+              static_cast<int16_t>(toybox::bandCenterY(target.deviceContext(), size)), static_cast<int16_t>(size),
+              static_cast<int16_t>(size)};
 }
 
-void ChessActivity::activateMenuRow(const MenuRow row) {
+void ChessApp::activateMenuRow(const MenuRow row) {
   switch (row) {
     case MenuRow::NewGame:
       showingSettings = false;
@@ -1019,10 +983,10 @@ void ChessActivity::activateMenuRow(const MenuRow row) {
   requestUpdate();
 }
 
-void ChessActivity::routeSettings() {
+void ChessApp::routeSettings(const cpapp::InputState& inputState) {
   namespace fui = freeink::ui;
 
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+  if (inputState.wasReleased(CP_BUTTON_BACK)) {
     closeSettings();
     return;
   }
@@ -1031,12 +995,10 @@ void ChessActivity::routeSettings() {
   // as the same semantic action, so a row cannot behave differently depending
   // on which input reached it.
   fui::InputSnapshot input;
-  int tapX = 0;
-  int tapY = 0;
-  if (mappedInput.wasScreenTapped(tapX, tapY)) {
+  if (inputState.wasTapped()) {
     input.touchReleased = true;
-    input.touchX = static_cast<int16_t>(tapX);
-    input.touchY = static_cast<int16_t>(tapY);
+    input.touchX = static_cast<int16_t>(inputState.touchX);
+    input.touchY = static_cast<int16_t>(inputState.touchY);
   }
   // No focusNext/focusPrev/confirm. Rows are tapped. Confirm does not exist on
   // this device, so a row selection only a button could open was a dead end.
@@ -1054,11 +1016,11 @@ void ChessActivity::routeSettings() {
   closeSettings();
 }
 
-bool ChessActivity::restartPending() const {
+bool ChessApp::restartPending() const {
   return opponent != startedOpponent || (vsComputer() && humanPlaysWhite != startedHumanWhite);
 }
 
-void ChessActivity::closeSettings() {
+void ChessApp::closeSettings() {
   showingSettings = false;
   // A setting that cannot apply mid-game restarts it, which is what the close
   // button has been saying it would do.
@@ -1070,7 +1032,7 @@ void ChessActivity::closeSettings() {
   requestUpdate();
 }
 
-chessui::SettingsModel ChessActivity::settingsModel() const {
+chessui::SettingsModel ChessApp::settingsModel() const {
   chessui::SettingsModel model;
   model.fromMenu = settingsFrom == SettingsFrom::Menu;
   model.opponent = opponent;
@@ -1083,11 +1045,10 @@ chessui::SettingsModel ChessActivity::settingsModel() const {
   return model;
 }
 
-void ChessActivity::drawSettings() {
+void ChessApp::drawSettings() {
   namespace fui = freeink::ui;
 
-  renderer.clearScreen();
-  fui::GfxRendererTarget target = toybox::makeTarget(renderer);
+  target.fill(target.deviceContext().screen(), fui::Paint::solid(fui::Color::White));
   const fui::InputSnapshot noInput{};
   interactionsReady = false;
   toybox::Frame frame(target, target.deviceContext(), noInput, interactions);
@@ -1097,23 +1058,22 @@ void ChessActivity::drawSettings() {
   toybox::reportOverflow(interactions, "Chess settings");
 }
 
-void ChessActivity::render(RenderLock&&) {
+void ChessApp::render() {
+  namespace fui = freeink::ui;
   if (showingMenu) {
     drawStartMenu();
-    renderer.displayBuffer();
+    cpapp::present(CP_REFRESH_FAST);
     return;
   }
 
   if (showingSettings) {
     drawSettings();
-    renderer.displayBuffer();
+    cpapp::present(CP_REFRESH_FAST);
     return;
   }
 
-  renderer.clearScreen();
+  target.fill(target.deviceContext().screen(), fui::Paint::solid(fui::Color::White));
 
-  namespace fui = freeink::ui;
-  fui::GfxRendererTarget target = toybox::makeTarget(renderer);
   const fui::InputSnapshot noInput{};
   interactionsReady = false;
   toybox::Frame frame(target, target.deviceContext(), noInput, interactions);
@@ -1134,9 +1094,9 @@ void ChessActivity::render(RenderLock&&) {
   // smaller than a fingertip, so the target is that rect grown to the corner,
   // not the icon inflated.
   const Rect gearBox = gearRect();
-  gear(renderer, gearBox, false);
+  toybox::gear(target, gearBox, false);
   const int gearHitX = gearBox.x - toybox::kGutter;
-  const fui::Rect band = toybox::headerBandRect(renderer);
+  const fui::Rect band = toybox::headerBandRect(screen);
   frame.hit(fui::makeRect(gearHitX, band.y, band.width - gearHitX, band.height), chessui::ActionOpenSettings);
 
   const BoardGeometry geometry = boardGeometry();
@@ -1154,8 +1114,9 @@ void ChessActivity::render(RenderLock&&) {
     for (int corner = 0; corner < 4; ++corner) {
       const int cx = (corner & 1) ? bx + bw - arm : bx;
       const int cy = (corner & 2) ? by + bw - 3 : by;
-      renderer.fillRect(cx, cy, arm, 3, true);
-      renderer.fillRect((corner & 1) ? bx + bw - 3 : bx, (corner & 2) ? by + bw - arm : by, 3, arm, true);
+      target.fill(fui::makeRect(cx, cy, arm, 3), fui::Paint::solid(fui::Color::Black));
+      target.fill(fui::makeRect((corner & 1) ? bx + bw - 3 : bx, (corner & 2) ? by + bw - arm : by, 3, arm),
+                  fui::Paint::solid(fui::Color::Black));
     }
   }
 
@@ -1166,14 +1127,15 @@ void ChessActivity::render(RenderLock&&) {
   if (selectedSquare >= 0) {
     const int sx = geometry.originX + screenColumnOf(selectedSquare) * geometry.squareSize;
     const int sy = geometry.originY + screenRowOf(selectedSquare) * geometry.squareSize;
-    renderer.drawRect(sx - toybox::kFrame, sy - toybox::kFrame, geometry.squareSize + 2 * toybox::kFrame,
-                      geometry.squareSize + 2 * toybox::kFrame, toybox::kFrame, true);
+    target.stroke(fui::makeRect(sx - toybox::kFrame, sy - toybox::kFrame, geometry.squareSize + 2 * toybox::kFrame,
+                                geometry.squareSize + 2 * toybox::kFrame),
+                  fui::Paint::solid(fui::Color::Black), static_cast<uint8_t>(toybox::kFrame));
   }
 
   // The frame sits outside the squares so it never eats a rank.
-  renderer.drawRect(geometry.originX - toybox::kBoardFrame, geometry.originY - toybox::kBoardFrame,
-                    boardSize + 2 * toybox::kBoardFrame, boardSize + 2 * toybox::kBoardFrame, toybox::kBoardFrame,
-                    true);
+  target.stroke(fui::makeRect(geometry.originX - toybox::kBoardFrame, geometry.originY - toybox::kBoardFrame,
+                              boardSize + 2 * toybox::kBoardFrame, boardSize + 2 * toybox::kBoardFrame),
+                fui::Paint::solid(fui::Color::Black), static_cast<uint8_t>(toybox::kBoardFrame));
 
   // Black's losses sit above the board and White's below, so each side's spoils
   // appear on the side that took them.
@@ -1188,9 +1150,38 @@ void ChessActivity::render(RenderLock&&) {
   drawMoveList(listTop, statusY - listTop - toybox::kGutter);
   interactionsReady = true;
   toybox::reportOverflow(interactions, "Chess board");
+  surfaceGate.noteBuilt(surfaceMeaning());
 
-  const auto labels = mappedInput.mapLabels("Back", "Select", "Up", "Down");
-  GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  cpapp::present(CP_REFRESH_FAST);
+}
 
-  renderer.displayBuffer();
+extern "C" int cp_app_entry(void) {
+  uint8_t* framebuffer = cp_framebuffer();
+  const int width = cp_framebuffer_width();
+  const int height = cp_framebuffer_height();
+  const int stride = cp_framebuffer_stride();
+  if (framebuffer == nullptr || width <= 0 || height <= 0 || stride <= 0) {
+    cp_request_exit(1);
+    return 1;
+  }
+
+  fui::DisplayTarget displayTarget(framebuffer, static_cast<int16_t>(width), static_cast<int16_t>(height),
+                                   static_cast<int16_t>(stride));
+  displayTarget.setFont(fui::FONT_SLOT_SMALL, toybox::fonts::kToybox10);
+  displayTarget.setFont(fui::FONT_SLOT_BODY, toybox::fonts::kToybox20);
+  displayTarget.setFont(fui::FONT_SLOT_TITLE, toybox::fonts::kToybox30);
+  // Preserve the built-in app's startup check of the three Jersey cuts.
+  toybox::verifyCutMetrics(toybox::fonts::kToybox10, toybox::kTileCut, "toybox_10");
+  toybox::verifyCutMetrics(toybox::fonts::kToybox20, toybox::kUiCut, "toybox_20");
+  toybox::verifyCutMetrics(toybox::fonts::kToybox30, toybox::kDisplayCut, "toybox_30");
+
+  ChessApp* app = new (std::nothrow) ChessApp(displayTarget);
+  if (app == nullptr) {
+    cpapp::logError("CHESS", "Out of memory starting Chess");
+    cp_request_exit(1);
+    return 1;
+  }
+  const int result = app->run();
+  delete app;
+  return result;
 }
