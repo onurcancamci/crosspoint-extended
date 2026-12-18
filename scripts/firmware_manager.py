@@ -359,12 +359,79 @@ def _group_descriptor(key: str) -> dict:
     }
 
 
-def build_groups(objects: list[dict], manifest: dict | None) -> list[dict]:
+GENERIC_TITLES = {"", "head", "latest", "main", "master"}
+
+
+def _meaningful_title(value, *, build_id: str = "", version: str = "") -> str:
+    title = str(value or "").strip()
+    if not title:
+        return ""
+    lowered = title.casefold()
+    if lowered in GENERIC_TITLES:
+        return ""
+    if any(code and lowered == str(code).casefold() for code in (build_id, version)):
+        return ""
+    return title
+
+
+def _pick_display_title(entry: dict, provenance: dict, build_id: str, version: str) -> str:
+    candidates = (
+        entry.get("title") if isinstance(entry, dict) else None,
+        provenance.get("title") if isinstance(provenance, dict) else None,
+        entry.get("commit_subject") if isinstance(entry, dict) else None,
+        provenance.get("commit_subject") if isinstance(provenance, dict) else None,
+    )
+    for candidate in candidates:
+        title = _meaningful_title(candidate, build_id=build_id, version=version)
+        if title:
+            return title
+    return ""
+
+
+def _build_metadata(entry: dict, provenance: dict, title: str) -> dict:
+    def pick(*keys):
+        for source in (entry, provenance):
+            if not isinstance(source, dict):
+                continue
+            for key in keys:
+                value = source.get(key)
+                if value not in (None, ""):
+                    return value
+        return ""
+
+    return {
+        "title": title,
+        "built_at": pick("built_at"),
+        "git_sha": pick("git_sha"),
+        "short_sha": pick("short_sha"),
+        "dirty": bool(pick("dirty")),
+        "commit_subject": pick("commit_subject"),
+        "branch": pick("branch"),
+    }
+
+
+def _latest_manifest_entry(entries: dict[str, dict]) -> dict | None:
+    if not entries:
+        return None
+    return max(
+        entries.values(),
+        key=lambda entry: (str(entry.get("built_at") or ""), str(entry.get("build_id") or "")),
+    )
+
+
+def build_groups(
+    objects: list[dict],
+    manifest: dict | None,
+    *,
+    latest_provenance: dict | None = None,
+    provenances: dict[str, dict] | None = None,
+) -> list[dict]:
     entries: dict[str, dict] = {}
     if isinstance(manifest, dict):
         for entry in manifest.get("builds", []):
             if isinstance(entry, dict) and entry.get("build_id"):
                 entries[str(entry["build_id"])] = entry
+    builds_provenance = provenances or {}
 
     groups: dict[str, dict] = {}
     for obj in objects:
@@ -386,19 +453,17 @@ def build_groups(objects: list[dict], manifest: dict | None) -> list[dict]:
         )
         if group["kind"] == "web-preview":
             build_id = group.get("build_id") or group["title"]
-            entry = entries.get(build_id)
-            if entry is not None:
-                version = str(entry.get("version") or build_id)
-                title = str(entry.get("title") or "").strip()
-                group["version"] = version
-                group["title"] = title or version or build_id
-                group["metadata"] = {
-                    "title": group["title"],
-                    "built_at": entry.get("built_at") or "",
-                    "git_sha": entry.get("git_sha") or "",
-                    "short_sha": entry.get("short_sha") or "",
-                    "dirty": bool(entry.get("dirty", False)),
-                }
+            entry = entries.get(build_id) or {}
+            nested = entry.get("provenance") if isinstance(entry.get("provenance"), dict) else {}
+            fetched = builds_provenance.get(build_id) if isinstance(builds_provenance.get(build_id), dict) else {}
+            provenance = {**nested, **fetched}
+            version = str(entry.get("version") or provenance.get("version") or build_id)
+            title = _pick_display_title(entry, provenance, build_id, version)
+            if not title:
+                title = str(entry.get("title") or provenance.get("title") or version or build_id).strip()
+            group["version"] = version
+            group["title"] = title or "Web preview"
+            group["metadata"] = _build_metadata(entry, provenance, group["title"])
         elif group["kind"] in ("firmware", "web-preview-latest") and group["version"] is None:
             group["version"] = group["title"]
         if group["kind"] == "web-preview":
@@ -406,6 +471,54 @@ def build_groups(objects: list[dict], manifest: dict | None) -> list[dict]:
             group["run_path"] = f"/run/{run_id}/"
         elif group["kind"] == "web-preview-latest":
             group["run_path"] = "/run/latest/"
+
+    latest_group = next(
+        (group for group in groups.values() if group["kind"] == "web-preview-latest"),
+        None,
+    )
+    if latest_group is not None:
+        source_group = None
+        source_entry = None
+        source_provenance = latest_provenance if isinstance(latest_provenance, dict) else {}
+        source_build_id = str(source_provenance.get("build_id") or "")
+        source_version = str(source_provenance.get("version") or "")
+        source_title = _pick_display_title({}, source_provenance, source_build_id, source_version)
+        if not source_title:
+            source_entry = _latest_manifest_entry(entries)
+            if source_entry is not None:
+                source_build_id = source_build_id or str(source_entry.get("build_id") or "")
+                nested = (
+                    source_entry.get("provenance")
+                    if isinstance(source_entry.get("provenance"), dict)
+                    else {}
+                )
+                source_group = groups.get(f"{WEB_PREVIEW_PREFIX}{source_build_id}/")
+                if source_group is not None:
+                    source_title = source_group["title"]
+                else:
+                    source_version = str(source_entry.get("version") or source_build_id)
+                    source_title = _pick_display_title(
+                        source_entry, nested, source_build_id, source_version
+                    ) or str(source_entry.get("title") or source_version or source_build_id)
+        if not source_title:
+            preview_groups = [group for group in groups.values() if group["kind"] == "web-preview"]
+            if preview_groups:
+                source_group = max(
+                    preview_groups, key=lambda group: group.get("last_modified", "")
+                )
+                source_build_id = source_build_id or str(source_group.get("build_id") or "")
+                source_title = source_group["title"]
+
+        latest_group["title"] = source_title or "Latest web preview"
+        if source_build_id:
+            latest_group["source_build_id"] = source_build_id
+        if source_group is not None and source_group.get("metadata"):
+            latest_group["metadata"] = dict(source_group["metadata"])
+            latest_group["metadata"]["title"] = latest_group["title"]
+        elif source_entry is not None or source_provenance:
+            latest_group["metadata"] = _build_metadata(
+                source_entry or {}, source_provenance, latest_group["title"]
+            )
 
     return sorted(
         groups.values(),
@@ -483,13 +596,19 @@ def manifest_summary(manifest: dict | None) -> dict | None:
     for entry in manifest.get("builds", []):
         if not isinstance(entry, dict):
             continue
-        build_id = entry.get("build_id", "")
-        title = entry.get("title") or entry.get("version") or build_id
+        build_id = str(entry.get("build_id", ""))
+        version = str(entry.get("version", ""))
+        provenance = entry.get("provenance") if isinstance(entry.get("provenance"), dict) else {}
+        title = _pick_display_title(entry, provenance, build_id, version) or str(
+            entry.get("title") or provenance.get("title") or version or build_id
+        )
         builds.append(
             {
                 "build_id": build_id,
-                "title": str(title),
-                "version": entry.get("version", ""),
+                "title": title,
+                "commit_subject": entry.get("commit_subject", ""),
+                "branch": entry.get("branch", ""),
+                "version": version,
                 "built_at": entry.get("built_at", ""),
                 "git_sha": entry.get("git_sha", ""),
                 "short_sha": entry.get("short_sha", ""),
@@ -505,6 +624,24 @@ def manifest_summary(manifest: dict | None) -> dict | None:
     }
 
 
+def read_json_object(s3, bucket: str, key: str) -> dict | None:
+    try:
+        raw = s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        data = json.loads(raw)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def preview_build_id_from_key(key: str) -> str | None:
+    if not key.startswith(WEB_PREVIEW_PREFIX) or not key.endswith("/provenance.json"):
+        return None
+    rest = key[len(WEB_PREVIEW_PREFIX) : -len("/provenance.json")]
+    if not rest or "/" in rest or rest in (".", "..", "latest"):
+        return None
+    return rest
+
+
 def list_artifacts(s3, bucket: str) -> dict:
     objects = list_objects_under(s3, bucket, ROOT_PREFIX)
     manifest = None
@@ -513,7 +650,37 @@ def list_artifacts(s3, bucket: str) -> dict:
         manifest = read_manifest(s3, bucket)
     except ManifestError as exc:
         manifest_error = str(exc)
-    groups = build_groups(objects, manifest)
+
+    entries: dict[str, dict] = {}
+    if isinstance(manifest, dict):
+        for entry in manifest.get("builds", []):
+            if isinstance(entry, dict) and entry.get("build_id"):
+                entries[str(entry["build_id"])] = entry
+
+    provenances: dict[str, dict] = {}
+    latest_provenance = None
+    for obj in objects:
+        key = obj["key"]
+        if key == f"{WEB_PREVIEW_PREFIX}latest/provenance.json":
+            latest_provenance = read_json_object(s3, bucket, key)
+            continue
+        build_id = preview_build_id_from_key(key)
+        if not build_id:
+            continue
+        entry = entries.get(build_id) or {}
+        nested = entry.get("provenance") if isinstance(entry.get("provenance"), dict) else {}
+        version = str(entry.get("version") or "")
+        if not _pick_display_title(entry, nested, build_id, version):
+            provenance = read_json_object(s3, bucket, key)
+            if provenance is not None:
+                provenances[build_id] = provenance
+
+    groups = build_groups(
+        objects,
+        manifest,
+        latest_provenance=latest_provenance,
+        provenances=provenances,
+    )
     return {
         "prefix": ROOT_PREFIX,
         "objects": objects,
@@ -959,6 +1126,9 @@ INDEX_HTML = r"""<!doctype html>
           if (group.metadata && group.metadata.dirty) parts.push("dirty tree");
           if (group.kind === "web-preview" && group.build_id && group.build_id !== group.title) {
             parts.push(group.build_id);
+          }
+          if (group.kind === "web-preview-latest" && group.source_build_id) {
+            parts.push("copy of " + group.source_build_id);
           }
           main.appendChild(el("div", "version-meta", parts.join(" · ")));
           row.appendChild(main);

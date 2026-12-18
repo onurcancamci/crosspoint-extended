@@ -180,7 +180,24 @@
         }
 
         function buildLabel(build) {
-          return build.title || build.version || build.build_id || "unknown build";
+          var version = String(build.version || "");
+          var buildId = String(build.build_id || "");
+          var generic = { "": true, head: true, latest: true, main: true, master: true };
+          var candidates = [
+            build.title,
+            build.provenance && build.provenance.title,
+            build.commit_subject,
+            build.provenance && build.provenance.commit_subject,
+          ];
+          for (var i = 0; i < candidates.length; i++) {
+            var candidate = String(candidates[i] || "").trim();
+            if (!candidate) continue;
+            var lowered = candidate.toLowerCase();
+            if (generic[lowered]) continue;
+            if (lowered === version.toLowerCase() || lowered === buildId.toLowerCase()) continue;
+            return candidate;
+          }
+          return build.title || build.commit_subject || build.version || build.build_id || "unknown build";
         }
 
         function renderBuild(build) {
