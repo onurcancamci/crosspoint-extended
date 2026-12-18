@@ -5,7 +5,7 @@
 #include "SdAppScanner.h"
 #include "activities/UiListActivity.h"
 
-// Home's app folder: built-in apps followed by /Apps/*.bin native SD apps.
+// Home's app folder: /Apps/*.bin native SD apps.
 class AppsActivity final : public UiListActivity {
  public:
   AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
@@ -13,8 +13,6 @@ class AppsActivity final : public UiListActivity {
   void onEnter() override;
 
  private:
-  static constexpr int kBuiltInCount = 1;
-
   std::vector<SdAppEntry> sdApps_;
   std::vector<freeink::ui::ListItem> rowItems_{};
 

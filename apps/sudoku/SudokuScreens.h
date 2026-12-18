@@ -5,7 +5,8 @@
 // screen against a fake draw target and ask what it drew and what it made
 // tappable.
 
-#include "../../components/toybox/ToyboxScreen.h"
+#include <ToyboxScreen.h>
+
 #include "SudokuFlow.h"
 #include "SudokuGame.h"
 

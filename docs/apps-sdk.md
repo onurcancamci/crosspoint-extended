@@ -15,8 +15,8 @@ python3 scripts/build_app.py examples/apps/smoke
 ```
 
 Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
-**Home → APPS**. Built-in Sudoku stays first in the list; SD apps (including
-Calculator from `apps/calculator/` and Chess from `apps/chess/`) follow in
+**Home → APPS**. SD apps (Calculator from `apps/calculator/`, Chess from
+`apps/chess/`, Sudoku from `apps/sudoku/` and Tally) appear in
 case-insensitive name order. Selecting an SD app loads it
 into RAM and runs it in place; Back exits to the Apps menu.
 
@@ -45,8 +45,11 @@ persisted state path (`/.crosspoint/apps/tally/state`).
   `/.crosspoint/apps/calculator/`. Build it with
   `python3 scripts/build_app.py apps/calculator` →
   `apps/calculator/build/calculator.bin`.
-- `apps/sudoku/` — documentation/placeholder folder for the remaining built-in
-  app. Its implementation stays in `src/activities/sudoku/`.
+- `apps/sudoku/` — runnable Sudoku SD-card app (`SudokuCore`, `SudokuGame`,
+  `SudokuFlow`, `SudokuScreens`, `SudokuApp`), using the Toybox framework and
+  `toybox_10`/`toybox_20`/`toybox_30` cuts; saves under
+  `/.crosspoint/apps/sudoku/`. Build it with
+  `python3 scripts/build_app.py apps/sudoku` → `apps/sudoku/build/sudoku.bin`.
 - `apps/README.md` — app folder overview and build commands.
 
 Build one app with `python3 scripts/build_app.py apps/<name>` or all apps with

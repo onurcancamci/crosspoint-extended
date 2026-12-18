@@ -1,8 +1,8 @@
 #include "SudokuScreens.h"
 
-#include <cstdio>
+#include <ToyboxFormat.h>
 
-#include "../../components/toybox/ToyboxFormat.h"
+#include <cstdio>
 
 namespace sudokuui {
 

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 
-#include "../sudoku/SudokuActivity.h"
 #include "AppHostActivity.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -16,7 +15,6 @@ namespace fui = freeink::ui;
 
 namespace {
 constexpr int16_t ICON_SIZE = 32;
-constexpr const char* BUILTIN_LABELS[] = {"Sudoku"};
 }  // namespace
 
 AppsActivity::AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -32,19 +30,12 @@ void AppsActivity::onEnter() {
 
 void AppsActivity::rebuildRows() {
   rowItems_.clear();
-  rowItems_.reserve(static_cast<size_t>(kBuiltInCount) + sdApps_.size());
-  for (int i = 0; i < kBuiltInCount; ++i) {
-    freeink::ui::ListItem item{};
-    item.label = BUILTIN_LABELS[i];
-    item.icon = fui::bitmapFromIcon(icon_blocks_32);
-    item.actionValue = static_cast<int16_t>(i);
-    rowItems_.push_back(item);
-  }
+  rowItems_.reserve(sdApps_.size());
   for (size_t i = 0; i < sdApps_.size(); ++i) {
     freeink::ui::ListItem item{};
     item.label = sdApps_[i].displayName.c_str();
     item.icon = fui::bitmapFromIcon(icon_blocks_32);
-    item.actionValue = static_cast<int16_t>(kBuiltInCount + static_cast<int>(i));
+    item.actionValue = static_cast<int16_t>(i);
     rowItems_.push_back(item);
   }
 }
@@ -74,15 +65,10 @@ void AppsActivity::activateIndex(const int index) {
   if (index < 0 || index >= listCount()) return;
   app.clearTapFlash();
 
-  std::unique_ptr<Activity> activity;
-  if (index < kBuiltInCount) {
-    activity = SudokuActivity::create(renderer, mappedInput);
-  } else {
-    const size_t sdIndex = static_cast<size_t>(index - kBuiltInCount);
-    if (sdIndex >= sdApps_.size()) return;
-    activity =
-        makeUniqueNoThrow<AppHostActivity>(renderer, mappedInput, sdApps_[sdIndex].path, sdApps_[sdIndex].displayName);
-  }
+  const size_t sdIndex = static_cast<size_t>(index);
+  if (sdIndex >= sdApps_.size()) return;
+  std::unique_ptr<Activity> activity =
+      makeUniqueNoThrow<AppHostActivity>(renderer, mappedInput, sdApps_[sdIndex].path, sdApps_[sdIndex].displayName);
   if (!activity) {
     LOG_ERR("APPS", "OOM: could not start app %d", index);
     return;

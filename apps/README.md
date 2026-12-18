@@ -1,6 +1,6 @@
 # CrossPoint apps
 
-This folder holds SD-card native app sources and folders for the built-in apps.
+This folder holds SD-card native app sources.
 External apps are compiled against the public SDK in `include/crosspoint_apps/`
 and copied to `/Apps/<name>.bin` on the device SD card. See
 [`docs/apps-sdk.md`](../docs/apps-sdk.md) for the ABI, API and file format.
@@ -15,6 +15,8 @@ python3 scripts/build_app.py apps/chess
 # → apps/chess/build/chess.bin
 python3 scripts/build_app.py apps/calculator
 # → apps/calculator/build/calculator.bin
+python3 scripts/build_app.py apps/sudoku
+# → apps/sudoku/build/sudoku.bin
 
 # Build every app folder that has C/C++ sources
 python3 scripts/build_apps.py --output-dir build/apps
@@ -32,7 +34,7 @@ found, install PlatformIO packages with `pio pkg install` or set
 | `apps/tally/` | Runnable Tally counter example: source, README and persisted state at `/.crosspoint/apps/tally/state`. |
 | `apps/calculator/` | Runnable Calculator SD-card app: source, README and persisted state under `/.crosspoint/apps/calculator/`. |
 | `apps/chess/` | Runnable Chess SD-card app: source, README and persisted state under `/.crosspoint/apps/chess/`. |
-| `apps/sudoku/` | Sudoku documentation; built-in implementation lives in `src/activities/sudoku/`. Reserved for a future external app. |
+| `apps/sudoku/` | Runnable Sudoku SD-card app: source, README and persisted state under `/.crosspoint/apps/sudoku/`. |
 
 Nightly releases build the apps and attach their `.bin` files alongside the
 firmware images. Copy an app `.bin` to `/Apps/` on the SD card, then launch it
