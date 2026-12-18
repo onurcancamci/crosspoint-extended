@@ -1,6 +1,6 @@
 # SD-Card Native Applications — Implementation Plan
 
-Status: implemented (ABI 1, ET_REL loader)
+Status: implemented (host ABI 2, ET_REL loader, app-only distribution)
 Target: Xteink X4 Pro (ESP32-S3, 16 MB flash, 8 MB PSRAM, 480×800 e-ink)
 Scope note: fork-only feature. Replaces the earlier
 `docs/sd-card-applications.md` investigation (VM/script app packages), which
@@ -18,14 +18,15 @@ Allow users to drop compiled applications on the SD card and launch them from
 SD card:
   /Apps/
     tally.bin
-    backgammon.bin
     calculator.bin
+    chess.bin
+    sudoku.bin
 
 Device:
-  Home → APPS
-    CALCULATOR   (built-in, unchanged)
-    SUDOKU       (built-in, unchanged)
-    CHESS        (built-in, unchanged)
+  Home → APPS (scan of /Apps/*.bin only)
+    CALCULATOR   (from /Apps/calculator.bin)
+    CHESS        (from /Apps/chess.bin)
+    SUDOKU       (from /Apps/sudoku.bin)
     TALLY        (from /Apps/tally.bin)
   Select TALLY → app loads into memory and runs
   Exit app → returns to APPS menu, no reboot
@@ -53,7 +54,7 @@ Explicit non-goals for the first pass:
 - multiple apps resident at once;
 - C++ standard library / exceptions / RTTI across the ABI boundary;
 - dynamic libraries or app-to-app linking;
-- replacing built-in Calculator/Sudoku/Chess exports.
+- keeping built-in Calculator/Sudoku/Chess/Toybox code in the firmware; all apps are distributed separately as SD-card binaries under `/Apps/`.
 
 ---
 
@@ -176,12 +177,12 @@ require a compatibility shim or fail at load with a readable error.
 
 ### 2.6 App menu integration
 
-- Extend `AppsActivity` to list built-in apps followed by discovered SD apps.
+- Extend `AppsActivity` to list only discovered SD apps from `/Apps/*.bin` (no built-in app list; an empty or missing directory shows an empty list).
 - Scanner reads `/Apps/*.bin`, validates the ELF header + metadata, shows
   display name, and skips/reports invalid files without crashing.
 - Activating an SD app pushes an `AppHostActivity` that owns the loader and
   lifecycle; on exit/pop, control returns to Apps.
-- No SD app requires a reboot or OTA. Built-in apps remain unchanged.
+- No SD app requires a reboot or OTA. The firmware contains no built-in app or Toybox code; the app-side framework lives in `sdk/framework/` and is linked selectively into each app.
 
 ---
 
@@ -204,7 +205,7 @@ Behavior:
 Acceptance tests:
 
 1. With firmware flashed and `tally.bin` copied to `/Apps/`, Home → APPS lists
-   TALLY next to built-in apps.
+   TALLY among the discovered `/Apps/*.bin` apps.
 2. Launching TALLY runs without reboot; increment/decrement draws correctly;
    exit returns to APPS.
 3. Count persists after exiting and after a device restart.
@@ -221,22 +222,28 @@ Acceptance tests:
 
 ## 4. Implementation layout
 
-Proposed new files/areas (names adjustable):
+Implemented files/areas:
 
-- `lib/AppRuntime/` or `src/apps/runtime/` — ELF parser, loader, relocator,
-  cache helpers, export table, app host activity, scanner, metadata parser.
-- `include/crosspoint_apps/` (or `sdk/include/`) — public C SDK header(s)
-  included by apps and implemented by firmware.
-- `apps/tally/` — tally counter source + README/build instructions.
-- `scripts/build_app.py` — builds an app ELF with the pinned Xtensa toolchain,
-  applies the app linker script, and optionally emits/validates metadata.
+- `lib/AppRuntime/` — ELF parser, loader, relocator, export table and metadata
+  parser; `src/activities/apps/` — host API, app host activity and `/Apps/*.bin`
+  scanner.
+- `include/crosspoint_apps/` — public C SDK header(s) included by apps and
+  implemented by firmware.
+- `apps/tally/`, `apps/calculator/`, `apps/chess/`, `apps/sudoku/` — app sources
+  and READMEs; the full app-side Toybox framework lives under
+  `sdk/framework/toybox/` and is compiled only into apps.
+- `scripts/build_app.py` / `scripts/build_apps.py` — build app ELFs with the
+  pinned Xtensa toolchain and emit `.sdk.json` linkage reports;
+  `scripts/validate_release_apps.py` validates size/selectivity/ABI/host symbols
+  and stages metadata-named release assets.
 - `docs/apps-sdk.md` — app author guide (ABI, API reference, format,
-  compatibility policy).
+  compatibility policy, release asset naming).
 - Host test(s) for ELF header/metadata validation and relocation lookup logic
   under `test/`; hardware verification checklist in this plan/README.
 
-Firmware build stays `pio run -e x4pro` (or `x4pro-gh_release` for CI); release
-attachment is the app-only firmware image, **not** `-full.bin`.
+Firmware build stays `pio run -e x4pro` (or `x4pro-gh_release` for CI); releases
+attach the app-only firmware image, the `-full.bin` USB image, and the four
+metadata-named SD-card app `.bin` assets.
 
 ---
 

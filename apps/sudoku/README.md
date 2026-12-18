@@ -10,6 +10,11 @@ python3 scripts/build_app.py apps/sudoku
 # → apps/sudoku/build/sudoku.bin
 ```
 
+Nightly releases attach this app as `sudoku-abi2-1.bin` (named
+`<app>-abi<required_abi>-<app_version>.bin` from its `cp_app_metadata`, never
+from the firmware version). Copy either the built `.bin` or the release asset to
+`/Apps/` on the SD card.
+
 - `SudokuCore.*` — rules, difficulty ladder, puzzle generator and hints.
   Freestanding, no heap and no renderer.
 - `SudokuGame.h` — the player's board: entries, pencil marks, undo, armed

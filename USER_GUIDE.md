@@ -37,6 +37,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
       - [Cover settings](#cover-settings)
       - [Custom images](#custom-images)
     - [3.8 Custom Fonts (SD Card)](#38-custom-fonts-sd-card)
+    - [3.9 SD-Card Apps](#39-sd-card-apps)
   - [4. Reading Mode](#4-reading-mode)
     - [Page Turning](#page-turning)
     - [Chapter Navigation](#chapter-navigation)
@@ -109,7 +110,7 @@ Upon turning the device on for the first time, you will be placed on the **[Home
 
 ### 3.1 Home Screen
 
-The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, or **[Settings](#36-settings)**.
+The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, **[Settings](#36-settings)**, or **[APPS](#39-sd-card-apps)** for installed SD-card apps.
 
 When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
 
@@ -654,6 +655,27 @@ Once installed, custom fonts appear in **Settings → Reader → Font Family** a
 If the reader shows **Damaged font file**, a `.cpfont` file on the SD card is broken (for example, from an interrupted copy). The affected characters are drawn blank. Delete the font family's folder and install it again.
 
 See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation details and SD card folder structure.
+
+### 3.9 SD-Card Apps
+
+CrossPoint firmware does not include built-in Calculator, Chess, Sudoku or Tally code. They are standalone native apps distributed as `.bin` files and stored on the SD card.
+
+1. Download the app `.bin` files from the device's GitHub release page, or build them as described in [apps/README.md](./apps/README.md).
+2. Copy the `.bin` files into `/Apps/` on the SD card. Create the folder if it does not exist. The filename is not significant; app identity, display name and version come from the binary metadata.
+3. On the device, open **Home → APPS** and select an app. Apps are listed in alphabetical order by display name, and Back returns to the Apps menu. If `/Apps/` is missing or empty, the Apps screen simply shows no entries; an invalid or incompatible `.bin` shows an error and returns to the Apps menu.
+
+Release asset names use the app's own metadata version and the host ABI it requires, not the firmware version: `<app>-abi<required_abi>-<app_version>.bin`. For the current release these are `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-1.bin` and `sudoku-abi2-1.bin`; copy them to `/Apps/` (for example as `/Apps/calculator.bin`).
+
+App saves are stored on the SD card under `/.crosspoint/apps/<app-id>/`:
+
+```text
+/.crosspoint/apps/calculator/{calc.cfg,calc.hist,calc.vars}
+/.crosspoint/apps/chess/{chess.cfg,chess.sav}
+/.crosspoint/apps/sudoku/sudoku.sav
+/.crosspoint/apps/tally/state
+```
+
+Firmware updates and OTA do not touch `/Apps/` or `/.crosspoint/apps/`, so apps and their saves survive updates. Deleting `/.crosspoint/` removes all saves along with settings and caches. App controls and details are in [Calculator](./apps/calculator/README.md), [Chess](./apps/chess/README.md), [Sudoku](./apps/sudoku/README.md) and [Tally](./apps/tally/README.md); build and ABI details are in [docs/apps-sdk.md](./docs/apps-sdk.md).
 
 ---
 

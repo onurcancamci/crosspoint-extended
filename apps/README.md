@@ -36,6 +36,12 @@ found, install PlatformIO packages with `pio pkg install` or set
 | `apps/chess/` | Runnable Chess SD-card app: source, README and persisted state under `/.crosspoint/apps/chess/`. |
 | `apps/sudoku/` | Runnable Sudoku SD-card app: source, README and persisted state under `/.crosspoint/apps/sudoku/`. |
 
-Nightly releases build the apps and attach their `.bin` files alongside the
-firmware images. Copy an app `.bin` to `/Apps/` on the SD card, then launch it
-from **Home → APPS**.
+Nightly releases build all four apps and attach them alongside the firmware
+images, named from each app's `cp_app_metadata` as
+`<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,
+`calculator-abi2-1.bin`, `chess-abi2-1.bin`, `sudoku-abi2-1.bin`). The firmware
+itself contains no built-in apps or Toybox code. Copy an app `.bin` to `/Apps/`
+on the SD card, then launch it from **Home → APPS**; app saves live under
+`/.crosspoint/apps/<id>/`. The release workflow validates every binary with
+`scripts/validate_release_apps.py` before publishing (4 MiB cap, selective
+framework/font cuts and host symbol allowlist).

@@ -10,6 +10,11 @@ python3 scripts/build_app.py apps/calculator
 # → apps/calculator/build/calculator.bin
 ```
 
+Nightly releases attach this app as `calculator-abi2-1.bin` (named
+`<app>-abi<required_abi>-<app_version>.bin` from its `cp_app_metadata`, never
+from the firmware version). Copy either the built `.bin` or the release asset to
+`/Apps/` on the SD card.
+
 A text-first scientific calculator, solver, CAS-lite and grapher. It uses the
 app SDK framebuffer over FreeInkUI's `DisplayTarget` and the generated
 `calc_6_regular`, `calc_8_regular`, `calc_8_bold`, `calc_10_regular` and

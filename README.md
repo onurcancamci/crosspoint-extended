@@ -58,6 +58,8 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
 
+- **SD-card apps (X4 Pro)**: Calculator, Chess, Sudoku and Tally are standalone native apps distributed separately from the firmware. Copy app binaries from the [releases page](https://github.com/onurcancamci/crosspoint-extended/releases) into `/Apps/` on the SD card and launch them from **Home → APPS**. The firmware contains no built-in app code; app saves live under `/.crosspoint/apps/<id>/`. See the [app SDK and release guide](docs/apps-sdk.md) and the [app overview](apps/README.md) for [Calculator](apps/calculator/README.md), [Chess](apps/chess/README.md), [Sudoku](apps/sudoku/README.md) and [Tally](apps/tally/README.md).
+
 ### Coming soon:
 
 - More themes.
@@ -164,6 +166,7 @@ Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` 
 - [Contributing docs](./docs/contributing/README.md)
 - [Touch and UI development](./docs/contributing/touch-and-ui.md) - how to build new screens on the FreeInkUI activity bases (UiListActivity and friends), plus build envs for the non-Xteink touch devices
 - [Local firmware manager](./docs/firmware-manager.md) - browse and clean up S3 artifacts beneath `firmwares/`
+- [SD-card apps](./apps/README.md) - Calculator, Chess, Sudoku and Tally: install from release `.bin` files into `/Apps/`, or build new apps with the [app SDK guide](./docs/apps-sdk.md)
 
 ---
 
