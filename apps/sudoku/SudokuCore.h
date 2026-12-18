@@ -217,7 +217,7 @@ struct Puzzle {
 };
 
 // Scratch for the generator. Owned by the caller so nothing here needs the heap
-// and nothing sits in .bss: about 1.1KB, which is a member of the Activity.
+// and nothing sits in .bss: about 1.1KB, which is a member of SudokuApp.
 struct Workspace {
   uint8_t order[kCells][kSize];
   uint8_t next[kCells];
@@ -256,7 +256,7 @@ bool carve(Puzzle& out, const uint8_t solution[kCells], Workspace& work, uint32_
 // rather than silent.
 //
 // `attempts` is a hard bound and the caller is expected to loop across render
-// passes rather than raise it: see SudokuActivity, which keeps GENERATING on
+// passes rather than raise it: see SudokuApp, which keeps GENERATING on
 // screen instead of pinning the main loop.
 bool generate(Puzzle& out, Level level, Workspace& work, uint32_t& rng, int attempts = 24);
 
