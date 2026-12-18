@@ -14,7 +14,7 @@
 
 CP_APP_METADATA("smoke", "SDK Smoke", 1, CP_HOST_ABI_VERSION);
 
-int cp_app_entry(void) {
+extern "C" int cp_app_entry(void) {
   cpapp::logInfo("SMOKE", "C++ SDK runtime smoke app");
 
   int* scratch = new int[4];

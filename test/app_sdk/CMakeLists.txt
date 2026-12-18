@@ -79,6 +79,11 @@ add_test(NAME AppSdkCxxHeadersTest COMMAND AppSdkCxxHeadersTest)
 
 add_executable(AppSdkBuildTest
   SdkBuildTest.cpp
+  ${REPO_ROOT}/lib/AppRuntime/AppElf.cpp
+)
+
+target_include_directories(AppSdkBuildTest PRIVATE
+  ${REPO_ROOT}/lib/AppRuntime
 )
 
 target_compile_definitions(AppSdkBuildTest PRIVATE
