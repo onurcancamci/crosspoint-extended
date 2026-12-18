@@ -13,7 +13,7 @@ class AppsActivity final : public UiListActivity {
   void onEnter() override;
 
  private:
-  static constexpr int kBuiltInCount = 2;
+  static constexpr int kBuiltInCount = 1;
 
   std::vector<SdAppEntry> sdApps_;
   std::vector<freeink::ui::ListItem> rowItems_{};

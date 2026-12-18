@@ -15,9 +15,9 @@ python3 scripts/build_app.py examples/apps/smoke
 ```
 
 Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
-**Home → APPS**. Built-in Calculator and Sudoku stay first in the list;
-SD apps (including Chess from `apps/chess/`) follow in case-insensitive name
-order. Selecting an SD app loads it
+**Home → APPS**. Built-in Sudoku stays first in the list; SD apps (including
+Calculator from `apps/calculator/` and Chess from `apps/chess/`) follow in
+case-insensitive name order. Selecting an SD app loads it
 into RAM and runs it in place; Back exits to the Apps menu.
 
 See `apps/tally/README.md` for the hello-world app, its controls and
@@ -39,9 +39,14 @@ persisted state path (`/.crosspoint/apps/tally/state`).
   `ChessPieces`, `ChessScreens`, `ChessApp`), saves under
   `/.crosspoint/apps/chess/`. Build it with
   `python3 scripts/build_app.py apps/chess` → `apps/chess/build/chess.bin`.
-- `apps/calculator/`, `apps/sudoku/` — documentation/placeholder folders for
-  the remaining built-in apps. Their implementations stay in
-  `src/activities/`; these folders are reserved for future external app sources.
+- `apps/calculator/` — runnable Calculator SD-card app (engine, editor, layout,
+  screens and entrypoint), using FreeInkUI's `DisplayTarget` and the five
+  generated `calc_*` app `BitmapFont` cuts; saves under
+  `/.crosspoint/apps/calculator/`. Build it with
+  `python3 scripts/build_app.py apps/calculator` →
+  `apps/calculator/build/calculator.bin`.
+- `apps/sudoku/` — documentation/placeholder folder for the remaining built-in
+  app. Its implementation stays in `src/activities/sudoku/`.
 - `apps/README.md` — app folder overview and build commands.
 
 Build one app with `python3 scripts/build_app.py apps/<name>` or all apps with

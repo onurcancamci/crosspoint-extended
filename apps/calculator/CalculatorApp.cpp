@@ -1,15 +1,14 @@
-#include "CalculatorActivity.h"
-
-#include <Arduino.h>
-#include <Logging.h>
-#include <Memory.h>
+#include "CalculatorApp.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 #include "CalcFormat.h"
+
+CP_APP_METADATA("calculator", "Calculator", 1, CP_HOST_ABI_VERSION);
 
 namespace c = calc;
 
@@ -47,16 +46,16 @@ constexpr const char* kHelpPages[kHelpPageCount][5] = {
      "CAS trees and solver budgets are bounded.", "Errors never crash the calculator."},
 };
 
-int textWidth(const GfxRenderer& renderer, const int fontId, const char* text) {
-  return renderer.getTextWidth(fontId, text);
+int textWidth(const calc::CalcCanvas& canvas, const int fontId, const char* text) {
+  return canvas.getTextWidth(fontId, text);
 }
 
 // Chooses the largest font that fits; when even the smallest overflows, copies
 // a UTF-8-safe prefix with an ellipsis into `scratch`.
-const char* fitText(const GfxRenderer& renderer, const char* text, const int maxWidth, const int* fonts,
+const char* fitText(const calc::CalcCanvas& canvas, const char* text, const int maxWidth, const int* fonts,
                     const int fontCount, int& fontId, char* scratch, const size_t scratchSize) {
   for (int i = 0; i < fontCount; ++i) {
-    if (textWidth(renderer, fonts[i], text) <= maxWidth) {
+    if (textWidth(canvas, fonts[i], text) <= maxWidth) {
       fontId = fonts[i];
       return text;
     }
@@ -73,40 +72,39 @@ const char* fitText(const GfxRenderer& renderer, const char* text, const int max
   }
   scratch[used] = '\0';
   const char* ellipsis = "\xE2\x80\xA6";
-  while (used > 0 && textWidth(renderer, fontId, scratch) + textWidth(renderer, fontId, ellipsis) > maxWidth) {
+  while (used > 0 && textWidth(canvas, fontId, scratch) + textWidth(canvas, fontId, ellipsis) > maxWidth) {
     used = static_cast<size_t>(c::utf8PreviousBoundary(scratch, static_cast<int>(used)));
     scratch[used] = '\0';
   }
-  if (textWidth(renderer, fontId, scratch) + textWidth(renderer, fontId, ellipsis) <= maxWidth &&
-      used + 4 < scratchSize) {
+  if (textWidth(canvas, fontId, scratch) + textWidth(canvas, fontId, ellipsis) <= maxWidth && used + 4 < scratchSize) {
     std::memcpy(scratch + used, ellipsis, 4);
   }
   return scratch;
 }
 
-void drawCenteredInBox(const GfxRenderer& renderer, const c::CalcRect& box, const char* text, const bool black,
+void drawCenteredInBox(calc::CalcCanvas& canvas, const c::CalcRect& box, const char* text, const bool black,
                        const int* fonts, const int fontCount) {
   if (text == nullptr || text[0] == '\0') return;
   int fontId = fonts[fontCount - 1];
   char scratch[136];
-  const char* fitted = fitText(renderer, text, box.w - 6, fonts, fontCount, fontId, scratch, sizeof(scratch));
+  const char* fitted = fitText(canvas, text, box.w - 6, fonts, fontCount, fontId, scratch, sizeof(scratch));
   if (fitted[0] == '\0') return;
-  const int width = textWidth(renderer, fontId, fitted);
+  const int width = textWidth(canvas, fontId, fitted);
   const int x = box.x + (box.w - width) / 2;
-  c::drawTextCentered(renderer, fontId, x, box.y, box.h, fitted, black);
+  canvas.drawTextCentered(fontId, x, box.y, box.h, fitted, black);
 }
 
-void drawLeftInBox(const GfxRenderer& renderer, const c::CalcRect& box, const int leftPad, const char* text,
+void drawLeftInBox(calc::CalcCanvas& canvas, const c::CalcRect& box, const int leftPad, const char* text,
                    const bool black, const int* fonts, const int fontCount) {
   if (text == nullptr || text[0] == '\0') return;
   int fontId = fonts[fontCount - 1];
   char scratch[136];
-  const char* fitted = fitText(renderer, text, box.w - leftPad * 2, fonts, fontCount, fontId, scratch, sizeof(scratch));
+  const char* fitted = fitText(canvas, text, box.w - leftPad * 2, fonts, fontCount, fontId, scratch, sizeof(scratch));
   if (fitted[0] == '\0') return;
-  c::drawTextCentered(renderer, fontId, box.x + leftPad, box.y, box.h, fitted, black);
+  canvas.drawTextCentered(fontId, box.x + leftPad, box.y, box.h, fitted, black);
 }
 
-void drawArrowGlyph(const GfxRenderer& renderer, const c::CalcRect& box, const int direction) {
+void drawArrowGlyph(calc::CalcCanvas& canvas, const c::CalcRect& box, const int direction) {
   const int cx = box.x + box.w / 2;
   const int cy = box.y + box.h / 2;
   constexpr int kArm = 8;
@@ -115,16 +113,16 @@ void drawArrowGlyph(const GfxRenderer& renderer, const c::CalcRect& box, const i
     const int half = (kArm * (i + 1)) / kSpan;
     switch (direction) {
       case 0:  // up
-        renderer.fillRect(cx - half, cy - kSpan / 2 + i, half * 2 + 1, 1, true);
+        canvas.fillRect(cx - half, cy - kSpan / 2 + i, half * 2 + 1, 1, true);
         break;
       case 1:  // down
-        renderer.fillRect(cx - half, cy + kSpan / 2 - i, half * 2 + 1, 1, true);
+        canvas.fillRect(cx - half, cy + kSpan / 2 - i, half * 2 + 1, 1, true);
         break;
       case 2:  // left
-        renderer.fillRect(cx - kSpan / 2 + i, cy - half, 1, half * 2 + 1, true);
+        canvas.fillRect(cx - kSpan / 2 + i, cy - half, 1, half * 2 + 1, true);
         break;
       default:  // right
-        renderer.fillRect(cx + kSpan / 2 - i, cy - half, 1, half * 2 + 1, true);
+        canvas.fillRect(cx + kSpan / 2 - i, cy - half, 1, half * 2 + 1, true);
         break;
     }
   }
@@ -161,7 +159,7 @@ void copySpanBounded(char* destination, const size_t capacity, const char* sourc
   destination[used] = '\0';
 }
 
-void drawDottedLine(const GfxRenderer& renderer, const double x0, const double y0, const double x1, const double y1) {
+void drawDottedLine(calc::CalcCanvas& canvas, const double x0, const double y0, const double x1, const double y1) {
   const int ix0 = static_cast<int>(std::lround(x0));
   const int iy0 = static_cast<int>(std::lround(y0));
   const int ix1 = static_cast<int>(std::lround(x1));
@@ -173,7 +171,7 @@ void drawDottedLine(const GfxRenderer& renderer, const double x0, const double y
   for (int i = 0; i <= steps; i += 6) {
     const int x = ix0 + dx * i / steps;
     const int y = iy0 + dy * i / steps;
-    renderer.fillRect(x, y, 2, 2, true);
+    canvas.fillRect(x, y, 2, 2, true);
   }
 }
 
@@ -210,14 +208,29 @@ void formatWindowLine(const c::CalcConfig& config, char* line, const size_t size
 
 }  // namespace
 
-std::unique_ptr<Activity> CalculatorActivity::create(GfxRenderer& renderer, MappedInputManager& mappedInput) {
-  return makeUniqueNoThrow<CalculatorActivity>(renderer, mappedInput);
+CalculatorApp::CalculatorApp(freeink::ui::DisplayTarget& displayTarget) : canvas_(displayTarget) {}
+
+int CalculatorApp::run() {
+  initialize();
+  while (!cp_exit_requested()) {
+    if (updateRequested_) {
+      render();
+      updateRequested_ = false;
+    }
+    if (cp_exit_requested()) break;
+    const cpapp::InputState input = cpapp::pollInput();
+    handleInput(input);
+    if (!updateRequested_) cp_delay_ms(20);
+  }
+  saveNow();
+  historyStorage_.release();
+  history_ = nullptr;
+  return 0;
 }
 
-void CalculatorActivity::onEnter() {
-  Activity::onEnter();
-  c::ensureFonts(renderer);
-  layout_ = c::makeLayout(renderer.getScreenWidth(), renderer.getScreenHeight());
+void CalculatorApp::initialize() {
+  c::ensureStorage();
+  layout_ = c::makeLayout(canvas_.getScreenWidth(), canvas_.getScreenHeight());
 
   const c::FontMetrics metrics = c::metricsFor(c::kFont10);
   const int advance = metrics.advanceX > 0 ? metrics.advanceX : 13;
@@ -230,7 +243,7 @@ void CalculatorActivity::onEnter() {
   context_.reset();
   context_.angleMode = config_.angleMode;
   context_.format = config_.format;
-  uint32_t seed = static_cast<uint32_t>(millis()) * 2654435761u + 1u;
+  uint32_t seed = static_cast<uint32_t>(cpapp::millis()) * 2654435761u + 1u;
   context_.rngState = seed != 0 ? seed : 1u;
   c::loadVars(context_, ast_, engineResult_);
 
@@ -261,19 +274,7 @@ void CalculatorActivity::onEnter() {
   requestUpdate();
 }
 
-void CalculatorActivity::onExit() {
-  saveNow();
-  historyStorage_.release();
-  history_ = nullptr;
-  Activity::onExit();
-}
-
-bool CalculatorActivity::handleHomeGesture() {
-  saveNow();
-  return false;
-}
-
-void CalculatorActivity::saveNow() {
+void CalculatorApp::saveNow() {
   config_.angleMode = context_.angleMode;
   config_.format = context_.format;
   c::saveConfig(config_);
@@ -281,7 +282,7 @@ void CalculatorActivity::saveNow() {
   c::saveVars(context_);
 }
 
-const char* CalculatorActivity::currentAngleLabel() const {
+const char* CalculatorApp::currentAngleLabel() const {
   switch (context_.angleMode) {
     case c::AngleMode::Degrees:
       return "DEG";
@@ -293,7 +294,7 @@ const char* CalculatorActivity::currentAngleLabel() const {
   return "DEG";
 }
 
-const char* CalculatorActivity::keyLabel(const c::KeyDef& key, char* buffer, const size_t size) const {
+const char* CalculatorApp::keyLabel(const c::KeyDef& key, char* buffer, const size_t size) const {
   if (key.action == c::KeyAction::CycleAngle) {
     std::snprintf(buffer, size, "ANGLE: %s", currentAngleLabel());
     return buffer;
@@ -305,7 +306,7 @@ const char* CalculatorActivity::keyLabel(const c::KeyDef& key, char* buffer, con
   return key.label;
 }
 
-void CalculatorActivity::insertToken(const char* token) {
+void CalculatorApp::insertToken(const char* token) {
   if (token == nullptr) return;
   if (!editor_.insert(token)) {
     showError(c::CalcError::TooComplex);
@@ -314,11 +315,11 @@ void CalculatorActivity::insertToken(const char* token) {
   requestUpdate();
 }
 
-void CalculatorActivity::showError(const c::CalcError code) {
+void CalculatorApp::showError(const c::CalcError code) {
   std::snprintf(resultLine_, sizeof(resultLine_), "ERR: %s", c::errorText(code));
 }
 
-void CalculatorActivity::addHistory(const char* expression, const char* result) {
+void CalculatorApp::addHistory(const char* expression, const char* result) {
   if (history_ == nullptr) return;
   if (historyCount_ < c::kMaxHistoryEntries) ++historyCount_;
   for (int i = historyCount_ - 1; i > 0; --i) history_[i] = history_[i - 1];
@@ -327,7 +328,7 @@ void CalculatorActivity::addHistory(const char* expression, const char* result) 
   historyScroll_ = 0;
 }
 
-void CalculatorActivity::evaluateInput() {
+void CalculatorApp::evaluateInput() {
   if (editor_.length() == 0) return;
   const bool ok = c::evaluateStatement(editor_.text(), editor_.length(), context_, ast_, engineResult_);
   if (!ok) {
@@ -454,7 +455,7 @@ void CalculatorActivity::evaluateInput() {
   requestUpdate();
 }
 
-void CalculatorActivity::moveCursorByArrow(const int arrow) {
+void CalculatorApp::moveCursorByArrow(const int arrow) {
   switch (arrow) {
     case 0:
       editor_.moveUp();
@@ -473,7 +474,7 @@ void CalculatorActivity::moveCursorByArrow(const int arrow) {
   }
 }
 
-void CalculatorActivity::placeCursorAt(const int x, const int y) {
+void CalculatorApp::placeCursorAt(const int x, const int y) {
   const int row = (y - (layout_.editorBox.y + 8)) / c::editorRowHeight();
   if (row < 0 || row >= c::kEditorVisibleRows) return;
   const c::FontMetrics metrics = c::metricsFor(c::kFont10);
@@ -483,7 +484,7 @@ void CalculatorActivity::placeCursorAt(const int x, const int y) {
   editor_.moveCursorTo(editor_.viewportRow() + row, column);
 }
 
-void CalculatorActivity::activateKey(const c::KeyDef& key) {
+void CalculatorApp::activateKey(const c::KeyDef& key) {
   switch (key.action) {
     case c::KeyAction::InsertText:
       insertToken(key.insert);
@@ -538,7 +539,7 @@ void CalculatorActivity::activateKey(const c::KeyDef& key) {
         return;
       }
       saveNow();
-      finish();
+      cp_request_exit(0);
       return;
     case c::KeyAction::SetAngle:
       context_.angleMode = static_cast<c::AngleMode>(key.value);
@@ -584,10 +585,10 @@ void CalculatorActivity::activateKey(const c::KeyDef& key) {
   }
 }
 
-bool CalculatorActivity::handleBack() {
+bool CalculatorApp::handleBack() {
   if (screen_ == Screen::Main) {
     saveNow();
-    finish();
+    cp_request_exit(0);
     return true;
   }
   if (screen_ == Screen::WindowEdit) {
@@ -604,7 +605,7 @@ bool CalculatorActivity::handleBack() {
   return true;
 }
 
-void CalculatorActivity::handleMainTap(const int x, const int y) {
+void CalculatorApp::handleMainTap(const int x, const int y) {
   const int tab = c::tabAt(layout_, x, y);
   if (tab >= 0) {
     page_ = static_cast<c::CalcPage>(tab);
@@ -639,23 +640,23 @@ void CalculatorActivity::handleMainTap(const int x, const int y) {
   }
 }
 
-calc::CalcRect CalculatorActivity::historyRowRect(const int visibleRow) const {
+calc::CalcRect CalculatorApp::historyRowRect(const int visibleRow) const {
   return c::CalcRect{10, static_cast<int16_t>(64 + visibleRow * 110), static_cast<int16_t>(layout_.width - 20), 104};
 }
 
-calc::CalcRect CalculatorActivity::varsRowRect(const int visibleRow) const {
+calc::CalcRect CalculatorApp::varsRowRect(const int visibleRow) const {
   return c::CalcRect{10, static_cast<int16_t>(64 + visibleRow * 64), static_cast<int16_t>(layout_.width - 20), 56};
 }
 
-calc::CalcRect CalculatorActivity::funcsRowRect(const int visibleRow) const {
+calc::CalcRect CalculatorApp::funcsRowRect(const int visibleRow) const {
   return c::CalcRect{10, static_cast<int16_t>(64 + visibleRow * 64), static_cast<int16_t>(layout_.width - 20), 56};
 }
 
-calc::CalcRect CalculatorActivity::tableRowRect(const int visibleRow) const {
+calc::CalcRect CalculatorApp::tableRowRect(const int visibleRow) const {
   return c::CalcRect{10, static_cast<int16_t>(64 + visibleRow * 44), static_cast<int16_t>(layout_.width - 20), 40};
 }
 
-void CalculatorActivity::openGraph() {
+void CalculatorApp::openGraph() {
   if (editor_.length() > 0) {
     copyBoundedUtf8(graphExpr_, sizeof(graphExpr_), editor_.text());
   }
@@ -713,10 +714,10 @@ void CalculatorActivity::openGraph() {
   requestUpdate();
 }
 
-void CalculatorActivity::handleGraphInput() {
-  int x = 0;
-  int y = 0;
-  if (!mappedInput.wasScreenTapped(x, y)) return;
+void CalculatorApp::handleGraphInput(const cpapp::InputState& input) {
+  if (!input.wasTapped()) return;
+  const int x = input.touchX;
+  const int y = input.touchY;
   if (c::contains(layout_.graphPlot, x, y)) {
     traceGraphAt(x, y);
     return;
@@ -798,7 +799,7 @@ void CalculatorActivity::handleGraphInput() {
   requestUpdate();
 }
 
-void CalculatorActivity::openWindowEdit() {
+void CalculatorApp::openWindowEdit() {
   copyBoundedUtf8(mainExprBackup_, sizeof(mainExprBackup_), editor_.text());
   copyBoundedUtf8(mainResultBackup_, sizeof(mainResultBackup_), resultLine_);
   char xmin[24];
@@ -819,14 +820,14 @@ void CalculatorActivity::openWindowEdit() {
   requestUpdate();
 }
 
-void CalculatorActivity::cancelWindowEdit() {
+void CalculatorApp::cancelWindowEdit() {
   editor_.setText(mainExprBackup_);
   copyBoundedUtf8(resultLine_, sizeof(resultLine_), mainResultBackup_);
   screen_ = Screen::Graph;
   requestUpdate();
 }
 
-void CalculatorActivity::applyWindowEdit() {
+void CalculatorApp::applyWindowEdit() {
   const char* text = editor_.text();
   const int length = editor_.length();
   double values[4] = {};
@@ -889,15 +890,14 @@ void CalculatorActivity::applyWindowEdit() {
   requestUpdate();
 }
 
-int CalculatorActivity::historyVisibleRows() const { return 5; }
+int CalculatorApp::historyVisibleRows() const { return 5; }
 
-int CalculatorActivity::varsVisibleRows() const { return 8; }
+int CalculatorApp::varsVisibleRows() const { return 8; }
 
-int CalculatorActivity::tableVisibleRows() const { return 10; }
+int CalculatorApp::tableVisibleRows() const { return 10; }
 
-void CalculatorActivity::handleHistoryInput() {
-  const auto swipe = mappedInput.wasSwipe();
-  if (swipe == MappedInputManager::SwipeDir::Up) {
+void CalculatorApp::handleHistoryInput(const cpapp::InputState& input) {
+  if (input.swipeDir == CP_SWIPE_UP) {
     const int maxScroll = historyCount_ > historyVisibleRows() ? historyCount_ - historyVisibleRows() : 0;
     if (historyScroll_ < maxScroll) {
       ++historyScroll_;
@@ -905,16 +905,16 @@ void CalculatorActivity::handleHistoryInput() {
     }
     return;
   }
-  if (swipe == MappedInputManager::SwipeDir::Down) {
+  if (input.swipeDir == CP_SWIPE_DOWN) {
     if (historyScroll_ > 0) {
       --historyScroll_;
       requestUpdate();
     }
     return;
   }
-  int x = 0;
-  int y = 0;
-  if (!mappedInput.wasScreenTapped(x, y)) return;
+  if (!input.wasTapped()) return;
+  const int x = input.touchX;
+  const int y = input.touchY;
   if (c::contains(layout_.historyClear, x, y)) {
     historyCount_ = 0;
     historyScroll_ = 0;
@@ -942,9 +942,8 @@ void CalculatorActivity::handleHistoryInput() {
   }
 }
 
-void CalculatorActivity::handleVarsInput() {
-  const auto swipe = mappedInput.wasSwipe();
-  if (swipe == MappedInputManager::SwipeDir::Up) {
+void CalculatorApp::handleVarsInput(const cpapp::InputState& input) {
+  if (input.swipeDir == CP_SWIPE_UP) {
     const int maxScroll = context_.variableCount > varsVisibleRows() ? context_.variableCount - varsVisibleRows() : 0;
     if (varsScroll_ < maxScroll) {
       ++varsScroll_;
@@ -952,16 +951,16 @@ void CalculatorActivity::handleVarsInput() {
     }
     return;
   }
-  if (swipe == MappedInputManager::SwipeDir::Down) {
+  if (input.swipeDir == CP_SWIPE_DOWN) {
     if (varsScroll_ > 0) {
       --varsScroll_;
       requestUpdate();
     }
     return;
   }
-  int x = 0;
-  int y = 0;
-  if (!mappedInput.wasScreenTapped(x, y)) return;
+  if (!input.wasTapped()) return;
+  const int x = input.touchX;
+  const int y = input.touchY;
   if (c::contains(layout_.historyBack, x, y)) {
     screen_ = Screen::Main;
     requestUpdate();
@@ -1009,9 +1008,8 @@ void CalculatorActivity::handleVarsInput() {
   }
 }
 
-void CalculatorActivity::handleFuncsInput() {
-  const auto swipe = mappedInput.wasSwipe();
-  if (swipe == MappedInputManager::SwipeDir::Up) {
+void CalculatorApp::handleFuncsInput(const cpapp::InputState& input) {
+  if (input.swipeDir == CP_SWIPE_UP) {
     const int maxScroll = context_.functionCount > varsVisibleRows() ? context_.functionCount - varsVisibleRows() : 0;
     if (funcsScroll_ < maxScroll) {
       ++funcsScroll_;
@@ -1019,16 +1017,16 @@ void CalculatorActivity::handleFuncsInput() {
     }
     return;
   }
-  if (swipe == MappedInputManager::SwipeDir::Down) {
+  if (input.swipeDir == CP_SWIPE_DOWN) {
     if (funcsScroll_ > 0) {
       --funcsScroll_;
       requestUpdate();
     }
     return;
   }
-  int x = 0;
-  int y = 0;
-  if (!mappedInput.wasScreenTapped(x, y)) return;
+  if (!input.wasTapped()) return;
+  const int x = input.touchX;
+  const int y = input.touchY;
   if (c::contains(layout_.historyBack, x, y)) {
     screen_ = Screen::Main;
     requestUpdate();
@@ -1068,13 +1066,13 @@ void CalculatorActivity::handleFuncsInput() {
   }
 }
 
-void CalculatorActivity::openTable() {
+void CalculatorApp::openTable() {
   tableScroll_ = 0;
   screen_ = Screen::Table;
   requestUpdate();
 }
 
-void CalculatorActivity::traceGraphAt(const int x, const int y) {
+void CalculatorApp::traceGraphAt(const int x, const int y) {
   c::GraphExprSpan spans[c::kMaxGraphCurves];
   const int count =
       c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
@@ -1163,7 +1161,7 @@ void CalculatorActivity::traceGraphAt(const int x, const int y) {
   requestUpdate();
 }
 
-void CalculatorActivity::analyzeCurrentGraph() {
+void CalculatorApp::analyzeCurrentGraph() {
   c::GraphExprSpan spans[c::kMaxGraphCurves];
   const int count =
       c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
@@ -1256,25 +1254,24 @@ void CalculatorActivity::analyzeCurrentGraph() {
   requestUpdate();
 }
 
-void CalculatorActivity::handleTableInput() {
-  const auto swipe = mappedInput.wasSwipe();
-  if (swipe == MappedInputManager::SwipeDir::Up) {
+void CalculatorApp::handleTableInput(const cpapp::InputState& input) {
+  if (input.swipeDir == CP_SWIPE_UP) {
     if (tableScroll_ < 20) {
       ++tableScroll_;
       requestUpdate();
     }
     return;
   }
-  if (swipe == MappedInputManager::SwipeDir::Down) {
+  if (input.swipeDir == CP_SWIPE_DOWN) {
     if (tableScroll_ > 0) {
       --tableScroll_;
       requestUpdate();
     }
     return;
   }
-  int x = 0;
-  int y = 0;
-  if (!mappedInput.wasScreenTapped(x, y)) return;
+  if (!input.wasTapped()) return;
+  const int x = input.touchX;
+  const int y = input.touchY;
   if (c::contains(layout_.historyBack, x, y)) {
     screen_ = Screen::Graph;
     requestUpdate();
@@ -1287,10 +1284,8 @@ void CalculatorActivity::handleTableInput() {
   }
 }
 
-void CalculatorActivity::handleHelpInput() {
-  int x = 0;
-  int y = 0;
-  if (!mappedInput.wasScreenTapped(x, y)) return;
+void CalculatorApp::handleHelpInput(const cpapp::InputState& input) {
+  if (!input.wasTapped()) return;
   if (helpPage_ + 1 < kHelpPageCount) {
     ++helpPage_;
   } else {
@@ -1299,82 +1294,82 @@ void CalculatorActivity::handleHelpInput() {
   requestUpdate();
 }
 
-void CalculatorActivity::loop() {
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+void CalculatorApp::handleInput(const cpapp::InputState& input) {
+  if (input.wasReleased(CP_BUTTON_BACK)) {
     handleBack();
     return;
   }
   if (screen_ == Screen::Main || screen_ == Screen::WindowEdit) {
-    int x = 0;
-    int y = 0;
-    if (mappedInput.wasScreenTapped(x, y)) {
-      handleMainTap(x, y);
+    if (input.wasTapped()) {
+      handleMainTap(input.touchX, input.touchY);
       return;
     }
 
     // Arrow hold repeat: tap release is handled by handleMainTap, while a
     // stationary hold starts repeating after the initial delay.
-    if (mappedInput.isScreenTouchHeld(x, y)) {
+    if (input.isTouched()) {
+      const int x = input.touchX;
+      const int y = input.touchY;
       const int arrow = c::arrowAt(layout_, x, y);
       if (arrow < 0) {
         heldArrow_ = 0xFF;
         return;
       }
-      const unsigned long now = millis();
+      const uint32_t now = cpapp::millis();
       if (heldArrow_ != static_cast<uint8_t>(arrow)) {
         heldArrow_ = static_cast<uint8_t>(arrow);
         lastRepeatMs_ = now;
         moveCursorByArrow(arrow);
         requestUpdate();
-        mappedInput.swallowCurrentTouch();
+        cp_input_swallow_touch();
         return;
       }
       if (now - lastRepeatMs_ >= 400) {
         lastRepeatMs_ = now - 320;
         moveCursorByArrow(arrow);
         requestUpdate();
-        mappedInput.swallowCurrentTouch();
+        cp_input_swallow_touch();
       }
       return;
     }
     heldArrow_ = 0xFF;
   } else if (screen_ == Screen::Graph) {
-    handleGraphInput();
+    handleGraphInput(input);
   } else if (screen_ == Screen::GraphSettings) {
-    handleGraphSettingsInput();
+    handleGraphSettingsInput(input);
   } else if (screen_ == Screen::History) {
-    handleHistoryInput();
+    handleHistoryInput(input);
   } else if (screen_ == Screen::Vars) {
-    handleVarsInput();
+    handleVarsInput(input);
   } else if (screen_ == Screen::Funcs) {
-    handleFuncsInput();
+    handleFuncsInput(input);
   } else if (screen_ == Screen::Help) {
-    handleHelpInput();
+    handleHelpInput(input);
   } else if (screen_ == Screen::Table) {
-    handleTableInput();
+    handleTableInput(input);
   }
 }
 
-void CalculatorActivity::renderHeader(const char* title, const char* right) {
-  renderer.fillRect(0, 0, layout_.width, layout_.header.h, true);
-  c::drawTextCentered(renderer, c::kFont10Bold, 16, 0, layout_.header.h, title, false);
+void CalculatorApp::renderHeader(const char* title, const char* right) {
+  canvas_.fillRect(0, 0, layout_.width, layout_.header.h, true);
+  canvas_.drawTextCentered(c::kFont10Bold, 16, 0, layout_.header.h, title, false);
   if (right != nullptr && right[0] != '\0') {
-    const int width = renderer.getTextWidth(c::kFont8Bold, right);
-    c::drawTextCentered(renderer, c::kFont8Bold, layout_.width - 16 - width, 0, layout_.header.h, right, false);
+    const int width = canvas_.getTextWidth(c::kFont8Bold, right);
+    canvas_.drawTextCentered(c::kFont8Bold, layout_.width - 16 - width, 0, layout_.header.h, right, false);
   }
 }
 
-void CalculatorActivity::renderArrowStrip() {
+void CalculatorApp::renderArrowStrip() {
   for (int i = 0; i < 4; ++i) {
     const c::CalcRect& rect = layout_.arrows[i];
-    renderer.drawRect(rect.x, rect.y, rect.w, rect.h, 2, true);
-    drawArrowGlyph(renderer, rect, i);
+    canvas_.drawRect(rect.x, rect.y, rect.w, rect.h, 2, true);
+    drawArrowGlyph(canvas_, rect, i);
   }
 }
 
-void CalculatorActivity::renderEditor() {
+void CalculatorApp::renderEditor() {
   const c::CalcRect& box = layout_.editorBox;
-  renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+  canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
 
   const int textX = c::editorTextX(layout_);
   const int rowHeight = c::editorRowHeight();
@@ -1391,53 +1386,53 @@ void CalculatorActivity::renderEditor() {
             length < static_cast<int>(sizeof(line) - 1) ? length : static_cast<int>(sizeof(line) - 1);
         std::memcpy(line, editor_.text() + start, static_cast<size_t>(copyLength));
         line[copyLength] = '\0';
-        c::drawTextCentered(renderer, c::kFont10, textX, rowTop, rowHeight, line, true);
+        canvas_.drawTextCentered(c::kFont10, textX, rowTop, rowHeight, line, true);
       }
     }
     if (bufferRow == editor_.cursorRow()) {
       const c::FontMetrics metrics = c::metricsFor(c::kFont10);
       const int advance = metrics.advanceX > 0 ? metrics.advanceX : 13;
       const int cursorX = textX + editor_.cursorCol() * advance;
-      renderer.fillRect(cursorX, rowTop + 14, 3, 32, true);
+      canvas_.fillRect(cursorX, rowTop + 14, 3, 32, true);
     }
   }
 
   if (editor_.rowCount() > c::kEditorVisibleRows) {
     const c::CalcRect track = c::editorScrollTrack(layout_);
-    renderer.drawRect(track.x, track.y, track.w, track.h, 1, true);
+    canvas_.drawRect(track.x, track.y, track.w, track.h, 1, true);
     int thumbHeight = track.h * c::kEditorVisibleRows / editor_.rowCount();
     if (thumbHeight < 18) thumbHeight = 18;
     if (thumbHeight > track.h - 2) thumbHeight = track.h - 2;
     const int maxScroll = editor_.rowCount() - c::kEditorVisibleRows;
     const int thumbY = track.y + 1 + (track.h - thumbHeight - 2) * editor_.viewportRow() / maxScroll;
-    renderer.fillRect(track.x + 1, thumbY, track.w - 2, thumbHeight, true);
+    canvas_.fillRect(track.x + 1, thumbY, track.w - 2, thumbHeight, true);
   }
 }
 
-void CalculatorActivity::renderResult() {
+void CalculatorApp::renderResult() {
   const c::CalcRect& box = layout_.result;
-  renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+  canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
   if (resultLine_[0] != '\0') {
-    drawLeftInBox(renderer, box, 8, resultLine_, true, kResultFonts,
+    drawLeftInBox(canvas_, box, 8, resultLine_, true, kResultFonts,
                   static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
   }
 }
 
-void CalculatorActivity::renderTabs() {
+void CalculatorApp::renderTabs() {
   for (int i = 0; i < kTabCount; ++i) {
     const c::CalcRect& box = layout_.tabs[i];
     const bool active = static_cast<int>(page_) == i;
     if (active) {
-      renderer.fillRect(box.x, box.y, box.w, box.h, true);
+      canvas_.fillRect(box.x, box.y, box.w, box.h, true);
     } else {
-      renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+      canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     }
-    drawCenteredInBox(renderer, box, kTabLabels[i], !active, kKeyFonts,
+    drawCenteredInBox(canvas_, box, kTabLabels[i], !active, kKeyFonts,
                       static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
   }
 }
 
-void CalculatorActivity::renderInnerTabs() {
+void CalculatorApp::renderInnerTabs() {
   const int count = c::innerTabCount(page_);
   if (count <= 1) return;
   const c::KeyTab& tab = c::keyTab(page_);
@@ -1445,16 +1440,16 @@ void CalculatorActivity::renderInnerTabs() {
     const c::CalcRect box = c::innerTabRect(layout_, count, i);
     const bool active = static_cast<int>(innerIndex_) == i;
     if (active) {
-      renderer.fillRect(box.x, box.y, box.w, box.h, true);
+      canvas_.fillRect(box.x, box.y, box.w, box.h, true);
     } else {
-      renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+      canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     }
-    drawCenteredInBox(renderer, box, tab.groups[i].label, !active, kInnerTabFonts,
+    drawCenteredInBox(canvas_, box, tab.groups[i].label, !active, kInnerTabFonts,
                       static_cast<int>(sizeof(kInnerTabFonts) / sizeof(kInnerTabFonts[0])));
   }
 }
 
-void CalculatorActivity::renderKeypad() {
+void CalculatorApp::renderKeypad() {
   const c::KeyGroup& page = c::keyGroup(page_, innerIndex_);
   const int count = c::keyCount(page);
   for (int i = 0; i < count; ++i) {
@@ -1469,16 +1464,16 @@ void CalculatorActivity::renderKeypad() {
         (key.action == c::KeyAction::SetNumberBase && key.value == static_cast<uint8_t>(context_.format.base)) ||
         (key.action == c::KeyAction::ToggleComplex && context_.format.complexPolar);
     if (inverted) {
-      renderer.fillRect(box.x, box.y, box.w, box.h, true);
+      canvas_.fillRect(box.x, box.y, box.w, box.h, true);
     } else {
-      renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+      canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     }
-    drawCenteredInBox(renderer, box, label, !inverted, kKeyFonts,
+    drawCenteredInBox(canvas_, box, label, !inverted, kKeyFonts,
                       static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
   }
 }
 
-void CalculatorActivity::renderMain() {
+void CalculatorApp::renderMain() {
   if (screen_ == Screen::WindowEdit) {
     renderHeader("WINDOW", "4 VALUES");
   } else {
@@ -1502,7 +1497,7 @@ void CalculatorActivity::renderMain() {
   renderKeypad();
 }
 
-void CalculatorActivity::renderGraph() {
+void CalculatorApp::renderGraph() {
   c::GraphExprSpan spans[c::kMaxGraphCurves];
   const int expressionCount =
       c::splitGraphExpressions(graphExpr_, static_cast<int>(std::strlen(graphExpr_)), spans, c::kMaxGraphCurves);
@@ -1515,7 +1510,7 @@ void CalculatorActivity::renderGraph() {
   renderHeader("GRAPH", right);
 
   const c::CalcRect& plot = layout_.graphPlot;
-  renderer.drawRect(plot.x, plot.y, plot.w, plot.h, 2, true);
+  canvas_.drawRect(plot.x, plot.y, plot.w, plot.h, 2, true);
   const int ix = plot.x + 2;
   const int iy = plot.y + 2;
   const int iw = plot.w - 4;
@@ -1538,8 +1533,8 @@ void CalculatorActivity::renderGraph() {
     double ox1 = 0.0;
     double oy1 = 0.0;
     if (!c::clipSegment(x0, y0, x1, y1, ix, ix + iw - 1, iy, iy + ih - 1, ox0, oy0, ox1, oy1)) return;
-    renderer.drawLine(static_cast<int>(std::lround(ox0)), static_cast<int>(std::lround(oy0)),
-                      static_cast<int>(std::lround(ox1)), static_cast<int>(std::lround(oy1)), thick ? 3 : 2, true);
+    canvas_.drawLine(static_cast<int>(std::lround(ox0)), static_cast<int>(std::lround(oy0)),
+                     static_cast<int>(std::lround(ox1)), static_cast<int>(std::lround(oy1)), thick ? 3 : 2, true);
   };
 
   // Dotted grid.
@@ -1549,14 +1544,14 @@ void CalculatorActivity::renderGraph() {
          value += xStep, ++guard) {
       if (std::fabs(value) < xStep * 1e-6) continue;
       const double px = toPxX(value);
-      drawDottedLine(renderer, px, iy, px, iy + ih - 1);
+      drawDottedLine(canvas_, px, iy, px, iy + ih - 1);
     }
     guard = 0;
     for (double value = std::ceil(window.ymin / yStep) * yStep; value <= window.ymax + yStep * 1e-6 && guard < 64;
          value += yStep, ++guard) {
       if (std::fabs(value) < yStep * 1e-6) continue;
       const double py = toPxY(value);
-      drawDottedLine(renderer, ix, py, ix + iw - 1, py);
+      drawDottedLine(canvas_, ix, py, ix + iw - 1, py);
     }
   }
 
@@ -1564,8 +1559,8 @@ void CalculatorActivity::renderGraph() {
   const bool yAxisVisible = window.xmin <= 0.0 && window.xmax >= 0.0;
   const int xAxisY = xAxisVisible ? static_cast<int>(std::lround(toPxY(0.0))) : -1;
   const int yAxisX = yAxisVisible ? static_cast<int>(std::lround(toPxX(0.0))) : -1;
-  if (xAxisVisible) renderer.drawLine(ix, xAxisY, ix + iw - 1, xAxisY, 2, true);
-  if (yAxisVisible) renderer.drawLine(yAxisX, iy, yAxisX, iy + ih - 1, 2, true);
+  if (xAxisVisible) canvas_.drawLine(ix, xAxisY, ix + iw - 1, xAxisY, 2, true);
+  if (yAxisVisible) canvas_.drawLine(yAxisX, iy, yAxisX, iy + ih - 1, 2, true);
 
   // Tick labels.
   guard = 0;
@@ -1575,12 +1570,12 @@ void CalculatorActivity::renderGraph() {
     char label[24];
     c::formatNumber(value, label, sizeof(label), 3);
     const int px = static_cast<int>(std::lround(toPxX(value)));
-    const int width = renderer.getTextWidth(c::kFont6, label);
+    const int width = canvas_.getTextWidth(c::kFont6, label);
     int labelX = px - width / 2;
     if (labelX < ix) labelX = ix;
     if (labelX + width > ix + iw) labelX = ix + iw - width;
     const int labelY = xAxisVisible && xAxisY + 18 < iy + ih ? xAxisY + 2 : iy + ih - 18;
-    c::drawTextCentered(renderer, c::kFont6, labelX, labelY, 16, label, true);
+    canvas_.drawTextCentered(c::kFont6, labelX, labelY, 16, label, true);
   }
   guard = 0;
   for (double value = std::ceil(window.ymin / yStep) * yStep; value <= window.ymax + yStep * 1e-6 && guard < 64;
@@ -1589,10 +1584,10 @@ void CalculatorActivity::renderGraph() {
     char label[24];
     c::formatNumber(value, label, sizeof(label), 3);
     const int py = static_cast<int>(std::lround(toPxY(value)));
-    const int width = renderer.getTextWidth(c::kFont6, label);
+    const int width = canvas_.getTextWidth(c::kFont6, label);
     int labelX = yAxisVisible ? yAxisX - width - 4 : ix + 4;
     if (labelX < ix) labelX = ix;
-    c::drawTextCentered(renderer, c::kFont6, labelX, py - 8, 16, label, true);
+    canvas_.drawTextCentered(c::kFont6, labelX, py - 8, 16, label, true);
   }
 
   bool curveExplicit[c::kMaxGraphCurves] = {};
@@ -1706,7 +1701,7 @@ void CalculatorActivity::renderGraph() {
         const double px = toPxX(static_cast<double>(n));
         const double py = toPxY(value);
         if (px < ix || px > ix + iw - 1 || py < iy || py > iy + ih - 1) continue;
-        renderer.fillRect(static_cast<int>(std::lround(px)) - 2, static_cast<int>(std::lround(py)) - 2, 4, 4, true);
+        canvas_.fillRect(static_cast<int>(std::lround(px)) - 2, static_cast<int>(std::lround(py)) - 2, 4, 4, true);
       }
       continue;
     }
@@ -1758,8 +1753,8 @@ void CalculatorActivity::renderGraph() {
               break;
           }
           if (satisfied) {
-            renderer.fillRect(static_cast<int>(std::lround(toPxX(0.5 * (x0 + x1)))) - 1,
-                              static_cast<int>(std::lround(toPxY(0.5 * (y0 + y1)))) - 1, 3, 3, true);
+            canvas_.fillRect(static_cast<int>(std::lround(toPxX(0.5 * (x0 + x1)))) - 1,
+                             static_cast<int>(std::lround(toPxY(0.5 * (y0 + y1)))) - 1, 3, 3, true);
           }
           continue;
         }
@@ -1814,8 +1809,8 @@ void CalculatorActivity::renderGraph() {
     const int legendHeight = 10 + expressionCount * 20;
     const c::CalcRect legend{static_cast<int16_t>(plot.x + 8), static_cast<int16_t>(plot.y + 8), 224,
                              static_cast<int16_t>(legendHeight)};
-    renderer.fillRect(legend.x, legend.y, legend.w, legend.h, false);
-    renderer.drawRect(legend.x, legend.y, legend.w, legend.h, 2, true);
+    canvas_.fillRect(legend.x, legend.y, legend.w, legend.h, false);
+    canvas_.drawRect(legend.x, legend.y, legend.w, legend.h, 2, true);
     for (int i = 0; i < expressionCount; ++i) {
       char line[80];
       char expr[72];
@@ -1824,22 +1819,20 @@ void CalculatorActivity::renderGraph() {
                     curveExplicit[i] ? "" : "y = ", expr);
       const c::CalcRect lineRect{static_cast<int16_t>(legend.x + 6), static_cast<int16_t>(legend.y + 5 + i * 20),
                                  static_cast<int16_t>(legend.w - 12), 18};
-      drawLeftInBox(renderer, lineRect, 0, line, true, kHistoryTextFonts,
+      drawLeftInBox(canvas_, lineRect, 0, line, true, kHistoryTextFonts,
                     static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
     }
   }
 
   // Status strip.
-  renderer.drawRect(layout_.graphStatus.x, layout_.graphStatus.y, layout_.graphStatus.w, layout_.graphStatus.h, 2,
-                    true);
-  drawLeftInBox(renderer, layout_.graphStatus, 8, graphStatus_[0] != '\0' ? graphStatus_ : "TAP PLOT TO TRACE", true,
+  canvas_.drawRect(layout_.graphStatus.x, layout_.graphStatus.y, layout_.graphStatus.w, layout_.graphStatus.h, 2, true);
+  drawLeftInBox(canvas_, layout_.graphStatus, 8, graphStatus_[0] != '\0' ? graphStatus_ : "TAP PLOT TO TRACE", true,
                 kHistoryTextFonts, static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
 
   char windowLine[96];
   formatWindowLine(config_, windowLine, sizeof(windowLine));
-  renderer.drawRect(layout_.graphWindow.x, layout_.graphWindow.y, layout_.graphWindow.w, layout_.graphWindow.h, 2,
-                    true);
-  drawLeftInBox(renderer, layout_.graphWindow, 8, windowLine, true, kResultFonts,
+  canvas_.drawRect(layout_.graphWindow.x, layout_.graphWindow.y, layout_.graphWindow.w, layout_.graphWindow.h, 2, true);
+  drawLeftInBox(canvas_, layout_.graphWindow, 8, windowLine, true, kResultFonts,
                 static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
 
   static constexpr const char* kControlLabels[16] = {nullptr,    nullptr, nullptr, nullptr, "ZOOM -",  "ZOOM +",
@@ -1849,17 +1842,17 @@ void CalculatorActivity::renderGraph() {
   for (int i = 0; i < 16; ++i) {
     if (i >= 4 && kControlLabels[i] == nullptr) continue;
     const c::CalcRect box = c::graphControlRect(layout_, i);
-    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     if (i < 4) {
-      drawArrowGlyph(renderer, box, kArrowDirections[i]);
+      drawArrowGlyph(canvas_, box, kArrowDirections[i]);
     } else {
-      drawCenteredInBox(renderer, box, kControlLabels[i], true, kKeyFonts,
+      drawCenteredInBox(canvas_, box, kControlLabels[i], true, kKeyFonts,
                         static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
     }
   }
 }
 
-void CalculatorActivity::renderHistory() {
+void CalculatorApp::renderHistory() {
   char right[24];
   std::snprintf(right, sizeof(right), "%d ITEMS", historyCount_);
   renderHeader("HISTORY", right);
@@ -1868,32 +1861,32 @@ void CalculatorActivity::renderHistory() {
     const int index = historyScroll_ + row;
     if (index >= historyCount_) continue;
     const c::CalcRect box = historyRowRect(row);
-    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     c::CalcRect exprBox{box.x, static_cast<int16_t>(box.y + 4), box.w, 42};
     c::CalcRect resultBox{box.x, static_cast<int16_t>(box.y + 46), box.w, 54};
-    drawLeftInBox(renderer, exprBox, 10, history_[index].expression, true, kHistoryTextFonts,
+    drawLeftInBox(canvas_, exprBox, 10, history_[index].expression, true, kHistoryTextFonts,
                   static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
-    drawLeftInBox(renderer, resultBox, 10, history_[index].result, true, kResultFonts,
+    drawLeftInBox(canvas_, resultBox, 10, history_[index].result, true, kResultFonts,
                   static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
   }
   if (historyCount_ == 0) {
     const c::CalcRect list = layout_.historyList;
     const char* message =
         history_ == nullptr ? "HISTORY UNAVAILABLE" : (historyLoadFailed_ ? "HISTORY READ ERROR" : "NO HISTORY");
-    drawCenteredInBox(renderer, list, message, true, kResultFonts,
+    drawCenteredInBox(canvas_, list, message, true, kResultFonts,
                       static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
   }
 
-  renderer.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
-                    true);
-  drawCenteredInBox(renderer, layout_.historyClear, "CLEAR", true, kKeyFonts,
+  canvas_.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
+                   true);
+  drawCenteredInBox(canvas_, layout_.historyClear, "CLEAR", true, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
-  renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
-  drawCenteredInBox(renderer, layout_.historyBack, "BACK", false, kKeyFonts,
+  canvas_.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
+  drawCenteredInBox(canvas_, layout_.historyBack, "BACK", false, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
 }
 
-void CalculatorActivity::renderVars() {
+void CalculatorApp::renderVars() {
   char right[24];
   std::snprintf(right, sizeof(right), "%d VARS", context_.variableCount);
   renderHeader("VARS", right);
@@ -1902,10 +1895,10 @@ void CalculatorActivity::renderVars() {
     const int index = varsScroll_ + row;
     if (index >= context_.variableCount) continue;
     const c::CalcRect box = varsRowRect(row);
-    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     const c::CalcRect deleteBox{static_cast<int16_t>(box.x + box.w - 64), box.y, 64, box.h};
-    renderer.drawRect(deleteBox.x, deleteBox.y, deleteBox.w, deleteBox.h, 1, true);
-    drawCenteredInBox(renderer, deleteBox, "DEL", true, kKeyFonts,
+    canvas_.drawRect(deleteBox.x, deleteBox.y, deleteBox.w, deleteBox.h, 1, true);
+    drawCenteredInBox(canvas_, deleteBox, "DEL", true, kKeyFonts,
                       static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
     const c::CalcRect textBox{box.x, box.y, static_cast<int16_t>(box.w - 64), box.h};
     char name[40];
@@ -1922,24 +1915,24 @@ void CalculatorActivity::renderVars() {
     }
     char line[160];
     std::snprintf(line, sizeof(line), "%s = %s", name, number);
-    drawLeftInBox(renderer, textBox, 10, line, true, kHistoryTextFonts,
+    drawLeftInBox(canvas_, textBox, 10, line, true, kHistoryTextFonts,
                   static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
   }
   if (context_.variableCount == 0) {
     const c::CalcRect box{10, 64, static_cast<int16_t>(layout_.width - 20), 120};
-    drawCenteredInBox(renderer, box, "NO VARIABLES", true, kResultFonts,
+    drawCenteredInBox(canvas_, box, "NO VARIABLES", true, kResultFonts,
                       static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
   }
-  renderer.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
-                    true);
-  drawCenteredInBox(renderer, layout_.historyClear, "CLEAR", true, kKeyFonts,
+  canvas_.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
+                   true);
+  drawCenteredInBox(canvas_, layout_.historyClear, "CLEAR", true, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
-  renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
-  drawCenteredInBox(renderer, layout_.historyBack, "BACK", false, kKeyFonts,
+  canvas_.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
+  drawCenteredInBox(canvas_, layout_.historyBack, "BACK", false, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
 }
 
-void CalculatorActivity::renderFuncs() {
+void CalculatorApp::renderFuncs() {
   char right[24];
   std::snprintf(right, sizeof(right), "%d FUNCS", context_.functionCount);
   renderHeader("FUNCS", right);
@@ -1948,10 +1941,10 @@ void CalculatorActivity::renderFuncs() {
     const int index = funcsScroll_ + row;
     if (index >= context_.functionCount || !context_.functions[index].used) continue;
     const c::CalcRect box = funcsRowRect(row);
-    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     const c::CalcRect deleteBox{static_cast<int16_t>(box.x + box.w - 64), box.y, 64, box.h};
-    renderer.drawRect(deleteBox.x, deleteBox.y, deleteBox.w, deleteBox.h, 1, true);
-    drawCenteredInBox(renderer, deleteBox, "DEL", true, kKeyFonts,
+    canvas_.drawRect(deleteBox.x, deleteBox.y, deleteBox.w, deleteBox.h, 1, true);
+    drawCenteredInBox(canvas_, deleteBox, "DEL", true, kKeyFonts,
                       static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
     const c::CalcRect textBox{box.x, box.y, static_cast<int16_t>(box.w - 64), box.h};
     const c::UserFunction& function = context_.functions[index];
@@ -1966,24 +1959,24 @@ void CalculatorActivity::renderFuncs() {
     if (used > 0 && static_cast<size_t>(used) < sizeof(line)) {
       std::snprintf(line + used, sizeof(line) - static_cast<size_t>(used), ") = %s", function.body);
     }
-    drawLeftInBox(renderer, textBox, 10, line, true, kHistoryTextFonts,
+    drawLeftInBox(canvas_, textBox, 10, line, true, kHistoryTextFonts,
                   static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
   }
   if (context_.functionCount == 0) {
     const c::CalcRect box{10, 64, static_cast<int16_t>(layout_.width - 20), 120};
-    drawCenteredInBox(renderer, box, "NO FUNCTIONS", true, kResultFonts,
+    drawCenteredInBox(canvas_, box, "NO FUNCTIONS", true, kResultFonts,
                       static_cast<int>(sizeof(kResultFonts) / sizeof(kResultFonts[0])));
   }
-  renderer.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
-                    true);
-  drawCenteredInBox(renderer, layout_.historyClear, "CLEAR", true, kKeyFonts,
+  canvas_.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
+                   true);
+  drawCenteredInBox(canvas_, layout_.historyClear, "CLEAR", true, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
-  renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
-  drawCenteredInBox(renderer, layout_.historyBack, "BACK", false, kKeyFonts,
+  canvas_.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
+  drawCenteredInBox(canvas_, layout_.historyBack, "BACK", false, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
 }
 
-void CalculatorActivity::renderTable() {
+void CalculatorApp::renderTable() {
   char right[24];
   std::snprintf(right, sizeof(right), "ROW %d", tableScroll_ + 1);
   renderHeader("TABLE", right);
@@ -2030,9 +2023,9 @@ void CalculatorActivity::renderTable() {
     const int rowIndex = tableScroll_ + row;
     if (rowIndex >= totalRows) break;
     const c::CalcRect box = tableRowRect(row);
-    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
     if (!functionY && !functionX && !sequence) {
-      drawCenteredInBox(renderer, box, "NO SUPPORTED CURVE", true, kHistoryTextFonts,
+      drawCenteredInBox(canvas_, box, "NO SUPPORTED CURVE", true, kHistoryTextFonts,
                         static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
       continue;
     }
@@ -2081,45 +2074,45 @@ void CalculatorActivity::renderTable() {
     }
     char line[96];
     std::snprintf(line, sizeof(line), "%s = %-12s %s = %s", labelFirst, first, labelSecond, second);
-    drawLeftInBox(renderer, box, 10, line, true, kHistoryTextFonts,
+    drawLeftInBox(canvas_, box, 10, line, true, kHistoryTextFonts,
                   static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
   }
-  renderer.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
-                    true);
-  drawCenteredInBox(renderer, layout_.historyClear, "NEXT", true, kKeyFonts,
+  canvas_.drawRect(layout_.historyClear.x, layout_.historyClear.y, layout_.historyClear.w, layout_.historyClear.h, 2,
+                   true);
+  drawCenteredInBox(canvas_, layout_.historyClear, "NEXT", true, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
-  renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
-  drawCenteredInBox(renderer, layout_.historyBack, "BACK", false, kKeyFonts,
+  canvas_.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
+  drawCenteredInBox(canvas_, layout_.historyBack, "BACK", false, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
 }
 
-void CalculatorActivity::renderGraphSettings() {
+void CalculatorApp::renderGraphSettings() {
   renderHeader("GRAPH SETTINGS", "");
   const c::CalcRect infoBox{10, 62, static_cast<int16_t>(layout_.width - 20), 48};
-  renderer.drawRect(infoBox.x, infoBox.y, infoBox.w, infoBox.h, 2, true);
+  canvas_.drawRect(infoBox.x, infoBox.y, infoBox.w, infoBox.h, 2, true);
   char windowLine[96];
   formatWindowLine(config_, windowLine, sizeof(windowLine));
-  drawLeftInBox(renderer, infoBox, 8, windowLine, true, kHistoryTextFonts,
+  drawLeftInBox(canvas_, infoBox, 8, windowLine, true, kHistoryTextFonts,
                 static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
   const c::CalcRect area{10, 122, static_cast<int16_t>(layout_.width - 20), 320};
   static constexpr const char* kLabels[8] = {"X IN", "X OUT", "Y IN", "Y OUT", "GRID", "TRIG", "FIT", "BACK"};
   for (int i = 0; i < 8; ++i) {
     const c::CalcRect box = c::gridCell(area, 4, 2, 8, i % 4, i / 4);
-    renderer.drawRect(box.x, box.y, box.w, box.h, 2, true);
-    drawCenteredInBox(renderer, box, kLabels[i], true, kKeyFonts,
+    canvas_.drawRect(box.x, box.y, box.w, box.h, 2, true);
+    drawCenteredInBox(canvas_, box, kLabels[i], true, kKeyFonts,
                       static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
   }
   const c::CalcRect status{10, 460, static_cast<int16_t>(layout_.width - 20), 44};
   char gridLine[64];
   std::snprintf(gridLine, sizeof(gridLine), "GRID: %s", config_.graphGrid ? "ON" : "OFF");
-  drawLeftInBox(renderer, status, 8, gridLine, true, kHistoryTextFonts,
+  drawLeftInBox(canvas_, status, 8, gridLine, true, kHistoryTextFonts,
                 static_cast<int>(sizeof(kHistoryTextFonts) / sizeof(kHistoryTextFonts[0])));
 }
 
-void CalculatorActivity::handleGraphSettingsInput() {
-  int x = 0;
-  int y = 0;
-  if (!mappedInput.wasScreenTapped(x, y)) return;
+void CalculatorApp::handleGraphSettingsInput(const cpapp::InputState& input) {
+  if (!input.wasTapped()) return;
+  const int x = input.touchX;
+  const int y = input.touchY;
   const c::CalcRect area{10, 122, static_cast<int16_t>(layout_.width - 20), 320};
   int button = -1;
   for (int i = 0; i < 8; ++i) {
@@ -2169,28 +2162,28 @@ void CalculatorActivity::handleGraphSettingsInput() {
   requestUpdate();
 }
 
-void CalculatorActivity::renderHelp() {
+void CalculatorApp::renderHelp() {
   char right[16];
   std::snprintf(right, sizeof(right), "%d/%d", helpPage_ + 1, kHelpPageCount);
   renderHeader("HELP", right);
 
   const c::CalcRect body{10, 64, static_cast<int16_t>(layout_.width - 20), 560};
-  renderer.drawRect(body.x, body.y, body.w, body.h, 2, true);
+  canvas_.drawRect(body.x, body.y, body.w, body.h, 2, true);
   for (int line = 0; line < 5; ++line) {
     const char* text = kHelpPages[helpPage_][line];
     if (text == nullptr || text[0] == '\0') continue;
     const c::CalcRect rowRect{static_cast<int16_t>(body.x + 10), static_cast<int16_t>(body.y + 14 + line * 52),
                               static_cast<int16_t>(body.w - 20), 44};
-    drawLeftInBox(renderer, rowRect, 0, text, true, kHelpFonts,
+    drawLeftInBox(canvas_, rowRect, 0, text, true, kHelpFonts,
                   static_cast<int>(sizeof(kHelpFonts) / sizeof(kHelpFonts[0])));
   }
-  renderer.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
-  drawCenteredInBox(renderer, layout_.historyBack, helpPage_ + 1 < kHelpPageCount ? "NEXT" : "CLOSE", false, kKeyFonts,
+  canvas_.fillRect(layout_.historyBack.x, layout_.historyBack.y, layout_.historyBack.w, layout_.historyBack.h, true);
+  drawCenteredInBox(canvas_, layout_.historyBack, helpPage_ + 1 < kHelpPageCount ? "NEXT" : "CLOSE", false, kKeyFonts,
                     static_cast<int>(sizeof(kKeyFonts) / sizeof(kKeyFonts[0])));
 }
 
-void CalculatorActivity::render(RenderLock&&) {
-  renderer.clearScreen();
+void CalculatorApp::render() {
+  canvas_.clearScreen();
   switch (screen_) {
     case Screen::Main:
     case Screen::WindowEdit:
@@ -2218,5 +2211,30 @@ void CalculatorActivity::render(RenderLock&&) {
       renderTable();
       break;
   }
-  renderer.displayBuffer();
+  canvas_.display();
+}
+
+extern "C" int cp_app_entry(void) {
+  uint8_t* framebuffer = cp_framebuffer();
+  const int width = cp_framebuffer_width();
+  const int height = cp_framebuffer_height();
+  const int stride = cp_framebuffer_stride();
+  if (framebuffer == nullptr || width <= 0 || height <= 0 || stride <= 0) {
+    cp_request_exit(1);
+    return 1;
+  }
+
+  freeink::ui::DisplayTarget displayTarget(framebuffer, static_cast<int16_t>(width), static_cast<int16_t>(height),
+                                           static_cast<int16_t>(stride));
+  calc::bindFonts(displayTarget);
+
+  CalculatorApp* app = new (std::nothrow) CalculatorApp(displayTarget);
+  if (app == nullptr) {
+    cpapp::logError("CALC", "Out of memory starting Calculator");
+    cp_request_exit(1);
+    return 1;
+  }
+  const int result = app->run();
+  delete app;
+  return result;
 }

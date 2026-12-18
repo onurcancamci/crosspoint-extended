@@ -1,11 +1,21 @@
 # Calculator
 
-> Built-in implementation: `src/activities/calculator/`. This folder reserves the app name and
-> documentation for a future external app source; see `apps/README.md`.
+Calculator is a standalone SD-card native app built from `apps/calculator/`
+against the CrossPoint app SDK. Build it and copy the binary to
+`/Apps/calculator.bin` on the device SD card; launch it from **Home → APPS →
+Calculator**.
 
-A text-first scientific calculator, solver, CAS-lite and grapher in the firmware,
-reachable from **APPS → CALCULATOR**. It is compiled in, so it ships over OTA with
-the rest of the fork.
+```bash
+python3 scripts/build_app.py apps/calculator
+# → apps/calculator/build/calculator.bin
+```
+
+A text-first scientific calculator, solver, CAS-lite and grapher. It uses the
+app SDK framebuffer over FreeInkUI's `DisplayTarget` and the generated
+`calc_6_regular`, `calc_8_regular`, `calc_8_bold`, `calc_10_regular` and
+`calc_10_bold` app `BitmapFont` cuts (no Toybox UI font cuts). The calculator
+engine, editor, layout and storage-format code are under `apps/calculator/`;
+`font-src/` holds the EpdFont generator inputs for the app-ready font cuts.
 
 ## Layout and controls
 
@@ -230,19 +240,21 @@ precision.
 Persistent files on SD (versioned text, safe-fail on corrupt/truncated input):
 
 ```text
-/.crosspoint/calc.cfg    # angle mode, graph window, format/base/bit/polar/grid
-/.crosspoint/calc.hist   # last 50 expression/result entries
-/.crosspoint/calc.vars   # typed variables and user functions
+/.crosspoint/apps/calculator/calc.cfg    # angle mode, graph window, format/base/bit/polar/grid
+/.crosspoint/apps/calculator/calc.hist   # last 50 expression/result entries
+/.crosspoint/apps/calculator/calc.vars   # typed variables and user functions
 ```
 
-Legacy six-field `calc.cfg` files remain readable; optional trailing format and
-grid fields are validated and invalid values ignored. Variable lines carry a
+The app creates `/.crosspoint/apps/calculator/` through `cp_storage_mkdir` and
+ignores legacy files at `/.crosspoint/calc.*`. Six-field `calc.cfg` files remain
+readable inside the app folder; optional trailing format and grid fields are
+validated and invalid values ignored. Variable lines carry a
 type tag (`#d/#r/#c/#b/#l/#m/#u/#s`); untagged older lines still load. Symbolic
 values reload through the CAS simplifier; text values are transient and are not
 persisted. Variable definition lines are capped at 192 bytes and each value is
 formatted into a 128-byte buffer, so larger list/matrix values are dropped on
-save. Variables/functions load on entry and
-save on exit, home gesture and sleep. Firmware OTA does not touch the SD card.
+save. Variables/functions load on entry and save on exit and Back. Firmware
+updates do not touch the SD card, so saves survive OTA.
 
 ## Graph
 

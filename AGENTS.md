@@ -13,13 +13,13 @@ CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK.
 
 ## Fork additions
 
-- `src/activities/calculator/` — scientific calculator, solver/CAS/grapher; docs `apps/calculator/README.md`.
+- `apps/calculator/` — standalone SD-card scientific calculator, solver/CAS/grapher; docs `apps/calculator/README.md`.
 - `src/activities/sudoku/` — Sudoku; docs `apps/sudoku/README.md`.
 - `apps/chess/` — standalone SD-card Chess app (rules, engine, screens, entrypoint); docs `apps/chess/README.md`.
 - `src/components/toybox/` — Toybox/FreeInkUI subset shared by the apps.
-- Built-in Calculator and Sudoku are compiled into the firmware, listed under Home → APPS (`HomeActivity`), and ship over OTA with the rest of the image. Chess is a standalone SD-card app (`apps/chess/` → `/Apps/chess.bin`).
-- `apps/` holds SD-card native app sources (`apps/tally/`, `apps/chess/`, built with `scripts/build_app.py` / `scripts/build_apps.py`) and reserved app folders; docs `docs/apps-sdk.md`, `apps/README.md`. Nightly releases attach built app `.bin` files.
-- SD state: `/.crosspoint/calc.cfg`, `calc.hist`, `calc.vars`, `sudoku.sav`, `/.crosspoint/apps/chess/chess.cfg`, `/.crosspoint/apps/chess/chess.sav`. Saves survive OTA.
+- Built-in Sudoku is compiled into the firmware, listed under Home → APPS (`HomeActivity`), and ships over OTA with the rest of the image. Calculator and Chess are standalone SD-card apps (`apps/calculator/` → `/Apps/calculator.bin`, `apps/chess/` → `/Apps/chess.bin`).
+- `apps/` holds SD-card native app sources (`apps/tally/`, `apps/calculator/`, `apps/chess/`, built with `scripts/build_app.py` / `scripts/build_apps.py`) and reserved app folders; docs `docs/apps-sdk.md`, `apps/README.md`. Nightly releases attach built app `.bin` files.
+- SD state: `/.crosspoint/apps/calculator/{calc.cfg,calc.hist,calc.vars}`, `sudoku.sav`, `/.crosspoint/apps/chess/{chess.cfg,chess.sav}`. Saves survive OTA.
 - Calculator, Sudoku, Chess UI/rules and Toybox are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
 
 ## FreeInk SDK

@@ -28,6 +28,7 @@ struct EvalContext;
 struct Ast;
 struct EngineResult;
 
+void ensureStorage();
 bool loadConfig(CalcConfig& config);
 void saveConfig(const CalcConfig& config);
 // Returns the entry count, 0 when absent, or -1 when an existing file cannot be read or parsed.

@@ -50,7 +50,7 @@ class CalcArray {
 
   void release() {
     if (data_ != nullptr) {
-      if constexpr (!std::is_trivially_destructible_v<T>) {
+      if constexpr (!std::is_trivially_destructible<T>::value) {
         for (size_t i = count_; i > 0; --i) data_[i - 1].~T();
       }
       calcFreeAligned(data_);

@@ -1,6 +1,6 @@
 #include "CalcStorage.h"
 
-#include <HalStorage.h>
+#include <crosspoint_apps/cp_app.h>
 
 #include <cstdio>
 #include <cstring>
@@ -14,37 +14,60 @@
 namespace calc {
 namespace {
 
-constexpr char kConfigPath[] = "/.crosspoint/calc.cfg";
-constexpr char kHistoryPath[] = "/.crosspoint/calc.hist";
-constexpr char kVarsPath[] = "/.crosspoint/calc.vars";
+constexpr char kStateDir[] = "/.crosspoint/apps/calculator";
+constexpr char kConfigPath[] = "/.crosspoint/apps/calculator/calc.cfg";
+constexpr char kHistoryPath[] = "/.crosspoint/apps/calculator/calc.hist";
+constexpr char kVarsPath[] = "/.crosspoint/apps/calculator/calc.vars";
 constexpr int kHistoryReadCap = 32768;
 
-void writeText(HalFile& file, const char* text) {
+void writeText(cp_file_t file, const char* text) {
   if (text == nullptr) return;
-  file.write(reinterpret_cast<const uint8_t*>(text), std::strlen(text));
+  cp_storage_write(file, text, static_cast<uint32_t>(std::strlen(text)));
+}
+
+bool readFileText(const char* path, const size_t cap, std::string& out, bool& exists) {
+  out.clear();
+  exists = false;
+  cp_file_t file = cp_storage_open_path(path, CP_STORAGE_READ);
+  if (file == CP_FILE_INVALID) return false;
+  exists = true;
+  const int32_t size = cp_storage_size(file);
+  if (size <= 0 || static_cast<uint32_t>(size) > cap) {
+    cp_storage_close(file);
+    return false;
+  }
+  out.resize(static_cast<size_t>(size));
+  const int32_t read = cp_storage_read(file, out.data(), static_cast<uint32_t>(size));
+  cp_storage_close(file);
+  return read == size && !out.empty();
 }
 
 }  // namespace
 
+void ensureStorage() { cp_storage_mkdir(kStateDir); }
+
 bool loadConfig(CalcConfig& config) {
   config = CalcConfig{};
-  if (!Storage.exists(kConfigPath)) return false;
   std::string saved;
-  if (!Storage.readFileToString("CALC", kConfigPath, 160, saved) || saved.empty()) return false;
+  bool exists = false;
+  if (!readFileText(kConfigPath, 160, saved, exists) || saved.empty()) return false;
   return parseConfigText(saved.c_str(), config);
 }
 
 void saveConfig(const CalcConfig& config) {
   char line[128];
   if (formatConfigText(config, line, sizeof(line)) == 0) return;
-  Storage.writeFile(kConfigPath, String(line));
+  cp_file_t file = cp_storage_open_path(kConfigPath, CP_STORAGE_WRITE);
+  if (file == CP_FILE_INVALID) return;
+  writeText(file, line);
+  cp_storage_close(file);
 }
 
 int loadHistory(HistoryEntry* entries, const int capacity) {
   if (entries == nullptr || capacity <= 0) return 0;
-  if (!Storage.exists(kHistoryPath)) return 0;
   std::string saved;
-  if (!Storage.readFileToString("CALC", kHistoryPath, kHistoryReadCap, saved) || saved.empty()) return -1;
+  bool exists = false;
+  if (!readFileText(kHistoryPath, kHistoryReadCap, saved, exists)) return exists ? -1 : 0;
   size_t header = 5;
   if (saved.size() < header || std::memcmp(saved.data(), "CALC1", header) != 0) return -1;
   if (header < saved.size() && saved[header] == '\r') ++header;
@@ -54,8 +77,8 @@ int loadHistory(HistoryEntry* entries, const int capacity) {
 
 void saveHistory(const HistoryEntry* entries, const int count) {
   if (entries == nullptr && count > 0) return;
-  HalFile file;
-  if (!Storage.openFileForWrite("CALC", kHistoryPath, file)) return;
+  cp_file_t file = cp_storage_open_path(kHistoryPath, CP_STORAGE_WRITE);
+  if (file == CP_FILE_INVALID) return;
   writeText(file, "CALC1\n");
   for (int i = 0; i < count && i < kMaxHistoryEntries; ++i) {
     writeText(file, entries[i].expression);
@@ -63,12 +86,13 @@ void saveHistory(const HistoryEntry* entries, const int count) {
     writeText(file, entries[i].result);
     writeText(file, "\n");
   }
+  cp_storage_close(file);
 }
 
 bool loadVars(EvalContext& context, Ast& ast, EngineResult& scratch) {
-  if (!Storage.exists(kVarsPath)) return false;
   std::string saved;
-  if (!Storage.readFileToString("CALC", kVarsPath, 24576, saved) || saved.empty()) return false;
+  bool exists = false;
+  if (!readFileText(kVarsPath, 24576, saved, exists) || saved.empty()) return false;
   SavedDefinitionsView view;
   if (!parseVarsText(saved.data(), saved.size(), view)) return false;
   for (int i = 0; i < view.count; ++i) {
@@ -110,8 +134,8 @@ bool loadVars(EvalContext& context, Ast& ast, EngineResult& scratch) {
 }
 
 void saveVars(const EvalContext& context) {
-  HalFile file;
-  if (!Storage.openFileForWrite("CALC", kVarsPath, file)) return;
+  cp_file_t file = cp_storage_open_path(kVarsPath, CP_STORAGE_WRITE);
+  if (file == CP_FILE_INVALID) return;
   writeText(file, "CALC1\n");
   for (int i = 0; i < context.variableCount; ++i) {
     const Variable& variable = context.variables[i];
@@ -187,6 +211,7 @@ void saveVars(const EvalContext& context) {
     if (written <= 0 || static_cast<size_t>(written) >= sizeof(line) - static_cast<size_t>(used)) continue;
     writeText(file, line);
   }
+  cp_storage_close(file);
 }
 
 }  // namespace calc

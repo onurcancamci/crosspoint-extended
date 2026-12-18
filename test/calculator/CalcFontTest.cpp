@@ -3,37 +3,23 @@
 #include <cstdint>
 #include <cstring>
 
+#include "CalcFonts.h"
 #include "CalcKeys.h"
 #include "CalcLayout.h"
-#include "EpdFontData.h"
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-#endif
-#include "fonts/calc_10_bold.h"
-#include "fonts/calc_10_regular.h"
-#include "fonts/calc_6_regular.h"
-#include "fonts/calc_8_bold.h"
-#include "fonts/calc_8_regular.h"
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
 
 namespace {
 
-bool glyphFor(const EpdFontData& font, const uint32_t cp, const EpdGlyph*& out) {
-  for (uint32_t i = 0; i < font.intervalCount; ++i) {
-    const EpdUnicodeInterval& interval = font.intervals[i];
-    if (cp >= interval.first && cp <= interval.last) {
-      const uint32_t index = interval.offset + (cp - interval.first);
-      out = &font.glyph[index];
-      return true;
-    }
-  }
-  return false;
+const freeink::ui::FontGlyph* glyphFor(const freeink::ui::BitmapFont& font, const uint32_t cp) {
+  if (font.glyphs == nullptr || cp < font.first || cp > font.last) return nullptr;
+  return &font.glyphs[cp - font.first];
 }
 
-int textWidthPx(const EpdFontData& font, const char* text) {
+bool carriesGlyph(const freeink::ui::BitmapFont& font, const uint32_t cp) {
+  const freeink::ui::FontGlyph* glyph = glyphFor(font, cp);
+  return glyph != nullptr && (glyph->xAdvance != 0 || glyph->height != 0);
+}
+
+int textWidthPx(const freeink::ui::BitmapFont& font, const char* text) {
   if (text == nullptr) return -1;
   const int length = static_cast<int>(std::strlen(text));
   int pos = 0;
@@ -50,24 +36,26 @@ int textWidthPx(const EpdFontData& font, const char* text) {
       cp = ((first & 0x0F) << 12) | ((static_cast<unsigned char>(text[pos + 1]) & 0x3F) << 6) |
            (static_cast<unsigned char>(text[pos + 2]) & 0x3F);
     }
-    const EpdGlyph* glyph = nullptr;
-    if (!glyphFor(font, cp, glyph)) return -1;
-    width += fp4::toPixel(glyph->advanceX);
+    if (!carriesGlyph(font, cp)) return -1;
+    width += glyphFor(font, cp)->xAdvance;
     pos += bytes;
     if (pos > length) return -1;
   }
   return width;
 }
 
-int capHeight(const EpdFontData& font) {
-  const EpdGlyph* glyph = nullptr;
-  if (!glyphFor(font, 'H', glyph)) return 0;
-  return glyph->height;
+int capHeight(const freeink::ui::BitmapFont& font) {
+  const freeink::ui::FontGlyph* glyph = glyphFor(font, 'H');
+  return glyph != nullptr ? glyph->height : 0;
 }
 
+}  // namespace
+
 TEST(CalcFonts, EveryKeyLabelFitsItsCell) {
-  const EpdFontData* fonts[] = {&calc_10_bold, &calc_8_bold, &calc_8_regular, &calc_6_regular};
-  const EpdFontData* innerFonts[] = {&calc_8_bold, &calc_8_regular, &calc_6_regular};
+  const freeink::ui::BitmapFont* fonts[] = {&calc::fontFor(calc::kFont10Bold), &calc::fontFor(calc::kFont8Bold),
+                                            &calc::fontFor(calc::kFont8), &calc::fontFor(calc::kFont6)};
+  const freeink::ui::BitmapFont* innerFonts[] = {&calc::fontFor(calc::kFont8Bold), &calc::fontFor(calc::kFont8),
+                                                 &calc::fontFor(calc::kFont6)};
   const calc::CalcLayout layout = calc::makeLayout(480, 800);
   for (int pageIndex = 0; pageIndex < static_cast<int>(calc::CalcPage::Count); ++pageIndex) {
     const calc::CalcPage page = static_cast<calc::CalcPage>(pageIndex);
@@ -88,7 +76,7 @@ TEST(CalcFonts, EveryKeyLabelFitsItsCell) {
         }
         for (int l = 0; l < labelCount; ++l) {
           bool fits = false;
-          for (const EpdFontData* font : fonts) {
+          for (const freeink::ui::BitmapFont* font : fonts) {
             const int width = textWidthPx(*font, labels[l]);
             if (width >= 0 && width <= cell.w - 6 && capHeight(*font) <= cell.h - 4) {
               fits = true;
@@ -102,7 +90,7 @@ TEST(CalcFonts, EveryKeyLabelFitsItsCell) {
       if (tab.count > 1) {
         const calc::CalcRect tabCell = calc::innerTabRect(layout, static_cast<int>(tab.count), inner);
         bool fits = false;
-        for (const EpdFontData* font : innerFonts) {
+        for (const freeink::ui::BitmapFont* font : innerFonts) {
           const int width = textWidthPx(*font, def.label);
           if (width >= 0 && width <= tabCell.w - 6 && capHeight(*font) <= tabCell.h - 4) fits = true;
         }
@@ -113,25 +101,27 @@ TEST(CalcFonts, EveryKeyLabelFitsItsCell) {
 }
 
 TEST(CalcFonts, UnitAndParseSymbolsAreCovered) {
-  const EpdFontData* fonts[] = {&calc_6_regular, &calc_8_regular, &calc_8_bold, &calc_10_regular, &calc_10_bold};
+  const freeink::ui::BitmapFont* fonts[] = {&calc::fontFor(calc::kFont6), &calc::fontFor(calc::kFont8),
+                                            &calc::fontFor(calc::kFont8Bold), &calc::fontFor(calc::kFont10),
+                                            &calc::fontFor(calc::kFont10Bold)};
   const uint32_t required[] = {0x00AC, 0x00B0, 0x00B5, 0x00B1, 0x00D7, 0x00F7, 0x03A9, 0x03BC, 0x2032, 0x2126,
                                0x2190, 0x2192, 0x221A, 0x221E, 0x2227, 0x2228, 0x2260, 0x2264, 0x2265};
-  for (const EpdFontData* font : fonts) {
+  for (const freeink::ui::BitmapFont* font : fonts) {
     for (const uint32_t cp : required) {
-      const EpdGlyph* glyph = nullptr;
-      EXPECT_TRUE(glyphFor(*font, cp, glyph)) << "missing glyph U+" << std::hex << cp;
+      EXPECT_TRUE(carriesGlyph(*font, cp)) << "missing glyph U+" << std::hex << cp;
     }
   }
 }
 
 TEST(CalcFonts, GraphControlLabelsFit) {
-  const EpdFontData* fonts[] = {&calc_10_bold, &calc_8_bold, &calc_8_regular, &calc_6_regular};
+  const freeink::ui::BitmapFont* fonts[] = {&calc::fontFor(calc::kFont10Bold), &calc::fontFor(calc::kFont8Bold),
+                                            &calc::fontFor(calc::kFont8), &calc::fontFor(calc::kFont6)};
   const calc::CalcLayout layout = calc::makeLayout(480, 800);
   const char* labels[] = {"ZOOM \xE2\x88\x92", "ZOOM +", "WINDOW", "BACK"};
   for (int i = 0; i < 4; ++i) {
     const calc::CalcRect cell = calc::graphControlRect(layout, i + 4);
     bool fits = false;
-    for (const EpdFontData* font : fonts) {
+    for (const freeink::ui::BitmapFont* font : fonts) {
       const int width = textWidthPx(*font, labels[i]);
       if (width >= 0 && width <= cell.w - 6 && capHeight(*font) <= cell.h - 4) fits = true;
     }
@@ -139,4 +129,11 @@ TEST(CalcFonts, GraphControlLabelsFit) {
   }
 }
 
-}  // namespace
+TEST(CalcFonts, MetricsMatchAppReadyCuts) {
+  EXPECT_EQ(calc::metricsFor(calc::kFont6).lineHeight, 17);
+  EXPECT_EQ(calc::metricsFor(calc::kFont8).lineHeight, 23);
+  EXPECT_EQ(calc::metricsFor(calc::kFont8Bold).lineHeight, 23);
+  EXPECT_EQ(calc::metricsFor(calc::kFont10).lineHeight, 28);
+  EXPECT_EQ(calc::metricsFor(calc::kFont10Bold).lineHeight, 28);
+  EXPECT_GT(calc::metricsFor(calc::kFont10).advanceX, 0);
+}

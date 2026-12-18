@@ -8,7 +8,7 @@ source per cut, so scripts/build_app.py can link only the cuts an app uses.
 Usage:
     python3 scripts/gen_toybox_fonts.py \
         --toybox-fonts /path/to/crossplay/src/apps_local/ui/fonts \
-        --calc-fonts src/activities/calculator/fonts \
+        --calc-fonts apps/calculator/font-src \
         --out sdk/framework/toybox/fonts
 """
 
@@ -229,7 +229,7 @@ def write_cut(out_dir: Path, name: str, license_file: str, attribution: str, sou
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toybox-fonts", default="/tmp/crossplay/src/apps_local/ui/fonts")
-    parser.add_argument("--calc-fonts", default=str(PROJECT / "src/activities/calculator/fonts"))
+    parser.add_argument("--calc-fonts", default=str(PROJECT / "apps/calculator/font-src"))
     parser.add_argument("--out", default=str(PROJECT / "sdk/framework/toybox/fonts"))
     args = parser.parse_args()
     toybox_dir = Path(args.toybox_fonts)
