@@ -55,6 +55,11 @@ inline float floor(float x) { return static_cast<float>(::floor(static_cast<doub
 inline float ceil(float x) { return static_cast<float>(::ceil(static_cast<double>(x))); }
 inline float round(float x) { return static_cast<float>(::round(static_cast<double>(x))); }
 inline float fmod(float x, float y) { return static_cast<float>(::fmod(x, y)); }
+// Xtensa long double is the same 53-bit format as double; keep the overload
+// available so freestanding app code with long double operands compiles.
+inline long double fmod(long double x, long double y) {
+  return static_cast<long double>(::fmod(static_cast<double>(x), static_cast<double>(y)));
+}
 inline float atan2(float y, float x) { return static_cast<float>(::atan2(y, x)); }
 
 inline bool isfinite(double x) { return __builtin_isfinite(x); }

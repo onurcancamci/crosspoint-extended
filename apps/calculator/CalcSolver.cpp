@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include "CalcComplex.h"
 #include "CalcEval.h"
@@ -16,6 +17,7 @@ constexpr double kRootTolerance = 1e-6;
 constexpr double kDefaultLo = -10.0;
 constexpr double kDefaultHi = 10.0;
 constexpr int kMaxPolynomialDegree = kMaxSolveRoots;
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
 enum class SampleStatus : uint8_t { Ok = 0, Undefined, Fatal };
 
@@ -1006,7 +1008,7 @@ __attribute__((noinline)) bool solveInequality(const Ast& ast, const uint8_t rel
         break;
     }
     if (satisfied) {
-      result.intervals[0] = SolveInterval{-INFINITY, INFINITY, false, false};
+      result.intervals[0] = SolveInterval{-kInfinity, kInfinity, false, false};
       result.intervalCount = 1;
     }
     result.ok = true;
@@ -1015,9 +1017,9 @@ __attribute__((noinline)) bool solveInequality(const Ast& ast, const uint8_t rel
   }
   double boundaries[kMaxSolveRoots + 2] = {};
   int boundaryCount = 0;
-  boundaries[boundaryCount++] = -INFINITY;
+  boundaries[boundaryCount++] = -kInfinity;
   for (int i = 0; i < result.rootCount; ++i) boundaries[boundaryCount++] = result.roots[i];
-  boundaries[boundaryCount++] = INFINITY;
+  boundaries[boundaryCount++] = kInfinity;
   auto satisfiedValue = [&](const double value) {
     switch (static_cast<RelationOp>(relation.op)) {
       case RelationOp::Less:

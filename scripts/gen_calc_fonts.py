@@ -11,7 +11,7 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 FONTCONVERT = PROJECT / "lib/EpdFont/scripts/fontconvert.py"
-OUT_DIR = PROJECT / "src/activities/calculator/fonts"
+OUT_DIR = PROJECT / "apps/calculator/font-src"
 SOURCES = {
     "Regular": "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansMono/hinted/ttf/NotoSansMono-Regular.ttf",
     "Bold": "https://raw.githubusercontent.com/notofonts/notofonts.github.io/main/fonts/NotoSansMono/hinted/ttf/NotoSansMono-Bold.ttf",

@@ -11,11 +11,11 @@ menu and ship inside the firmware, so they update over OTA like everything else.
 - `src/activities/sudoku/` — the Sudoku game, rules, save format and screens.
 - `apps/chess/` — standalone SD-card Chess app (CrossPlay's Chess UI and rules
   plus this fork's engine). See [apps/chess/README.md](../chess/README.md).
-- `src/activities/calculator/` — text-first scientific calculator and grapher.
+- `apps/calculator/` — standalone SD-card scientific calculator and grapher.
   See [apps/calculator/README.md](../calculator/README.md).
 - `src/components/toybox/` — the small Toybox/FreeInkUI subset the screens use.
 - `APPS` is appended to the Home menu in `HomeActivity`; it lists built-in
-  `CALCULATOR` and `SUDOKU`, followed by SD-card apps such as `/Apps/chess.bin`.
+  `SUDOKU`, followed by SD-card apps such as `/Apps/calculator.bin` and `/Apps/chess.bin`.
 
 The reader, library, settings and all other upstream features are unchanged.
 
@@ -91,7 +91,7 @@ pio run -e simulator_x4_pro
 small HAL updates the simulator package has not caught up with yet. On Linux
 you need SDL2 and OpenSSL development headers (`libsdl2-dev libssl-dev`).
 
-The simulator opens the same Home screen. Choose **APPS**, then **CALCULATOR**,
+The simulator opens the same Home screen. Choose **APPS**, then **SUDOKU**,
 **SUDOKU** or **CHESS**. The firmware's own OTA files are excluded from the simulator
 build.
 

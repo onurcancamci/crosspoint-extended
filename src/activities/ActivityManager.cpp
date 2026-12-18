@@ -408,7 +408,7 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
       initialMenuItem = HomeMenuItem::FILE_TRANSFER;
     } else if (activityName == "Settings" || activityName == "SettingsList") {
       initialMenuItem = HomeMenuItem::SETTINGS_MENU;
-    } else if (activityName == "Apps" || activityName == "Calculator" || activityName == "Sudoku") {
+    } else if (activityName == "Apps" || activityName == "Sudoku") {
       initialMenuItem = HomeMenuItem::APPS;
     }
   }
