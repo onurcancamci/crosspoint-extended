@@ -23,9 +23,11 @@ firmware addresses.
 
 ## Install and run
 
-1. Copy the built `tally.bin` to `/Apps/tally.bin` on the SD card.
-2. On the device open **Home → APPS**; **Tally** appears after Calculator,
-   Chess and Sudoku.
+1. Copy the built `tally.bin` (or the release asset, e.g.
+   `tally-abi2-1.bin`, named from the app metadata ABI/version) to `/Apps/` on
+   the SD card.
+2. On the device open **Home → APPS**; installed apps appear in alphabetical
+   order by display name.
 3. Select **Tally**. It loads into RAM and runs without rebooting.
 
 In the Linux simulator and browser preview, the preview builds the same

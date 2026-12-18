@@ -18,7 +18,10 @@ Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
 **Home → APPS**. SD apps (Calculator from `apps/calculator/`, Chess from
 `apps/chess/`, Sudoku from `apps/sudoku/` and Tally) appear in
 case-insensitive name order. Selecting an SD app loads it
-into RAM and runs it in place; Back exits to the Apps menu.
+into RAM and runs it in place; Back exits to the Apps menu. `/Apps/` is the
+only app source: the firmware contains no built-in Calculator, Chess, Sudoku or
+Toybox code, and an empty or missing `/Apps/` directory simply shows an empty
+Apps list.
 
 See `apps/tally/README.md` for the hello-world app, its controls and
 persisted state path (`/.crosspoint/apps/tally/state`).
@@ -56,8 +59,9 @@ Build one app with `python3 scripts/build_app.py apps/<name>` or all apps with
 sources with `python3 scripts/build_apps.py --output-dir build/apps`. The build
 uses the PlatformIO Xtensa toolchain; run `pio pkg install` or a firmware build
 once if the toolchain is not installed yet. The nightly release workflow builds
-the apps in `apps/` and attaches their `.bin` files alongside the firmware
-images.
+all four apps in `apps/` (`tally`, `calculator`, `chess`, `sudoku`), validates
+them, and attaches metadata-named `.bin` assets alongside the firmware images;
+see [Release assets and app-only distribution](#release-assets-and-app-only-distribution).
 
 ### Build and runtime rules
 
@@ -292,7 +296,9 @@ is compiled into apps, never into the firmware, and exports no host ABI symbols.
    with `python3 scripts/build_apps.py`). Check `<output>.sdk.json` to see the
    framework sources and font cuts linked into the app.
 3. Copy the output `.bin` to `/Apps/<name>.bin` on the SD card. Nightly
-   releases attach the built apps as release assets as well.
+   releases attach the built apps as release assets named
+   `<app>-abi<required_abi>-<app_version>.bin`, derived from the app's
+   `cp_app_metadata` (see below).
 4. Launch from **Home → APPS**. Invalid ELF files, unsupported ABI versions,
    missing host symbols and unsupported relocations produce an error screen and
    return to the Apps menu without rebooting.
@@ -300,6 +306,54 @@ is compiled into apps, never into the firmware, and exports no host ABI symbols.
 When adding a new optional framework component or font cut, add a separate
 source file and symbol list to `sdk/framework/sdk_sources.json` instead of a
 monolithic registry object, so apps only link what they reference.
+
+## Release assets and app-only distribution
+
+The X4 Pro firmware image contains the app loader/runtime but no built-in
+Calculator, Chess, Sudoku or Tally activities and no built-in Toybox framework.
+App code and UI live only in the SD-card binaries under `/Apps/*.bin`; the
+app-side framework source is under `sdk/framework/toybox/` and is compiled per
+app with selective linking from `sdk/framework/sdk_sources.json`. App saves stay
+on the SD card under `/.crosspoint/apps/<id>/`, independent of firmware updates.
+
+Nightly releases attach four app assets in addition to
+`crosspoint-<firmware-version>-x4pro.bin` and `-full.bin`:
+
+- `tally-abi<required_abi>-<app_version>.bin`
+- `calculator-abi<required_abi>-<app_version>.bin`
+- `chess-abi<required_abi>-<app_version>.bin`
+- `sudoku-abi<required_abi>-<app_version>.bin`
+
+`<app>` is the app metadata id (also its build folder and state folder name),
+`<required_abi>` comes from `cp_app_metadata.required_abi` (currently `2`), and
+`<app_version>` comes from `cp_app_metadata.app_version` (currently `1`). With
+the current metadata the assets are `tally-abi2-1.bin`,
+`calculator-abi2-1.bin`, `chess-abi2-1.bin` and `sudoku-abi2-1.bin`. The
+firmware version (`1.0.<run>`) is never part of an app asset name: app versions
+advance independently when an app is changed, and the ABI number tells the
+loader which host ABI the binary requires. Bump the app's `CP_APP_METADATA`
+version when releasing an app change; a breaking host API change bumps the host
+ABI and the apps' required ABI together.
+
+The nightly workflow runs `python3 scripts/validate_release_apps.py
+--input-dir release-apps --output-dir release-app-assets` before pushing or
+publishing. The guard fails the release unless all four expected apps exist and
+each binary:
+
+- is a valid Xtensa ET_REL file with app metadata whose id matches its build
+  folder and whose required ABI is supported by the firmware;
+- is non-empty and within the 4 MiB app file cap (`kMaxAppFileBytes`);
+- has a `.sdk.json` report whose selected framework sources and font cuts match
+  `sdk/framework/sdk_sources.json`, with no unselected component or font cut
+  symbols present in the ELF;
+- references only symbols allowlisted in `scripts/app_exports.txt` (no firmware
+  private symbols and no unexpected host references).
+
+Only after validation does the workflow copy each binary to its metadata-derived
+asset name and attach it to the GitHub release. Users copy those `.bin` files
+into `/Apps/` on the SD card (the filename does not need to match the app id) and
+launch them from **Home → APPS**. The host tests in `test/app_sdk/` cover the
+same selective-linking and allowlist rules for the sample and app binaries.
 
 ## Limits and failure behaviour
 

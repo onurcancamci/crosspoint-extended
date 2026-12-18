@@ -10,6 +10,11 @@ python3 scripts/build_app.py apps/chess
 # → apps/chess/build/chess.bin
 ```
 
+Nightly releases attach this app as `chess-abi2-1.bin` (named
+`<app>-abi<required_abi>-<app_version>.bin` from its `cp_app_metadata`, never
+from the firmware version). Copy either the built `.bin` or the release asset to
+`/Apps/` on the SD card.
+
 - `ChessCore.*` — rules: move generation, castling, en passant, promotion,
   FEN, SAN, repetition keys. Ported from
   [CrossPlay](https://github.com/ma-r-s/crossplay).

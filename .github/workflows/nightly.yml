@@ -116,10 +116,26 @@ jobs:
         if: steps.merge.outputs.changed == 'true' || inputs.force == true
         run: |
           set -euo pipefail
-          rm -rf release-apps
+          rm -rf release-apps release-app-assets
           python3 scripts/build_apps.py --output-dir release-apps
-          test -s release-apps/tally.bin
           ls -l release-apps
+
+      - name: Validate SD-card app binaries
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
+        run: |
+          set -euo pipefail
+          python3 scripts/validate_release_apps.py \
+            --input-dir release-apps \
+            --output-dir release-app-assets
+          ls -l release-app-assets
+
+      - name: Run app SDK host tests
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
+        run: |
+          set -euo pipefail
+          cmake -S test -B build/test -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/test --target AppSdkBuildTest -j2
+          ctest --test-dir build/test --output-on-failure -R '^AppSdkBuild\.'
 
       - name: Push main and publish release
         if: steps.merge.outputs.changed == 'true' || inputs.force == true
@@ -130,8 +146,19 @@ jobs:
           git push origin HEAD:main
 
           shopt -s nullglob
-          app_assets=(release-apps/*.bin)
-          test "${#app_assets[@]}" -gt 0
+          app_assets=(release-app-assets/*.bin)
+          test "${#app_assets[@]}" -eq 4
+          for app in tally calculator chess sudoku; do
+            compgen -G "release-app-assets/${app}-abi*.bin" >/dev/null || {
+              echo "::error::missing validated release asset for ${app}"
+              exit 1
+            }
+          done
+
+          app_notes=""
+          for asset in "${app_assets[@]}"; do
+            app_notes+=$'\n'"- \`$(basename "$asset")\`"
+          done
 
           gh release create "${VERSION}" \
             --repo "${{ github.repository }}" \
@@ -144,7 +171,7 @@ jobs:
 
           App-only image: \`crosspoint-${VERSION}-x4pro.bin\` (on-device update).
           Full image: \`crosspoint-${VERSION}-x4pro-full.bin\` (USB first install).
-          SD-card apps: attached \`.bin\` files; copy them to \`/Apps/\` on the SD card (see \`docs/apps-sdk.md\`)." \
+          SD-card apps (copy to \`/Apps/\` on the SD card; asset names use app metadata ABI + app version, never the firmware version):${app_notes}" \
             --latest
 
       - name: Publish firmware binaries to S3

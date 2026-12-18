@@ -1,6 +1,6 @@
 # CrossPoint fork — X4 Pro agent notes
 
-CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK. This personal fork adds Calculator, Sudoku and Chess to the upstream reader.
+CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK. This personal fork adds standalone SD-card apps (Calculator, Chess, Sudoku and Tally) to the upstream reader; they are not built into the firmware.
 
 ## Target and repository
 
@@ -8,19 +8,20 @@ CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK.
 - Upstream device profiles (C3/X3/X4-classic/Sticky/PaperMono/Metalio/Eego/Picco/Onepage/WS397) are not maintained, built or verified in this fork.
 - PlatformIO envs: `x4pro` (default/dev: `LOG_LEVEL=2`, serial test hooks) and `x4pro-gh_release` (CI/releases). Both extend `base` (prebuilt TinyUSB Arduino variant), not `firmware_tuned`.
 - Branch `main` tracks upstream `crosspoint-reader/crosspoint-reader` `develop`; `origin` is the fork remote. There is no PR build workflow; `nightly.yml` is the only build/release workflow.
-- `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image) and `-full.bin` (USB first install at `0x0`).
+- `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, builds and validates the SD-card apps, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image), `-full.bin` (USB first install at `0x0`) and the four metadata-named app binaries.
 - The SD updater accepts only the app-only image; the full image is for a first USB install.
 
 ## Fork additions
 
+- The firmware contains no built-in Calculator, Sudoku, Chess or Toybox code. All apps are app-only under `/Apps/*.bin`; `AppsActivity` scans only `/Apps/*.bin` and launches them from **Home → APPS**.
+- `apps/tally/` — standalone SD-card Tally counter example and SDK baseline; docs `apps/tally/README.md`.
 - `apps/calculator/` — standalone SD-card scientific calculator, solver/CAS/grapher; docs `apps/calculator/README.md`.
 - `apps/sudoku/` — standalone SD-card Sudoku app; docs `apps/sudoku/README.md`.
 - `apps/chess/` — standalone SD-card Chess app (rules, engine, screens, entrypoint); docs `apps/chess/README.md`.
-- `src/components/toybox/` — Toybox/FreeInkUI subset shared by the apps.
-- Calculator, Sudoku and Chess are standalone SD-card apps (`apps/calculator/` → `/Apps/calculator.bin`, `apps/sudoku/` → `/Apps/sudoku.bin`, `apps/chess/` → `/Apps/chess.bin`), listed under Home → APPS by scanning `/Apps/*.bin`.
-- `apps/` holds SD-card native app sources (`apps/tally/`, `apps/calculator/`, `apps/sudoku/`, `apps/chess/`, built with `scripts/build_app.py` / `scripts/build_apps.py`); docs `docs/apps-sdk.md`, `apps/README.md`. Nightly releases attach built app `.bin` files.
-- SD state: `/.crosspoint/apps/calculator/{calc.cfg,calc.hist,calc.vars}`, `/.crosspoint/apps/sudoku/sudoku.sav`, `/.crosspoint/apps/chess/{chess.cfg,chess.sav}`. Saves survive OTA.
-- Calculator, Sudoku, Chess UI/rules and Toybox are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
+- `apps/` holds the four SD-card native app sources, built with `scripts/build_app.py` / `scripts/build_apps.py`; docs `docs/apps-sdk.md`, `apps/README.md`. The full app-side Toybox framework lives only under `sdk/framework/toybox/` (there is no `src/components/toybox/`).
+- Nightly releases attach four app binaries named from each app's `cp_app_metadata` as `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-1.bin`, `sudoku-abi2-1.bin`), never the firmware version. `scripts/validate_release_apps.py` guards app build size/selectivity/host symbols before publishing.
+- SD state lives under `/.crosspoint/apps/<id>/`: calculator `{calc.cfg,calc.hist,calc.vars}`, sudoku `sudoku.sav`, chess `{chess.cfg,chess.sav}`, tally `state`. Saves survive OTA.
+- Calculator, Sudoku, Chess UI/rules and the app-side Toybox framework are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
 
 ## FreeInk SDK
 
@@ -71,7 +72,7 @@ When a task changes firmware code and consequently builds a firmware image to ve
 ## Build, test and tools
 
 - Build: `pio run -e x4pro` → `.pio/build/x4pro/firmware.bin`; CI/release use `pio run -e x4pro-gh_release`. Flash: `pio run -e x4pro -t upload`.
-- Host tests: `pio run -t unit-tests` (gtest suites under `test/`; standalone `cmake -S test -B build/test` + CTest works too). App suites include `ChessTest` and `CalcEngineTest`/`CalcUiTest`/`CalcFontTest`/`CalcFoundationTest`.
+- Host tests: `pio run -t unit-tests` (gtest suites under `test/`; standalone `cmake -S test -B build/test` + CTest works too). App suites include `ChessTest`, `CalcEngineTest`/`CalcUiTest`/`CalcFontTest`/`CalcFoundationTest`, and `test/app_sdk/` (including `AppSdkBuildTest` selective ELF checks). App release guard: `python3 scripts/validate_release_apps.py --input-dir <dir>`.
 - Formatting: `./bin/clang-format-fix -g` (wrapper requires clang-format 21+).
 - Static analysis: `pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high`.
 - Simulator: `platformio.sim.ini`, env `simulator_x4_pro`; run `.pio/build/simulator_x4_pro/program`. Linux needs SDL2 and OpenSSL dev headers.
