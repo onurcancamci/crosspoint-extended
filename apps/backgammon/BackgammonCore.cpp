@@ -233,6 +233,67 @@ uint8_t rollDie(uint32_t& rng) {
   return static_cast<uint8_t>((rng % 6u) + 1u);
 }
 
+namespace {
+
+void collectMergedMoves(const Board& board, Player player, const uint8_t* dice, int diceCount, int source,
+                        int currentPos, Move* path, int depth, MovePlan* out, int& count, int maxOut) {
+  if (depth >= kMaxPlanMoves) return;
+  for (int i = 0; i < diceCount; ++i) {
+    if (i > 0 && dice[i] == dice[i - 1]) continue;
+    uint8_t remaining[4] = {};
+    int remainingCount = 0;
+    for (int j = 0; j < diceCount; ++j) {
+      if (j != i) remaining[remainingCount++] = dice[j];
+    }
+    Move singles[kMaxSingleMoves];
+    const int singleCount = generateSingleMoves(board, player, dice[i], singles, kMaxSingleMoves);
+    for (int m = 0; m < singleCount; ++m) {
+      const Move& move = singles[m];
+      if (move.from != currentPos) continue;
+      Board next = board;
+      applyMove(next, player, move);
+      path[depth] = move;
+      const int nextDepth = depth + 1;
+      if (nextDepth >= 2) {
+        bool exists = false;
+        for (int e = 0; e < count; ++e) {
+          if (out[e].from == source && out[e].to == move.to) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists && count < maxOut) {
+          MovePlan& plan = out[count++];
+          plan.from = static_cast<int8_t>(source);
+          plan.to = move.to;
+          plan.count = static_cast<uint8_t>(nextDepth);
+          for (int k = 0; k < nextDepth; ++k) plan.moves[k] = path[k];
+        }
+      }
+      if (move.to != kOffTarget) {
+        collectMergedMoves(next, player, remaining, remainingCount, source, move.to, path, nextDepth, out, count,
+                           maxOut);
+      }
+    }
+  }
+}
+
+}  // namespace
+
+int generateMergedMoves(const Board& board, Player player, const uint8_t* dice, int diceCount, int source,
+                        MovePlan* out, int maxOut) {
+  if (dice == nullptr || diceCount <= 1 || out == nullptr || maxOut <= 0) return 0;
+  if (source < kBarSource || source >= kPoints) return 0;
+  uint8_t sorted[4] = {};
+  for (int i = 0; i < diceCount && i < 4; ++i) sorted[i] = dice[i];
+  const int countToSort = diceCount > 4 ? 4 : diceCount;
+  sortDice(sorted, countToSort);
+  Move path[kMaxPlanMoves] = {};
+  int count = 0;
+  collectMergedMoves(board, player, sorted, countToSort, source, source, path, 0, out, count, maxOut);
+  return count;
+}
+
 TurnOutcome generateTurn(const Board& board, Player player, const uint8_t* dice, int diceCount, TurnWorkspace& work,
                          Move* firstMoves, int maxFirstMoves, Board* results, int maxResults) {
   TurnOutcome outcome{};

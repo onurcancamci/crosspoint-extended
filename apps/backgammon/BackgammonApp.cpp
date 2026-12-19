@@ -33,9 +33,9 @@ constexpr int kBarHeight = 46;
 constexpr int kBarBottomMargin = 3;
 constexpr int kButtonHeight = 40;
 constexpr int kButtonRadius = 10;
-constexpr int kRowHeight = 62;
-constexpr int kRowGap = 12;
-constexpr int kSettingsRowsTop = 132;
+constexpr int kRowHeight = 56;
+constexpr int kRowGap = 10;
+constexpr int kSettingsRowsTop = 102;
 constexpr int kCheckerRadius = 17;
 constexpr int kTipGap = 24;
 
@@ -259,9 +259,8 @@ void BackgammonApp::startNewGame(const bool keepScore) {
   winner = -1;
   aiThinking = false;
   passPending = false;
-  std::memset(lastDice, 0, sizeof(lastDice));
-  hasLastDice[0] = false;
-  hasLastDice[1] = false;
+  maxUsableDice = 0;
+  mergedPlanCount = 0;
   saveState();
   requestUpdate();
 }
@@ -275,10 +274,65 @@ void BackgammonApp::resetScore() {
 
 void BackgammonApp::refreshAllowedMoves() {
   allowedCount = 0;
+  mergedPlanCount = 0;
+  maxUsableDice = 0;
   if (gameOver || remainingCount <= 0 || turn != backgammon::Player::White) return;
   const backgammon::TurnOutcome outcome = backgammon::generateTurn(
       board, turn, remainingDice, remainingCount, workspace.turn, allowedMoves, backgammon::kMaxFirstMoves, nullptr, 0);
   allowedCount = outcome.firstMoveCount;
+  maxUsableDice = outcome.maxUsed;
+}
+
+void BackgammonApp::consumeRemainingDie(const uint8_t value) {
+  int dieIndex = -1;
+  for (int d = 0; d < remainingCount; ++d) {
+    if (remainingDice[d] == value) {
+      dieIndex = d;
+      break;
+    }
+  }
+  if (dieIndex < 0) return;
+  for (int d = dieIndex; d + 1 < remainingCount; ++d) remainingDice[d] = remainingDice[d + 1];
+  --remainingCount;
+  if (remainingCount > 0) remainingDice[remainingCount] = 0;
+}
+
+void BackgammonApp::refreshMergedPlans() {
+  mergedPlanCount = 0;
+  if (gameOver || selectedSource == backgammon::kNoSelection || remainingCount < 2 ||
+      turn != backgammon::Player::White) {
+    return;
+  }
+  mergedPlanCount =
+      backgammon::generateMergedMoves(board, turn, remainingDice, remainingCount, selectedSource, mergedPlans, 32);
+  int write = 0;
+  for (int i = 0; i < mergedPlanCount; ++i) {
+    const backgammon::MovePlan plan = mergedPlans[i];
+    backgammon::Board next = board;
+    uint8_t dice[4] = {};
+    int diceCount = remainingCount;
+    for (int d = 0; d < diceCount; ++d) dice[d] = remainingDice[d];
+    for (int m = 0; m < plan.count; ++m) {
+      backgammon::applyMove(next, backgammon::Player::White, plan.moves[m]);
+      int dieIndex = -1;
+      for (int d = 0; d < diceCount; ++d) {
+        if (dice[d] == plan.moves[m].die) {
+          dieIndex = d;
+          break;
+        }
+      }
+      if (dieIndex >= 0) {
+        for (int d = dieIndex; d + 1 < diceCount; ++d) dice[d] = dice[d + 1];
+        --diceCount;
+      }
+    }
+    const backgammon::TurnOutcome rest = backgammon::generateTurn(
+        next, backgammon::Player::White, dice, diceCount, workspace.turn, nullptr, 0, nullptr, 0);
+    if (plan.count + rest.maxUsed == maxUsableDice) {
+      mergedPlans[write++] = plan;
+    }
+  }
+  mergedPlanCount = write;
 }
 
 bool BackgammonApp::canSelectSource(const int source) const {
@@ -294,6 +348,27 @@ void BackgammonApp::selectSource(const int source) {
   } else {
     selectedSource = backgammon::kNoSelection;
   }
+  refreshMergedPlans();
+  requestUpdate();
+}
+
+void BackgammonApp::finishHumanMove() {
+  selectedSource = backgammon::kNoSelection;
+  mergedPlanCount = 0;
+  if (backgammon::hasWon(board, backgammon::Player::White)) {
+    finishGame(backgammon::Player::White);
+    return;
+  }
+  if (remainingCount <= 0) {
+    finishTurn();
+    return;
+  }
+  refreshAllowedMoves();
+  if (allowedCount == 0) {
+    finishTurn();
+    return;
+  }
+  saveState();
   requestUpdate();
 }
 
@@ -301,39 +376,19 @@ bool BackgammonApp::tryMove(const int from, const int to) {
   for (int i = 0; i < allowedCount; ++i) {
     const backgammon::Move& move = allowedMoves[i];
     if (move.from != from || move.to != to) continue;
-
     backgammon::applyMove(board, backgammon::Player::White, move);
-
-    // Consume one die of the value that was played (doubles have four copies).
-    int dieIndex = -1;
-    for (int d = 0; d < remainingCount; ++d) {
-      if (remainingDice[d] == move.die) {
-        dieIndex = d;
-        break;
-      }
+    consumeRemainingDie(move.die);
+    finishHumanMove();
+    return true;
+  }
+  for (int i = 0; i < mergedPlanCount; ++i) {
+    const backgammon::MovePlan& plan = mergedPlans[i];
+    if (plan.from != from || plan.to != to) continue;
+    for (int m = 0; m < plan.count; ++m) {
+      backgammon::applyMove(board, backgammon::Player::White, plan.moves[m]);
+      consumeRemainingDie(plan.moves[m].die);
     }
-    if (dieIndex >= 0) {
-      for (int d = dieIndex; d + 1 < remainingCount; ++d) remainingDice[d] = remainingDice[d + 1];
-      --remainingCount;
-      if (remainingCount > 0) remainingDice[remainingCount] = 0;
-    }
-
-    selectedSource = backgammon::kNoSelection;
-    if (backgammon::hasWon(board, backgammon::Player::White)) {
-      finishGame(backgammon::Player::White);
-      return true;
-    }
-    if (remainingCount <= 0) {
-      finishTurn();
-      return true;
-    }
-    refreshAllowedMoves();
-    if (allowedCount == 0) {
-      finishTurn();
-      return true;
-    }
-    saveState();
-    requestUpdate();
+    finishHumanMove();
     return true;
   }
   return false;
@@ -342,6 +397,8 @@ bool BackgammonApp::tryMove(const int from, const int to) {
 void BackgammonApp::finishTurn() {
   selectedSource = backgammon::kNoSelection;
   allowedCount = 0;
+  mergedPlanCount = 0;
+  maxUsableDice = 0;
   remainingCount = 0;
   phase = Phase::Roll;
   passPending = false;
@@ -358,6 +415,8 @@ void BackgammonApp::finishGame(const backgammon::Player winningPlayer) {
   phase = Phase::Roll;
   remainingCount = 0;
   allowedCount = 0;
+  mergedPlanCount = 0;
+  maxUsableDice = 0;
   selectedSource = backgammon::kNoSelection;
   aiThinking = false;
   passPending = false;
@@ -369,12 +428,10 @@ void BackgammonApp::startRoll() {
   if (gameOver || aiThinking || turn != backgammon::Player::White || phase != Phase::Roll) return;
   const uint8_t d1 = backgammon::rollDie(rng);
   const uint8_t d2 = backgammon::rollDie(rng);
-  lastDice[static_cast<int>(backgammon::Player::White)][0] = d1;
-  lastDice[static_cast<int>(backgammon::Player::White)][1] = d2;
-  hasLastDice[static_cast<int>(backgammon::Player::White)] = true;
   backgammon::makeDice(d1, d2, remainingDice, remainingCount);
   phase = Phase::Move;
   selectedSource = backgammon::kNoSelection;
+  mergedPlanCount = 0;
   refreshAllowedMoves();
   if (allowedCount == 0) {
     passPending = true;
@@ -396,9 +453,6 @@ void BackgammonApp::playAiTurn() {
   if (phase == Phase::Roll) {
     const uint8_t d1 = backgammon::rollDie(rng);
     const uint8_t d2 = backgammon::rollDie(rng);
-    lastDice[static_cast<int>(backgammon::Player::Black)][0] = d1;
-    lastDice[static_cast<int>(backgammon::Player::Black)][1] = d2;
-    hasLastDice[static_cast<int>(backgammon::Player::Black)] = true;
     backgammon::makeDice(d1, d2, remainingDice, remainingCount);
     phase = Phase::Move;
   }
@@ -431,6 +485,7 @@ void BackgammonApp::playAiTurn() {
 void BackgammonApp::openSettings() {
   screen = Screen::Settings;
   selectedSource = backgammon::kNoSelection;
+  mergedPlanCount = 0;
   requestUpdate();
 }
 
@@ -441,7 +496,7 @@ void BackgammonApp::closeSettings() {
 
 void BackgammonApp::saveSettings() const {
   char line[32];
-  std::snprintf(line, sizeof(line), "%d %d\n", kSaveVersion, static_cast<int>(difficulty));
+  std::snprintf(line, sizeof(line), "%d %d %d\n", kSaveVersion, static_cast<int>(difficulty), showDice ? 1 : 0);
   if (!writeFileText(kSettingsPath, line)) cpapp::logError("BACKGAMMON", "Could not save settings");
 }
 
@@ -450,10 +505,13 @@ void BackgammonApp::loadSettings() {
   if (!readFileText(kSettingsPath, 32, saved) || saved.empty()) return;
   int version = 0;
   int stored = static_cast<int>(backgammon::Difficulty::Normal);
+  int storedShowDice = 1;
   if (std::sscanf(saved.c_str(), "%d %d", &version, &stored) < 2) return;
   if (version != kSaveVersion) return;
   if (stored < 0 || stored >= backgammon::kDifficultyCount) return;
   difficulty = static_cast<backgammon::Difficulty>(stored);
+  std::sscanf(saved.c_str(), "%d %d %d", &version, &stored, &storedShowDice);
+  showDice = storedShowDice != 0;
 }
 
 void BackgammonApp::saveState() const {
@@ -575,11 +633,10 @@ bool BackgammonApp::loadState() {
   winner = storedWinner;
   selectedSource = backgammon::kNoSelection;
   allowedCount = 0;
+  mergedPlanCount = 0;
+  maxUsableDice = 0;
   aiThinking = false;
   passPending = false;
-  std::memset(lastDice, 0, sizeof(lastDice));
-  hasLastDice[0] = false;
-  hasLastDice[1] = false;
   screen = Screen::Game;
   return true;
 }
@@ -676,7 +733,7 @@ void BackgammonApp::routeSettings(const cpapp::InputState& input) {
     closeSettings();
     return;
   }
-  for (int row = 0; row < 3; ++row) {
+  for (int row = 0; row < 4; ++row) {
     if (!inRect(settingsRowRect(g, row), x, y)) continue;
     if (row == 0) {
       difficulty = backgammon::nextDifficulty(difficulty);
@@ -686,6 +743,10 @@ void BackgammonApp::routeSettings(const cpapp::InputState& input) {
       startNewGame(true);
     } else if (row == 2) {
       resetScore();
+    } else if (row == 3) {
+      showDice = !showDice;
+      saveSettings();
+      requestUpdate();
     }
     return;
   }
@@ -801,31 +862,19 @@ void BackgammonApp::drawBarCheckers(const Geometry& g) {
 }
 
 void BackgammonApp::drawBoardDice(const Geometry& g) {
+  if (!showDice || phase != Phase::Move || remainingCount <= 0) return;
   const int dieSize = 30;
   const int dieGap = 8;
   const int leftCenter = (g.leftX + g.barX) / 2;
   const int rightCenter = (g.rightX + g.leftX + 12 * g.colW) / 2;
-  const auto drawSide = [&](const int playerIndex, const int centerX) {
-    const uint8_t* values = nullptr;
-    int count = 0;
-    if (turn == static_cast<backgammon::Player>(playerIndex) && phase == Phase::Move && remainingCount > 0) {
-      values = remainingDice;
-      count = remainingCount;
-    } else if (hasLastDice[playerIndex]) {
-      values = lastDice[playerIndex];
-      count = 2;
-    }
-    if (values == nullptr || count <= 0) return;
-    const int totalW = count * dieSize + (count - 1) * dieGap;
-    int x = centerX - totalW / 2;
-    const int y = g.midY - dieSize / 2;
-    for (int i = 0; i < count; ++i) {
-      drawDie(fui::makeRect(x, y, dieSize, dieSize), values[i]);
-      x += dieSize + dieGap;
-    }
-  };
-  drawSide(static_cast<int>(backgammon::Player::Black), leftCenter);
-  drawSide(static_cast<int>(backgammon::Player::White), rightCenter);
+  const int centerX = turn == backgammon::Player::White ? rightCenter : leftCenter;
+  const int totalW = remainingCount * dieSize + (remainingCount - 1) * dieGap;
+  int x = centerX - totalW / 2;
+  const int y = g.midY - dieSize / 2;
+  for (int i = 0; i < remainingCount; ++i) {
+    drawDie(fui::makeRect(x, y, dieSize, dieSize), remainingDice[i]);
+    x += dieSize + dieGap;
+  }
 }
 
 void BackgammonApp::drawSelection(const Geometry& g) {
@@ -843,25 +892,29 @@ void BackgammonApp::drawSelection(const Geometry& g) {
     target.stroke(fui::makeRect(colX + 2, y, g.colW - 4, bottom - y), fui::Paint::solid(fui::Color::Black), 3, 8);
   }
 
-  for (int i = 0; i < allowedCount; ++i) {
-    const backgammon::Move& move = allowedMoves[i];
-    if (move.from != selectedSource) continue;
-    if (move.to == backgammon::kOffTarget) continue;
+  int drawnTargets[backgammon::kPoints] = {};
+  int drawnCount = 0;
+  const auto drawTargetDot = [&](const int targetPoint) {
+    if (targetPoint < 0 || targetPoint >= backgammon::kPoints) return;
+    for (int i = 0; i < drawnCount; ++i) {
+      if (drawnTargets[i] == targetPoint) return;
+    }
+    drawnTargets[drawnCount++] = targetPoint;
     int colX = 0;
     bool top = false;
-    pointColumn(g, move.to, colX, top);
-    bool seen = false;
-    for (int j = 0; j < i; ++j) {
-      if (allowedMoves[j].from == selectedSource && allowedMoves[j].to == move.to) {
-        seen = true;
-        break;
-      }
-    }
-    if (seen) continue;
+    pointColumn(g, targetPoint, colX, top);
     const int cx = colX + g.colW / 2;
     const int cy = top ? g.midY - kTipGap - 16 : g.midY + kTipGap + 16;
-    target.fill(fui::makeRect(cx - 7, cy - 7, 14, 14), fui::Paint::solid(fui::Color::White), 7);
+    target.fill(fui::makeRect(cx - 8, cy - 8, 16, 16), fui::Paint::solid(fui::Color::White), 8);
     target.fill(fui::makeRect(cx - 4, cy - 4, 8, 8), fui::Paint::solid(fui::Color::Black), 4);
+  };
+  for (int i = 0; i < allowedCount; ++i) {
+    const backgammon::Move& move = allowedMoves[i];
+    if (move.from == selectedSource) drawTargetDot(move.to);
+  }
+  for (int i = 0; i < mergedPlanCount; ++i) {
+    const backgammon::MovePlan& plan = mergedPlans[i];
+    if (plan.from == selectedSource) drawTargetDot(plan.to);
   }
 }
 
@@ -971,6 +1024,9 @@ void BackgammonApp::drawBottomBar(const Geometry& g, const bool settingsScreen) 
         break;
       }
     }
+    for (int i = 0; i < mergedPlanCount && offStroke == 2; ++i) {
+      if (mergedPlans[i].from == selectedSource && mergedPlans[i].to == backgammon::kOffTarget) offStroke = 3;
+    }
   }
   drawPill(g.off, offText, offStroke);
   drawButton(g.settings, "SETTINGS");
@@ -1004,14 +1060,14 @@ void BackgammonApp::drawSettings() {
   const Rect titleRect = fui::makeRect(0, 34, g.width, 50);
   drawCentered(titleRect, "SETTINGS", fui::FONT_SLOT_TITLE, true);
 
-  const char* labels[3] = {"DIFFICULTY", "NEW GAME", "RESET SCORE"};
+  const char* labels[4] = {"DIFFICULTY", "NEW GAME", "RESET SCORE", "SHOW DICE"};
   char difficultyText[24];
   std::snprintf(difficultyText, sizeof(difficultyText), "< %s >", backgammon::difficultyName(difficulty));
   char scoreText[24];
   std::snprintf(scoreText, sizeof(scoreText), "%d - %d", score[0], score[1]);
-  const char* values[3] = {difficultyText, "START", scoreText};
+  const char* values[4] = {difficultyText, "START", scoreText, showDice ? "ON" : "OFF"};
 
-  for (int row = 0; row < 3; ++row) {
+  for (int row = 0; row < 4; ++row) {
     const Rect rect = settingsRowRect(g, row);
     target.fill(rect, fui::Paint::solid(fui::Color::White), 12);
     target.stroke(rect, fui::Paint::solid(fui::Color::Black), 2, 12);
@@ -1021,7 +1077,7 @@ void BackgammonApp::drawSettings() {
     drawLeftCentered(rect, valueX, values[row], fui::FONT_SLOT_BODY, true);
   }
 
-  const Rect hintRect = fui::makeRect(0, 366, g.width, 24);
+  const Rect hintRect = fui::makeRect(0, 374, g.width, 24);
   drawCentered(hintRect, "TAP A ROW TO CHANGE IT", fui::FONT_SLOT_SMALL, true);
 
   drawBottomBar(g, true);
@@ -1054,13 +1110,7 @@ uint32_t BackgammonApp::surfaceMeaning() const {
   for (int i = 0; i < remainingCount; ++i) {
     meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(remainingDice[i]));
   }
-  for (int p = 0; p < backgammon::kPlayerCount; ++p) {
-    meaning = paintclock::mixMeaning(meaning, hasLastDice[p] ? 1u : 0u);
-    if (hasLastDice[p]) {
-      meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(lastDice[p][0]));
-      meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(lastDice[p][1]));
-    }
-  }
+  meaning = paintclock::mixMeaning(meaning, showDice ? 1u : 0u);
   meaning = paintclock::mixMeaning(meaning, gameOver ? 1u : 0u);
   meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(winner + 2));
   meaning = paintclock::mixMeaning(meaning, aiThinking ? 1u : 0u);

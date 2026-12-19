@@ -40,6 +40,14 @@ constexpr int kMaxSingleMoves = 32;
 constexpr int kMaxFirstMoves = 96;
 constexpr int kMaxTurnStates = 4096;
 constexpr int kMaxTurnResults = 2048;
+constexpr int kMaxPlanMoves = 4;
+
+struct MovePlan {
+  int8_t from = kNoSelection;
+  int8_t to = kNoSelection;
+  uint8_t count = 0;
+  Move moves[kMaxPlanMoves] = {};
+};
 
 // Scratch for one full-turn rollout. Kept out of the app stack: two state
 // arrays plus the dedupe table are a few hundred KB.
@@ -81,6 +89,12 @@ void applyMove(Board& board, Player player, const Move& move);
 void sortDice(uint8_t* dice, int count);
 void makeDice(uint8_t d1, uint8_t d2, uint8_t* dice, int& count);
 uint8_t rollDie(uint32_t& rng);
+
+// Enumerates legal multi-die moves of the checker at `source` using two or
+// more of the supplied dice in sequence. Each plan records the exact single
+// moves (including intermediate hits/blocks) so the UI can apply it at once.
+int generateMergedMoves(const Board& board, Player player, const uint8_t* dice, int diceCount, int source,
+                        MovePlan* out, int maxOut);
 
 // Enumerates the legal turn. Returns maxUsed = how many dice the player is
 // obliged to play (0 means pass). `firstMoves` receives the legal first moves

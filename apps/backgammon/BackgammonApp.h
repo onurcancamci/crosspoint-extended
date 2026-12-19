@@ -16,10 +16,11 @@ namespace fui = freeink::ui;
 //
 // Landscape native (800x480) with no header: the board fills the page above a
 // single bottom line carrying Back, the match score, off counts, status and
-// Settings. Dice sit in the middle gap on each player's half of the board.
-// Touch selects a source point (or the bar) and then a destination point or the
-// OFF control. State is saved after every roll, move and turn change under
-// /.crosspoint/apps/backgammon/.
+// Settings. Only the active player's dice are shown in the middle gap on their
+// own half of the board (toggleable in Settings, default on). Touch selects a
+// source point (or the bar), shows destination dots for legal single and merged
+// multi-die moves, then applies the tap. State is saved after every roll, move
+// and turn change under /.crosspoint/apps/backgammon/.
 class BackgammonApp final {
  public:
   explicit BackgammonApp(freeink::ui::DisplayTarget& target);
@@ -78,6 +79,9 @@ class BackgammonApp final {
 
   void startRoll();
   void refreshAllowedMoves();
+  void refreshMergedPlans();
+  void consumeRemainingDie(uint8_t value);
+  void finishHumanMove();
   bool canSelectSource(int source) const;
   bool tryMove(int from, int to);
   void selectSource(int source);
@@ -127,11 +131,13 @@ class BackgammonApp final {
 
   uint8_t remainingDice[4] = {};
   int remainingCount = 0;
-  uint8_t lastDice[backgammon::kPlayerCount][2] = {};
-  bool hasLastDice[backgammon::kPlayerCount] = {false, false};
+  int maxUsableDice = 0;
   backgammon::Move allowedMoves[backgammon::kMaxFirstMoves];
   int allowedCount = 0;
+  backgammon::MovePlan mergedPlans[32];
+  int mergedPlanCount = 0;
   int selectedSource = backgammon::kNoSelection;
+  bool showDice = true;
 
   bool gameOver = false;
   int winner = -1;  // 0 White, 1 Black

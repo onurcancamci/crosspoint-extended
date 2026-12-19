@@ -184,6 +184,67 @@ TEST(BackgammonCore, TurnResultsAreValidAndUnique) {
   }
 }
 
+TEST(BackgammonCore, MergedMovesCombineDiceForOneChecker) {
+  bg::Board board{};
+  board.points[10] = 1;  // white checker at point 11
+  uint8_t dice[4] = {};
+  int diceCount = 0;
+  bg::makeDice(3, 1, dice, diceCount);
+  bg::MovePlan plans[8];
+  const int count = bg::generateMergedMoves(board, bg::Player::White, dice, diceCount, 10, plans, 8);
+  const bg::MovePlan* destination = nullptr;
+  for (int i = 0; i < count; ++i) {
+    if (plans[i].to == 6) destination = &plans[i];
+  }
+  ASSERT_NE(destination, nullptr);
+  EXPECT_EQ(destination->count, 2);
+  for (int m = 0; m < destination->count; ++m) {
+    bg::applyMove(board, bg::Player::White, destination->moves[m]);
+  }
+  EXPECT_EQ(board.points[10], 0);
+  EXPECT_EQ(board.points[6], 1);
+}
+
+TEST(BackgammonCore, MergedMovesRespectBlocks) {
+  bg::Board board{};
+  board.points[10] = 1;  // white checker at point 11
+  board.points[9] = -2;  // block the 1-step intermediate point
+  board.points[7] = -2;  // block the 3-step intermediate point
+  uint8_t dice[4] = {};
+  int diceCount = 0;
+  bg::makeDice(3, 1, dice, diceCount);
+  bg::MovePlan plans[8];
+  int count = bg::generateMergedMoves(board, bg::Player::White, dice, diceCount, 10, plans, 8);
+  for (int i = 0; i < count; ++i) EXPECT_NE(plans[i].to, 6);
+
+  board.points[9] = 0;  // only the 3-then-1 route remains open
+  count = bg::generateMergedMoves(board, bg::Player::White, dice, diceCount, 10, plans, 8);
+  bool found = false;
+  for (int i = 0; i < count; ++i) {
+    if (plans[i].to == 6) found = true;
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST(BackgammonCore, MergedMovesCanBearOffWithBothDice) {
+  bg::Board board{};
+  board.off[0] = 14;
+  board.points[3] = 1;  // point 4, four pips from bearing off
+  uint8_t dice[4] = {};
+  int diceCount = 0;
+  bg::makeDice(3, 1, dice, diceCount);
+  bg::MovePlan plans[8];
+  const int count = bg::generateMergedMoves(board, bg::Player::White, dice, diceCount, 3, plans, 8);
+  const bg::MovePlan* offPlan = nullptr;
+  for (int i = 0; i < count; ++i) {
+    if (plans[i].to == bg::kOffTarget) offPlan = &plans[i];
+  }
+  ASSERT_NE(offPlan, nullptr);
+  for (int m = 0; m < offPlan->count; ++m) bg::applyMove(board, bg::Player::White, offPlan->moves[m]);
+  EXPECT_EQ(board.off[0], 15);
+  EXPECT_EQ(board.points[3], 0);
+}
+
 TEST(BackgammonAI, EvaluationIsSymmetric) {
   bg::Board board;
   bg::setStartPosition(board);

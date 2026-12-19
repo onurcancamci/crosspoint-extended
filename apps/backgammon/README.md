@@ -25,16 +25,20 @@ from the firmware version). Copy either the built `.bin` or the release asset to
 - `BackgammonApp.*` — the landscape-native (`800x480`) screen: no header, one
   bottom line with Back, match score, off counts, status and Settings, plus the
   traditional triangular points drawn with alternating gray-fill and
-  gray-border styles. Dice sit in the board's middle gap on each player's half
-  (opponent left, player right), and checkers on crowded points compress to fit
-  along the spike. Points and bar are tappable and the OFF pill bears checkers
-  off; settings change difficulty, start a new game or reset the score.
+  gray-border styles. Only the active player's dice sit in the board's middle
+  gap on their own half (opponent left, player right); the SHOW DICE setting
+  toggles them (default on). Checkers on crowded points compress to fit along
+  the spike. Selecting a checker shows dots on every legal destination,
+  including direct merged multi-die moves (for example a 1 and 3 can move one
+  checker 4 when both single steps are legal). Points and bar are tappable and
+  the OFF pill bears checkers off; settings change difficulty, toggle dice,
+  start a new game or reset the score.
 
 ## Data
 
 ```text
 /.crosspoint/apps/backgammon/backgammon.sav   # board, turn, dice, score and game-over winner
-/.crosspoint/apps/backgammon/backgammon.cfg   # saved difficulty (easy/normal/hard)
+/.crosspoint/apps/backgammon/backgammon.cfg   # saved difficulty (easy/normal/hard) and show-dice flag
 ```
 
 Both files are versioned and live under the app's scoped folder. Firmware
@@ -51,6 +55,7 @@ cmake --build build/test --target BackgammonTest
 ```
 
 The suite covers the standard starting position, bar entry, hits, exact and
-furthest-checker bear-off, both-dice / higher-die rules, doubles, unique turn
-results, evaluation symmetry, every AI difficulty returning legal moves and hard
-search budget stopping.
+furthest-checker bear-off, both-dice / higher-die rules, doubles, merged
+multi-die moves with block checks and combined bear-off, unique turn results,
+evaluation symmetry, every AI difficulty returning legal moves and hard search
+budget stopping.
