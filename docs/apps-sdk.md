@@ -316,10 +316,10 @@ Nightly releases attach four app assets in addition to
 
 `<app>` is the app metadata id (also its build folder and state folder name),
 `<required_abi>` comes from `cp_app_metadata.required_abi` (currently `2`), and
-`<app_version>` comes from `cp_app_metadata.app_version` (currently `1`). With
-the current metadata the assets are `tally-abi2-1.bin`,
-`calculator-abi2-1.bin`, `chess-abi2-1.bin` and `sudoku-abi2-1.bin`. The
-firmware version (`1.0.<run>`) is never part of an app asset name: app versions
+`<app_version>` comes from `cp_app_metadata.app_version` (currently `1` for the
+other apps and `2` for Chess). With the current metadata the assets are
+`tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-2.bin` and
+`sudoku-abi2-1.bin`. The firmware version (`1.0.<run>`) is never part of an app asset name: app versions
 advance independently when an app is changed, and the ABI number tells the
 loader which host ABI the binary requires. Bump the app's `CP_APP_METADATA`
 version when releasing an app change; a breaking host API change bumps the host

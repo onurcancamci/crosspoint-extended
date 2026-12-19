@@ -10,7 +10,7 @@ python3 scripts/build_app.py apps/chess
 # → apps/chess/build/chess.bin
 ```
 
-Nightly releases attach this app as `chess-abi2-1.bin` (named
+Nightly releases attach this app as `chess-abi2-2.bin` (named
 `<app>-abi<required_abi>-<app_version>.bin` from its `cp_app_metadata`, never
 from the firmware version). Copy either the built `.bin` or the release asset to
 `/Apps/` on the SD card.
