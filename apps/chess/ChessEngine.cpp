@@ -158,8 +158,11 @@ int pickBestMoveTo(const Position& position, MoveList& list, const int index, co
 // total ply from the root.
 constexpr int kMaxPathPly = kMaxSearchDepth + kMaxQuiesceDepth + 2;
 
+constexpr uint32_t kObserverPollInterval = 64;
+
 struct SearchContext {
   SearchBuffers* buffers;
+  const SearchObserver* observer;
   uint32_t nodes;
   uint32_t nodeBudget;
   bool budgetExhausted;
@@ -182,6 +185,11 @@ constexpr Move kNoMove{255, 255, Empty, 0};
 
 bool chargeNode(SearchContext& context) {
   if (context.nodeBudget != 0 && context.nodes >= context.nodeBudget) {
+    context.budgetExhausted = true;
+    return false;
+  }
+  if ((context.nodes % kObserverPollInterval) == 0 && context.observer != nullptr &&
+      context.observer->poll != nullptr && context.observer->poll(context.observer->context)) {
     context.budgetExhausted = true;
     return false;
   }
@@ -400,7 +408,8 @@ int evaluate(const Position& position) {
   return position.whiteToMove ? score : -score;
 }
 
-SearchResult search(Position& position, int depth, SearchBuffers& buffers, const uint32_t nodeBudget) {
+SearchResult search(Position& position, int depth, SearchBuffers& buffers, const uint32_t nodeBudget,
+                    const SearchObserver* observer) {
   SearchResult result{};
   if (depth < 1) depth = 1;
   if (depth > kMaxSearchDepth) depth = kMaxSearchDepth;
@@ -416,6 +425,7 @@ SearchResult search(Position& position, int depth, SearchBuffers& buffers, const
 
   SearchContext context{};
   context.buffers = &buffers;
+  context.observer = observer;
   context.path[0] = position.hash;
   context.nodeBudget = nodeBudget;
   for (int ply = 0; ply < kMaxSearchDepth + 2; ++ply) {

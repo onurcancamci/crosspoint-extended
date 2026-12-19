@@ -51,7 +51,7 @@ in the browser preview; external Xtensa apps still require an X4 Pro device.
 Nightly releases build all four apps and attach them alongside the firmware
 images, named from each app's `cp_app_metadata` as
 `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,
-`calculator-abi2-1.bin`, `chess-abi2-1.bin`, `sudoku-abi2-1.bin`). The firmware
+`calculator-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin`). The firmware
 itself contains no built-in apps or Toybox code. Copy an app `.bin` to `/Apps/`
 on the SD card, then launch it from **Home → APPS**; app saves live under
 `/.crosspoint/apps/<id>/`. The release workflow validates every binary with

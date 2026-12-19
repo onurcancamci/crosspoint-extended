@@ -24,7 +24,7 @@
 extern "C" const cp_app_metadata_t sim_chess_metadata;
 #endif
 
-CP_APP_METADATA("chess", "Chess", 1, CP_HOST_ABI_VERSION);
+CP_APP_METADATA("chess", "Chess", 2, CP_HOST_ABI_VERSION);
 
 namespace {
 
@@ -140,6 +140,26 @@ int bodyTextWidth(const fui::DrawTarget& drawTarget, const char* text) {
   style.font = fui::FONT_SLOT_BODY;
   style.color = fui::Color::Black;
   return drawTarget.measureText(fui::FONT_SLOT_BODY, text, style).width;
+}
+
+struct EngineProgress {
+  uint32_t startMs;
+  uint32_t lastYieldMs;
+  uint32_t timeLimitMs;
+};
+
+// The app worker is pinned to CPU 0, whose idle task is subscribed to the 5 s
+// task watchdog. A full search easily runs longer than that on the X4 Pro, so
+// poll periodically: yield to the idle task/watchdog and stop at the level's
+// wall-clock cap, keeping the best move from the last completed iteration.
+bool pollEngineProgress(void* raw) {
+  EngineProgress* const progress = static_cast<EngineProgress*>(raw);
+  const uint32_t now = cp_millis();
+  if (now - progress->lastYieldMs >= 20) {
+    cp_delay_ms(1);
+    progress->lastYieldMs = cp_millis();
+  }
+  return static_cast<int32_t>(now - progress->startMs) >= static_cast<int32_t>(progress->timeLimitMs);
 }
 
 }  // namespace
@@ -695,6 +715,9 @@ void ChessApp::playEngineMove() {
   // from the last completed pass rather than stalling the loop.
   static constexpr int kDepthForLevel[3] = {2, 4, 5};
   static constexpr uint32_t kNodeBudgetForLevel[3] = {4000, 20000, 60000};
+  // Wall-clock cap per level, keeping the UI responsive while the search still
+  // returns the best move from its last completed iterative-deepening pass.
+  static constexpr uint32_t kThinkTimeMsForLevel[3] = {800, 1500, 2500};
   // A COPY, and this is the whole of the flicker fix. search() makes and
   // unmakes thousands of moves on whatever position it is handed, and the
   // render task reads `position` straight out of this object while the main
@@ -707,11 +730,14 @@ void ChessApp::playEngineMove() {
   // task. The repaint it asks for is still in flight when the search starts,
   // so deferring by a pass moved the race rather than closing it.
   chess::Position scratch = position;
+  const uint32_t now = cp_millis();
+  EngineProgress progress{now, now, kThinkTimeMsForLevel[level]};
+  const chess::SearchObserver observer{&progress, &pollEngineProgress};
   const chess::SearchResult result =
-      chess::search(scratch, kDepthForLevel[level], searchBuffers, kNodeBudgetForLevel[level]);
+      chess::search(scratch, kDepthForLevel[level], searchBuffers, kNodeBudgetForLevel[level], &observer);
   char message[80];
   std::snprintf(message, sizeof(message), "engine: %u nodes, score %d%s", static_cast<unsigned>(result.nodes),
-                result.score, result.budgetExhausted ? " (budget hit)" : "");
+                result.score, result.budgetExhausted ? " (capped)" : "");
   cpapp::logDebug("CHESS", message);
   if (!result.hasMove) {
     gameOver = true;

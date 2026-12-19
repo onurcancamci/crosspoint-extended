@@ -24,6 +24,23 @@ bool play(chess::Position& position, const char* algebraic) {
   return false;
 }
 
+struct ObserverState {
+  uint32_t calls = 0;
+  uint32_t stopAfter = 0;
+};
+
+bool continueSearchPoll(void* raw) {
+  auto* state = static_cast<ObserverState*>(raw);
+  ++state->calls;
+  return false;
+}
+
+bool stopEarlyPoll(void* raw) {
+  auto* state = static_cast<ObserverState*>(raw);
+  ++state->calls;
+  return state->stopAfter != 0 && state->calls >= state->stopAfter;
+}
+
 void checkHashAtNode(chess::Position& position, const int depth) {
   ASSERT_EQ(position.hash, chess::computePositionHash(position));
   if (depth == 0) return;
@@ -201,6 +218,54 @@ TEST(ChessEngine, SearchIsDeterministicAcrossReusedBuffers) {
   EXPECT_EQ(first.best.promotion, second.best.promotion);
   EXPECT_EQ(first.score, second.score);
   EXPECT_EQ(first.nodes, second.nodes);
+}
+
+TEST(ChessEngine, ObserverPollsWithoutChangingResult) {
+  const char* fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+  chess::Position plainPosition;
+  chess::Position observedPosition;
+  ASSERT_TRUE(chess::parseFen(fen, plainPosition));
+  ASSERT_TRUE(chess::parseFen(fen, observedPosition));
+
+  const chess::SearchResult plain = chess::search(plainPosition, 3, searchBuffers, 20000);
+  ObserverState state;
+  const chess::SearchObserver observer{&state, &continueSearchPoll};
+  const chess::SearchResult observed = chess::search(observedPosition, 3, searchBuffers, 20000, &observer);
+
+  EXPECT_GT(state.calls, 1u);
+  EXPECT_FALSE(observed.budgetExhausted);
+  EXPECT_EQ(observed.nodes, plain.nodes);
+  EXPECT_EQ(observed.score, plain.score);
+  EXPECT_EQ(observed.best.from, plain.best.from);
+  EXPECT_EQ(observed.best.to, plain.best.to);
+  EXPECT_EQ(observed.best.promotion, plain.best.promotion);
+}
+
+TEST(ChessEngine, ObserverCanStopSearchEarlyAndKeepsLegalMove) {
+  const char* fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -";
+  chess::Position position;
+  ASSERT_TRUE(chess::parseFen(fen, position));
+  const chess::Position before = position;
+  ObserverState state;
+  state.stopAfter = 3;
+  const chess::SearchObserver observer{&state, &stopEarlyPoll};
+  const chess::SearchResult result = chess::search(position, 4, searchBuffers, 0, &observer);
+
+  EXPECT_GE(state.calls, 3u);
+  EXPECT_TRUE(result.budgetExhausted);
+  EXPECT_TRUE(result.hasMove);
+  EXPECT_EQ(std::memcmp(&position, &before, sizeof(chess::Position)), 0);
+
+  chess::MoveList legal;
+  chess::generateLegalMoves(position, legal);
+  bool found = false;
+  for (int i = 0; i < legal.count; ++i) {
+    if (legal.moves[i].from == result.best.from && legal.moves[i].to == result.best.to &&
+        legal.moves[i].promotion == result.best.promotion) {
+      found = true;
+    }
+  }
+  EXPECT_TRUE(found);
 }
 
 }  // namespace

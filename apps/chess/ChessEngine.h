@@ -62,19 +62,31 @@ struct SearchResult {
   Move best{};
   int score = 0;
   uint32_t nodes = 0;
-  // True when the node budget stopped the search early. The move is still
-  // legal and still the best found so far, just less considered.
+  // True when the node budget or the caller's search observer stopped the
+  // search early. The move is still legal and still the best found so far,
+  // just less considered.
   bool budgetExhausted = false;
   bool hasMove = false;
+};
+
+// Optional cooperative hook for callers running search on a constrained task.
+// poll() is called periodically during the search; it can yield to the RTOS,
+// service a watchdog, and return true to stop the search early (treated like
+// exhausting the node budget, so the best completed-iteration move is kept).
+struct SearchObserver {
+  void* context = nullptr;
+  bool (*poll)(void* context) = nullptr;
 };
 
 // Static evaluation in centipawns, positive when the side to move is better.
 int evaluate(const Position& position);
 
 // Searches up to `depth` (clamped to kMaxSearchDepth) and returns the best move
-// for the side to move. `nodeBudget` caps the work; pass 0 for no cap. Returns
-// hasMove == false only when the position has no legal moves (checkmate or
-// stalemate).
-SearchResult search(Position& position, int depth, SearchBuffers& buffers, uint32_t nodeBudget = 0);
+// for the side to move. `nodeBudget` caps the work; pass 0 for no cap. The
+// optional observer is polled periodically and may stop the search early.
+// Returns hasMove == false only when the position has no legal moves
+// (checkmate or stalemate).
+SearchResult search(Position& position, int depth, SearchBuffers& buffers, uint32_t nodeBudget = 0,
+                    const SearchObserver* observer = nullptr);
 
 }  // namespace chess

@@ -74,7 +74,7 @@ rebooting; Back exits to the Apps menu. Tally stores its count at
 
 Nightly releases also attach validated, metadata-named app assets
 `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,
-`calculator-abi2-1.bin`, `chess-abi2-1.bin` and `sudoku-abi2-1.bin`). Copy a
+`calculator-abi2-1.bin`, `chess-abi2-2.bin` and `sudoku-abi2-1.bin`). Copy a
 release `.bin` into `/Apps/` the same way; the filename does not need to match
 the app id.
 
