@@ -152,11 +152,12 @@ validated before the build succeeds.
   and this metadata through bounded random-access reads, without loading the
   whole file; invalid files stay listed by file name and show a clear rejection
   message when opened.
-- Allocated sections are placed contiguously: executable sections into internal
-  executable RAM (the X4 Pro does not enable XIP from PSRAM), other allocated
-  sections into PSRAM when available. `.bss` is zeroed. `.init_array`
-  constructors emitted by C++ app code are relocated and run in order before
-  `cp_app_entry`.
+- Allocated sections are placed contiguously: executable sections go into
+  internal executable RAM when a contiguous block fits, and otherwise into a
+  page-aligned PSRAM block mapped on the ESP32-S3 instruction bus through the
+  cache MMU; other allocated sections use PSRAM when available. `.bss` is
+  zeroed. `.init_array` constructors emitted by C++ app code are relocated and
+  run in order before `cp_app_entry`.
 - The loader resolves undefined symbols by name from the firmware's
   build-generated export table (`scripts/app_exports.txt` →
   `src/activities/apps/AppHostExports.generated.h`), applies `R_XTENSA_32` and

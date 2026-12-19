@@ -213,9 +213,10 @@ the reader.
 ### Limits
 
 - The app file limit is **4 MiB**.
-- Executable sections load into internal executable RAM (not PSRAM); data and
-  read-only sections use PSRAM when available. Large apps can therefore fail at
-  launch even under the file-size limit.
+- Executable sections load into internal executable RAM when a contiguous block
+  fits; if not, the X4 Pro maps a page-aligned PSRAM block onto the instruction
+  bus through the cache MMU. Data and read-only sections use PSRAM when
+  available. Launch can still fail when neither executable allocation fits.
 - One app runs at a time; apps are trusted native code and are not sandboxed.
 - The Linux simulator and browser preview cannot execute arbitrary Xtensa
   `.bin` files. They compile the bundled `apps/tally` source for the host/wasm
