@@ -658,13 +658,13 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 
 ### 3.9 SD-Card Apps
 
-CrossPoint firmware does not include built-in Calculator, Chess, Sudoku or Tally code. They are standalone native apps distributed as `.bin` files and stored on the SD card.
+CrossPoint firmware does not include built-in Calculator, Chess, Sudoku, Poker or Tally code. They are standalone native apps distributed as `.bin` files and stored on the SD card.
 
 1. Download the app `.bin` files from the device's GitHub release page, or build them as described in [apps/README.md](./apps/README.md).
 2. Copy the `.bin` files into `/Apps/` on the SD card. Create the folder if it does not exist. The filename is not significant; app identity, display name and version come from the binary metadata.
 3. On the device, open **Home → APPS** and select an app. Apps are listed in alphabetical order by display name, and Back returns to the Apps menu. If `/Apps/` is missing or empty, the Apps screen simply shows no entries; an invalid or incompatible `.bin` shows an error and returns to the Apps menu.
 
-Release asset names use the app's own metadata version and the host ABI it requires, not the firmware version: `<app>-abi<required_abi>-<app_version>.bin`. For the current release these are `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-1.bin` and `sudoku-abi2-1.bin`; copy them to `/Apps/` (for example as `/Apps/calculator.bin`).
+Release asset names use the app's own metadata version and the host ABI it requires, not the firmware version: `<app>-abi<required_abi>-<app_version>.bin`. For the current release these are `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin` and `poker-abi2-1.bin`; copy them to `/Apps/` (for example as `/Apps/calculator.bin`).
 
 App saves are stored on the SD card under `/.crosspoint/apps/<app-id>/`:
 
@@ -672,10 +672,11 @@ App saves are stored on the SD card under `/.crosspoint/apps/<app-id>/`:
 /.crosspoint/apps/calculator/{calc.cfg,calc.hist,calc.vars}
 /.crosspoint/apps/chess/{chess.cfg,chess.sav}
 /.crosspoint/apps/sudoku/sudoku.sav
+/.crosspoint/apps/poker/{poker.cfg,poker.sav}
 /.crosspoint/apps/tally/state
 ```
 
-Firmware updates and OTA do not touch `/Apps/` or `/.crosspoint/apps/`, so apps and their saves survive updates. Deleting `/.crosspoint/` removes all saves along with settings and caches. App controls and details are in [Calculator](./apps/calculator/README.md), [Chess](./apps/chess/README.md), [Sudoku](./apps/sudoku/README.md) and [Tally](./apps/tally/README.md); build and ABI details are in [docs/apps-sdk.md](./docs/apps-sdk.md).
+Firmware updates and OTA do not touch `/Apps/` or `/.crosspoint/apps/`, so apps and their saves survive updates. Deleting `/.crosspoint/` removes all saves along with settings and caches. App controls and details are in [Calculator](./apps/calculator/README.md), [Chess](./apps/chess/README.md), [Sudoku](./apps/sudoku/README.md), [Poker](./apps/poker/README.md) and [Tally](./apps/tally/README.md); build and ABI details are in [docs/apps-sdk.md](./docs/apps-sdk.md).
 
 ---
 

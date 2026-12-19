@@ -20,6 +20,8 @@ python3 scripts/build_app.py apps/calculator
 # → apps/calculator/build/calculator.bin
 python3 scripts/build_app.py apps/sudoku
 # → apps/sudoku/build/sudoku.bin
+python3 scripts/build_app.py apps/poker
+# → apps/poker/build/poker.bin
 
 # Build every app folder that has C/C++ sources
 python3 scripts/build_apps.py --output-dir build/apps
@@ -41,17 +43,19 @@ found, install PlatformIO packages with `pio pkg install` or set
 | `apps/calculator/` | Runnable Calculator SD-card app: source, README and persisted state under `/.crosspoint/apps/calculator/`. |
 | `apps/chess/` | Runnable Chess SD-card app: source, README and persisted state under `/.crosspoint/apps/chess/`. |
 | `apps/sudoku/` | Runnable Sudoku SD-card app: source, README and persisted state under `/.crosspoint/apps/sudoku/`. |
+| `apps/poker/` | Runnable Texas Hold'em Poker SD-card app: source, README and persisted state under `/.crosspoint/apps/poker/`. |
 
-Web preview builds package all four app `.bin` files under
+Web preview builds package all five app `.bin` files under
 `emulator/apps/` and expose an **Import apps** panel that copies them into
 `/Apps/` on the browser preview's virtual SD card. The simulator compiles all
-four bundled app sources for the host/wasm target, so imported bundled apps run
+five bundled app sources for the host/wasm target, so imported bundled apps run
 in the browser preview; external Xtensa apps still require an X4 Pro device.
 
-Nightly releases build all four apps and attach them alongside the firmware
+Nightly releases build all five apps and attach them alongside the firmware
 images, named from each app's `cp_app_metadata` as
 `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,
-`calculator-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin`). The firmware
+`calculator-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin`,
+`poker-abi2-1.bin`). The firmware
 itself contains no built-in apps or Toybox code. Copy an app `.bin` to `/Apps/`
 on the SD card, then launch it from **Home → APPS**; app saves live under
 `/.crosspoint/apps/<id>/`. The release workflow validates every binary with

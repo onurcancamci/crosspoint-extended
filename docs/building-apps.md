@@ -7,15 +7,15 @@ build/runtime rules, see [`docs/apps-sdk.md`](apps-sdk.md).
 ## Orientation
 
 CrossPoint loads apps from `/Apps/*.bin` on the SD card; the firmware contains no
-built-in app code (no built-in Calculator, Sudoku, Chess, Tally or Toybox).
+built-in app code (no built-in Calculator, Sudoku, Chess, Poker, Tally or Toybox).
 
 - **Built-in firmware features** are compiled into the firmware image with the
   rest of the reader.
 - **Standalone SD-card apps** are native Xtensa `.bin` files built against the
   public App SDK. They are copied to `/Apps/` on the SD card and launched from
   **Home → APPS** without rebuilding or reflashing the firmware. The fork's
-  Calculator, Sudoku, Chess and Tally apps are standalone SD-card apps, and
-  developers can build their own. `/Apps/` is the only app source; a missing or
+  Calculator, Sudoku, Chess, Poker and Tally apps are standalone SD-card apps,
+  and developers can build their own. `/Apps/` is the only app source; a missing or
   empty directory simply shows an empty Apps list.
 
 This guide covers standalone SD-card apps only.
@@ -74,7 +74,8 @@ rebooting; Back exits to the Apps menu. Tally stores its count at
 
 Nightly releases also attach validated, metadata-named app assets
 `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,
-`calculator-abi2-1.bin`, `chess-abi2-2.bin` and `sudoku-abi2-1.bin`). Copy a
+`calculator-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin` and
+`poker-abi2-1.bin`). Copy a
 release `.bin` into `/Apps/` the same way; the filename does not need to match
 the app id.
 
@@ -96,8 +97,8 @@ python3 scripts/build_apps.py --output-dir build/apps
 ```
 
 This writes `build/apps/tally.bin`, `build/apps/calculator.bin`,
-`build/apps/chess.bin` and `build/apps/sudoku.bin` (plus each app's
-`.sdk.json` report). Run `python3 scripts/build_apps.py --help` for
+`build/apps/chess.bin`, `build/apps/sudoku.bin` and `build/apps/poker.bin` (plus
+each app's `.sdk.json` report). Run `python3 scripts/build_apps.py --help` for
 `--apps-dir` and the default output directory.
 
 ### Read the SDK report
@@ -107,7 +108,7 @@ name, output path, the exact runtime sources, SDK framework sources and font
 cuts linked into the app, the selected components, and the `cp_*` host symbols
 the app references. Use it to confirm that optional framework components or
 font cuts were linked as expected and that the app only references public host
-symbols. For a release-style check of all four built apps, run
+symbols. For a release-style check of all five built apps, run
 `python3 scripts/validate_release_apps.py --input-dir <dir>` on a directory such
 as `build/apps` from `build_apps.py`; it validates metadata, size, selective
 linkage and the host symbol allowlist, and `--output-dir <dir>` stages
@@ -223,7 +224,7 @@ the reader.
 - One app runs at a time; apps are trusted native code and are not sandboxed.
 - The Linux simulator and browser preview cannot execute arbitrary Xtensa
   `.bin` files. They compile the bundled `apps/tally`, `apps/calculator`,
-  `apps/chess` and `apps/sudoku` sources for the host/wasm target and run the
+  `apps/chess`, `apps/sudoku` and `apps/poker` sources for the host/wasm target and run the
   matching app when its `.bin` is opened from `/Apps/`. Apps not bundled with
   the simulator still show an unsupported-platform error screen. The web
   preview's **Import apps** panel lists the built app binaries packaged with the
@@ -248,5 +249,6 @@ sandboxed and do not run on other architectures.
 - [`apps/README.md`](../apps/README.md) — app folders and build commands.
 - Working examples: [`apps/tally/`](../apps/tally/README.md),
   [`apps/chess/`](../apps/chess/README.md),
+  [`apps/poker/`](../apps/poker/README.md),
   [`examples/apps/smoke/`](../examples/apps/smoke/README.md) and
   [`examples/apps/toybox/`](../examples/apps/toybox/README.md).
