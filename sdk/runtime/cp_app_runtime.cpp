@@ -1,6 +1,7 @@
 // Freestanding C++ allocation/runtime support for CrossPoint apps. Every
-// allocation is made through the host's cp_malloc_* ABI and released with
-// cp_free, so the host can account for and reclaim app memory on exit.
+// allocation is made in PSRAM through the host's cp_malloc_psram ABI and
+// released with cp_free, so the host can account for and reclaim app memory on
+// exit. Internal DRAM is never used as a fallback.
 #include <cp_app_runtime.h>
 #include <crosspoint_apps/cp_app.h>
 #include <stddef.h>
@@ -29,8 +30,7 @@ void* allocate_from_host(const size_t bytes, const size_t alignment) {
   const size_t total = bytes + align + sizeof(AllocHeader);
   if (total < bytes) return nullptr;
   const uint32_t request = total > 0xffffffffu ? 0xffffffffu : static_cast<uint32_t>(total);
-  void* raw = cp_malloc_psram(request);
-  if (raw == nullptr) raw = cp_malloc_internal(request);
+  void* const raw = cp_malloc_psram(request);
   if (raw == nullptr) return nullptr;
   const uintptr_t base = reinterpret_cast<uintptr_t>(raw) + sizeof(AllocHeader);
   const uintptr_t aligned = (base + align - 1) & ~(static_cast<uintptr_t>(align) - 1);

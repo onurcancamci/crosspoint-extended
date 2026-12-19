@@ -8,8 +8,7 @@
 
 namespace calc {
 
-// Allocates an aligned block from PSRAM on PSRAM-capable boards, or from
-// internal RAM with headroom on non-PSRAM boards. Returns null on failure.
+// Allocates an aligned block from PSRAM. Returns null on failure.
 void* calcAllocateAligned(size_t bytes, size_t alignment);
 void calcFreeAligned(void* pointer);
 

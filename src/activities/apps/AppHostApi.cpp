@@ -1,15 +1,15 @@
 #include "AppHostApi.h"
 
 #include <GfxRenderer.h>
-#include <HalMemory.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <MappedInputManager.h>
 #include <crosspoint_apps/cp_app.h>
 #ifndef SIMULATOR
 #include <esp_attr.h>
+#include <esp_cache.h>
 #include <esp_heap_caps.h>
-#include <esp_memory_utils.h>
+#include <esp_mmu_map.h>
 #include <esp_timer.h>
 #include <soc/soc.h>
 #endif
@@ -164,6 +164,53 @@ void freeRaw(void* pointer) {
 #endif
 }
 
+#ifndef SIMULATOR
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+// ESP32-S3 cannot execute instructions out of PSRAM through the data mapping,
+// but its cache MMU can map the same physical PSRAM pages on the instruction
+// bus. App executable sections always load this way so internal DIRAM stays
+// available to the firmware.
+constexpr uint32_t kPsramExecPageBytes = 0x10000;
+
+struct PsramExecMapping {
+  uint8_t* writePtr = nullptr;
+  void* execPtr = nullptr;
+  uint32_t mappedSize = 0;
+  bool active = false;
+};
+
+PsramExecMapping psramExec;
+#endif
+#endif
+
+bool commitExecMemory(void* ctx, uint8_t* writePtr, const uint32_t execAddr, const uint32_t size) {
+  (void)ctx;
+  (void)size;
+#ifdef SIMULATOR
+  (void)writePtr;
+  (void)execAddr;
+  return true;
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+  if (!psramExec.active || writePtr != psramExec.writePtr) return true;
+  const size_t mappedSize = psramExec.mappedSize;
+  if (esp_cache_msync(writePtr, mappedSize, ESP_CACHE_MSYNC_FLAG_DIR_C2M) != ESP_OK) {
+    return false;
+  }
+  void* const execPtr = reinterpret_cast<void*>(static_cast<uintptr_t>(execAddr));
+  if (esp_cache_msync(execPtr, mappedSize, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST) != ESP_OK) {
+    return false;
+  }
+  if (esp_cache_msync(execPtr, mappedSize, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_DATA) != ESP_OK) {
+    return false;
+  }
+  return true;
+#else
+  (void)writePtr;
+  (void)execAddr;
+  return true;
+#endif
+}
+
 void resetHostWatchdog() {
 #ifndef SIMULATOR
   resetTaskWatchdogIfSubscribed();
@@ -180,6 +227,51 @@ void* alignedHostAlloc(const uint32_t size, const uint32_t alignment) {
 }
 #endif
 
+#if !defined(SIMULATOR) && defined(CONFIG_IDF_TARGET_ESP32S3)
+bool allocPsramExec(const uint32_t size, const uint32_t alignment, uint8_t** writePtr, uint32_t* execAddr) {
+  if (alignment > kPsramExecPageBytes) return false;
+  if (size > 0xffffffffu - (kPsramExecPageBytes - 1)) return false;
+  const uint32_t mappedSize = (size + kPsramExecPageBytes - 1) & ~(kPsramExecPageBytes - 1);
+  void* const data = heap_caps_aligned_alloc(kPsramExecPageBytes, mappedSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (data == nullptr) return false;
+
+  esp_paddr_t paddr = 0;
+  mmu_target_t target = MMU_TARGET_FLASH0;
+  if (esp_mmu_vaddr_to_paddr(data, &paddr, &target) != ESP_OK || target != MMU_TARGET_PSRAM0 ||
+      (paddr % kPsramExecPageBytes) != 0) {
+    heap_caps_free(data);
+    return false;
+  }
+  for (uint32_t offset = kPsramExecPageBytes; offset < mappedSize; offset += kPsramExecPageBytes) {
+    esp_paddr_t pagePaddr = 0;
+    mmu_target_t pageTarget = MMU_TARGET_FLASH0;
+    if (esp_mmu_vaddr_to_paddr(static_cast<uint8_t*>(data) + offset, &pagePaddr, &pageTarget) != ESP_OK ||
+        pageTarget != MMU_TARGET_PSRAM0 || pagePaddr != paddr + offset) {
+      heap_caps_free(data);
+      return false;
+    }
+  }
+
+  void* exec = nullptr;
+  const auto caps = static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ);
+  if (esp_mmu_map(paddr, mappedSize, MMU_TARGET_PSRAM0, caps, ESP_MMU_MMAP_FLAG_PADDR_SHARED, &exec) != ESP_OK ||
+      exec == nullptr) {
+    heap_caps_free(data);
+    return false;
+  }
+  if (psramExec.active) {
+    // Should not happen: the previous app is unloaded before a new load.
+    esp_mmu_unmap(psramExec.execPtr);
+    heap_caps_free(psramExec.writePtr);
+  }
+  psramExec = {static_cast<uint8_t*>(data), exec, mappedSize, true};
+  *writePtr = static_cast<uint8_t*>(data);
+  *execAddr = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(exec));
+  LOG_INF("APP", "Exec code mapped in PSRAM: data=%p exec=0x%08lx mapped=%u bytes", data, *execAddr, mappedSize);
+  return true;
+}
+#endif
+
 bool allocExec(void* ctx, const uint32_t size, const uint32_t alignment, uint8_t** writePtr, uint32_t* execAddr) {
   (void)ctx;
   if (writePtr == nullptr || execAddr == nullptr || size == 0) return false;
@@ -191,34 +283,26 @@ bool allocExec(void* ctx, const uint32_t size, const uint32_t alignment, uint8_t
   *writePtr = static_cast<uint8_t*>(pointer);
   *execAddr = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pointer));
   return true;
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+  return allocPsramExec(size, allocAlign, writePtr, execAddr);
 #else
-  uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-#ifdef CONFIG_IDF_TARGET_ESP32S3
-  caps |= MALLOC_CAP_EXEC;
-#endif
-  void* pointer = heap_caps_aligned_alloc(allocAlign, size, caps);
-#ifdef CONFIG_IDF_TARGET_ESP32S3
-  if (pointer == nullptr) {
-    pointer = heap_caps_aligned_alloc(allocAlign, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  }
-  if (pointer == nullptr || !esp_ptr_in_diram_dram(pointer)) {
-    if (pointer != nullptr) heap_caps_free(pointer);
-    return false;
-  }
-  *writePtr = static_cast<uint8_t*>(pointer);
-  *execAddr = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(esp_ptr_diram_dram_to_iram(pointer)));
-#else
-  if (pointer == nullptr) return false;
-  *writePtr = static_cast<uint8_t*>(pointer);
-  *execAddr = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pointer));
-#endif
-  return true;
+  return false;
 #endif
 }
 
 void freeExec(void* ctx, uint8_t* writePtr) {
   (void)ctx;
+#ifdef SIMULATOR
   freeRaw(writePtr);
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+  if (psramExec.active && writePtr == psramExec.writePtr) {
+    esp_mmu_unmap(psramExec.execPtr);
+    heap_caps_free(psramExec.writePtr);
+    psramExec = {};
+  }
+#else
+  (void)writePtr;
+#endif
 }
 
 bool allocData(void* ctx, const uint32_t size, const uint32_t alignment, uint8_t** addrPtr) {
@@ -232,13 +316,7 @@ bool allocData(void* ctx, const uint32_t size, const uint32_t alignment, uint8_t
   *addrPtr = static_cast<uint8_t*>(pointer);
   return true;
 #else
-  void* pointer = nullptr;
-  if (HalMemory::getPsramHeap().totalBytes > 0) {
-    pointer = heap_caps_aligned_alloc(allocAlign, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  }
-  if (pointer == nullptr) {
-    pointer = heap_caps_aligned_alloc(allocAlign, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  }
+  void* pointer = heap_caps_aligned_alloc(allocAlign, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (pointer == nullptr) return false;
   *addrPtr = static_cast<uint8_t*>(pointer);
   return true;
@@ -516,6 +594,7 @@ AppMemory hostMemoryCallbacks() {
   memory.allocData = &allocData;
   memory.freeExec = &freeExec;
   memory.freeData = &freeData;
+  memory.commitExec = &commitExecMemory;
   return memory;
 }
 

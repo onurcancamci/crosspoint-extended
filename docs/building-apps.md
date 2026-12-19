@@ -165,6 +165,8 @@ The public API in `include/crosspoint_apps/cp_app.h` covers:
   and ABI v2 unscoped absolute-path storage APIs.
 - Explicit PSRAM/internal allocations (`cp_malloc_psram`,
   `cp_malloc_internal`, `cp_free`), with all app allocations released on exit.
+  Automatic app allocation uses PSRAM only and never falls back to internal
+  DRAM.
 - Logging through `cp_log()` and lifecycle calls (`cp_request_exit`,
   `cp_exit_requested`).
 
@@ -213,9 +215,11 @@ the reader.
 ### Limits
 
 - The app file limit is **4 MiB**.
-- Executable sections load into internal executable RAM (not PSRAM); data and
-  read-only sections use PSRAM when available. Large apps can therefore fail at
-  launch even under the file-size limit.
+- App loading and automatic app allocations use PSRAM only. Executable sections
+  are mapped from page-aligned PSRAM onto the X4 Pro instruction bus through the
+  cache MMU; data, read-only sections and the ELF read buffer also use PSRAM.
+  Internal DRAM is not used as an app-loading fallback, so launch fails cleanly
+  on PSRAM allocation failure.
 - One app runs at a time; apps are trusted native code and are not sandboxed.
 - The Linux simulator and browser preview cannot execute arbitrary Xtensa
   `.bin` files. They compile the bundled `apps/tally` source for the host/wasm

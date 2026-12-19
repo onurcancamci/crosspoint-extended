@@ -667,16 +667,21 @@ bool applyRelocations(const uint8_t* data, size_t size, const ElfHeader& header,
         if (!resolveSymbolAddress(data, header, sym, hosts, app, symbolAddress, error)) return false;
       }
 
-      const uint32_t value = symbolAddress + static_cast<uint32_t>(rAddend);
       if (type == kRxXtensaNone || type == kRxXtensaAsmExpand) continue;
       if (type == kRxXtensa32) {
         if (rOffset > targetPlacement.sh.size || targetPlacement.sh.size - rOffset < 4) {
           setError(error, AppError::InvalidRelocation, "R_XTENSA_32 out of section bounds");
           return false;
         }
+        // Xtensa's ld -r keeps the addend for R_XTENSA_32 in the relocated
+        // word itself (r_addend stays zero), including section-relative string
+        // pool entries. Add the existing word so those offsets survive.
+        const uint32_t inPlaceAddend = rd32(targetPlacement.writePtr + rOffset);
+        const uint32_t value = symbolAddress + static_cast<uint32_t>(rAddend) + inPlaceAddend;
         patchWord32(targetPlacement.writePtr + rOffset, value, error);
         continue;
       }
+      const uint32_t value = symbolAddress + static_cast<uint32_t>(rAddend);
       if (type == kRxXtensaSlot0Op) {
         if (rOffset > targetPlacement.sh.size || targetPlacement.sh.size - rOffset < 3) {
           setError(error, AppError::InvalidRelocation, "slot0 relocation out of section bounds");
@@ -1010,6 +1015,11 @@ bool loadApp(const uint8_t* data, size_t size, const HostSymbolTable& hosts, con
     return false;
   }
   if (!findEntry(data, size, header, out, out.entryAddress, error)) {
+    unloadApp(out, memory);
+    return false;
+  }
+  if (memory.commitExec != nullptr && !memory.commitExec(memory.ctx, out.execWritePtr, out.execBase, out.codeSize)) {
+    setError(error, AppError::AllocationFailed, "code commit failed");
     unloadApp(out, memory);
     return false;
   }

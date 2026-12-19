@@ -299,9 +299,9 @@ seq(n^2, n, 1, 12)         # sequence points (n, a_n)
 - Workspace caps: 64 variables, 16 user functions (4 params, 160-byte body),
   512 CAS nodes, 99×99 matrices, 999-entry lists, 16 live list slots, 10 live
   matrix slots, 12 unit quantities. List/matrix value buffers, large matrix
-  scratch, history entries and user-function AST frames allocate on demand
-  (PSRAM on PSRAM boards, internal RAM otherwise) and fail with `TOO COMPLEX`;
-  if history cannot allocate it is unavailable for the session. No per-AST-node
+  scratch, history entries and user-function AST frames allocate on demand in
+  PSRAM and fail with `TOO COMPLEX`; if history cannot allocate it is
+  unavailable for the session. No per-AST-node
   heap allocation; list/matrix buffers and solver/statistics scratch allocate per
   produced value or operation.
 - No pretty 2D typesetting, LaTeX, 3D graphs, natural-language input,

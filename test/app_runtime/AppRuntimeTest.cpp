@@ -82,7 +82,7 @@ struct ElfFixture {
 };
 
 ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1, bool withInitArray = false,
-                       size_t extraSections = 0) {
+                       size_t extraSections = 0, bool withInPlaceAddend = false) {
   ElfFixture fixture;
 
   // .text: entry, l32r, call8, retw + literal pool at offsets 16/20/24.
@@ -106,6 +106,10 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1, 
   text[12] = 0x76;
   text[13] = 0x8c;
   text[14] = 0x0f;
+  if (withInPlaceAddend) {
+    // Xtensa R_XTENSA_32 stores section-relative addends in the relocated word.
+    text[24] = 1;
+  }
 
   std::vector<uint8_t> rodata = {'h', 'i', 0};
   std::vector<uint8_t> data = {0x01, 0x00, 0x00, 0x00};
@@ -278,6 +282,11 @@ struct AllocState {
   std::vector<std::unique_ptr<uint8_t[]>> dataBlocks;
   uint32_t execBase = 0x40378000;
   uint32_t dataBase = 0x3c100000;
+  bool commitCalled = false;
+  uint8_t* commitWritePtr = nullptr;
+  uint32_t commitExecAddr = 0;
+  uint32_t commitSize = 0;
+  bool commitResult = true;
 };
 
 AppMemory makeMemory(AllocState& state) {
@@ -304,6 +313,14 @@ AppMemory makeMemory(AllocState& state) {
   };
   memory.freeExec = [](void*, uint8_t*) {};
   memory.freeData = [](void*, uint8_t*) {};
+  memory.commitExec = [](void* ctx, uint8_t* writePtr, uint32_t execAddr, uint32_t size) {
+    auto* s = static_cast<AllocState*>(ctx);
+    s->commitCalled = true;
+    s->commitWritePtr = writePtr;
+    s->commitExecAddr = execAddr;
+    s->commitSize = size;
+    return s->commitResult;
+  };
   return memory;
 }
 
@@ -406,6 +423,48 @@ TEST(AppRuntime, LoadsAndRelocates) {
   EXPECT_EQ(std::memcmp(code + 12, expectedLoop, 3), 0);
   const uint32_t callTarget = decodeCall8Target(code + fixture.call8Offset, app.execBase + fixture.call8Offset);
   EXPECT_EQ(callTarget, 0x40379000u);
+}
+
+TEST(AppRuntime, AppliesInPlaceXtensa32Addend) {
+  const auto fixture = makeFixture(false, 1, false, 0, true);
+  AllocState state;
+  const auto memory = makeMemory(state);
+  const auto hosts = makeHosts(0x42001234, 0x40379000, 0x50000100);
+  LoadedApp app{};
+  AppErrorInfo error{};
+  ASSERT_TRUE(appruntime::loadApp(fixture.bytes.data(), fixture.bytes.size(), hosts.table, memory, app, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_EQ(get32(app.execWritePtr + fixture.rodataLiteralOffset), app.dataBase + 1u);
+  EXPECT_EQ(std::string(reinterpret_cast<const char*>(app.dataPtr + 1)), "i");
+}
+
+TEST(AppRuntime, CommitsExecutableMemoryAfterRelocations) {
+  const auto fixture = makeFixture();
+  AllocState state;
+  const auto memory = makeMemory(state);
+  const auto hosts = makeHosts(0x42001234, 0x40379000, 0x50000100);
+  LoadedApp app{};
+  AppErrorInfo error{};
+  ASSERT_TRUE(appruntime::loadApp(fixture.bytes.data(), fixture.bytes.size(), hosts.table, memory, app, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_TRUE(state.commitCalled);
+  EXPECT_EQ(state.commitWritePtr, app.execWritePtr);
+  EXPECT_EQ(state.commitExecAddr, app.execBase);
+  EXPECT_EQ(state.commitSize, app.codeSize);
+}
+
+TEST(AppRuntime, FailsLoadWhenExecCommitFails) {
+  const auto fixture = makeFixture();
+  AllocState state;
+  state.commitResult = false;
+  const auto memory = makeMemory(state);
+  const auto hosts = makeHosts(0x42001234, 0x40379000, 0x50000100);
+  LoadedApp app{};
+  AppErrorInfo error{};
+  EXPECT_FALSE(appruntime::loadApp(fixture.bytes.data(), fixture.bytes.size(), hosts.table, memory, app, error));
+  EXPECT_EQ(error.error, AppError::AllocationFailed);
+  EXPECT_EQ(app.execWritePtr, nullptr);
+  EXPECT_EQ(app.dataPtr, nullptr);
 }
 
 TEST(AppRuntime, SameAppRelocatesAgainstShiftedFirmwareSymbols) {

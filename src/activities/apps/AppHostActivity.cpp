@@ -5,7 +5,6 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
-#include <Memory.h>
 
 #include <algorithm>
 #include <cstring>
@@ -88,21 +87,14 @@ void AppHostActivity::onEnter() {
   const size_t size = static_cast<size_t>(size64);
   LOG_INF("APP", "App file size: %u bytes", static_cast<unsigned>(size));
 
-  HalMemory::PsramBuffer psram;
-  std::unique_ptr<uint8_t[]> fallback;
-  uint8_t* bytes = nullptr;
-  if (HalMemory::getPsramHeap().totalBytes > 0) {
-    psram = HalMemory::allocatePsram(size);
-    bytes = psram.get();
+  // Supported devices always have PSRAM; app loading never falls back to the
+  // internal DRAM shared with the firmware.
+  const HalMemory::PsramBuffer psram = HalMemory::allocatePsram(size);
+  if (!psram) {
+    failLoad(appruntime::AppError::AllocationFailed, nullptr);
+    return;
   }
-  if (bytes == nullptr) {
-    fallback = makeUniqueNoThrow<uint8_t[]>(size);
-    if (!fallback) {
-      failLoad(appruntime::AppError::AllocationFailed, nullptr);
-      return;
-    }
-    bytes = fallback.get();
-  }
+  uint8_t* const bytes = psram.get();
   const int read = file.read(bytes, size);
   if (read != static_cast<int>(size)) {
     failLoad(appruntime::AppError::Truncated, tr(STR_APP_ERROR_FILE));

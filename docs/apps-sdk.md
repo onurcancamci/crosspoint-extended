@@ -81,8 +81,8 @@ see [Release assets and app-only distribution](#release-assets-and-app-only-dist
   framework/font-cut linking; a plain source root is compiled in full.
 - `sdk/runtime/` is always included and provides:
   - `operator new`/`delete` (including nothrow and aligned forms) backed by
-    `cp_malloc_psram`, falling back to `cp_malloc_internal`, and `cp_free`;
-    nothrow allocation returns null on failure.
+    `cp_malloc_psram` and `cp_free` only; internal DRAM is never used as a
+    fallback, and nothrow allocation returns null on failure.
   - minimal in-tree C++ headers (`string`, `vector`, `algorithm`, `limits`,
     `memory`, `utility`, `atomic`, `new`, `type_traits`, `initializer_list`)
     and C wrappers (`cstring`, `cstdio`, `cstdlib`, `cmath`, `cstdint`,
@@ -152,11 +152,11 @@ validated before the build succeeds.
   and this metadata through bounded random-access reads, without loading the
   whole file; invalid files stay listed by file name and show a clear rejection
   message when opened.
-- Allocated sections are placed contiguously: executable sections into internal
-  executable RAM (the X4 Pro does not enable XIP from PSRAM), other allocated
-  sections into PSRAM when available. `.bss` is zeroed. `.init_array`
-  constructors emitted by C++ app code are relocated and run in order before
-  `cp_app_entry`.
+- All allocated sections are placed contiguously in PSRAM. Executable sections
+  use a page-aligned PSRAM block mapped on the ESP32-S3 instruction bus through
+  the cache MMU; data, read-only and metadata sections use the PSRAM data
+  mapping. `.bss` is zeroed. `.init_array` constructors emitted by C++ app code
+  are relocated and run in order before `cp_app_entry`.
 - The loader resolves undefined symbols by name from the firmware's
   build-generated export table (`scripts/app_exports.txt` →
   `src/activities/apps/AppHostExports.generated.h`), applies `R_XTENSA_32` and
@@ -347,10 +347,12 @@ same selective-linking and allowlist rules for the sample and app binaries.
 
 ## Limits and failure behaviour
 
-- App file size is capped at 4 MiB; executable code must fit in internal
-  executable RAM, with data/rodata in PSRAM when present. The Apps scanner reads
-  only bounded ELF/metadata regions, and the loader reports allocation failures
-  and loaded code/data sizes.
+- App file size is capped at 4 MiB. The ELF image, executable code (mapped on
+  the instruction bus through the cache MMU), data/rodata and automatic runtime
+  allocations all live in PSRAM; internal DRAM is never used as a fallback.
+  Devices without PSRAM are not supported. The Apps scanner reads only bounded
+  ELF/metadata regions, and the loader reports allocation failures and loaded
+  code/data sizes.
 - The Linux simulator and browser preview cannot execute Xtensa app ELFs. They
   compile the bundled `apps/tally` source for the host/wasm target and run it
   when `/Apps/tally.bin` (matching app id `tally`) is opened; other SD apps show

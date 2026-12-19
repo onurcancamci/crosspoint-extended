@@ -73,11 +73,10 @@ static int runTests() {
 
   gPsramCalls = gInternalCalls = 0;
   gFailPsram = true;
-  char* fallback = new char[32];
-  CHECK(fallback != nullptr);
+  char* fallback = new (std::nothrow) char[32];
+  CHECK(fallback == nullptr);
   CHECK(gPsramCalls == 1);
-  CHECK(gInternalCalls == 1);
-  delete[] fallback;
+  CHECK(gInternalCalls == 0);
   gFailPsram = false;
 
   gFailPsram = true;

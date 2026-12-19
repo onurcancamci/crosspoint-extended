@@ -65,6 +65,10 @@ struct AppMemory {
   bool (*allocData)(void* ctx, uint32_t size, uint32_t alignment, uint8_t** addrPtr) = nullptr;
   void (*freeExec)(void* ctx, uint8_t* writePtr) = nullptr;
   void (*freeData)(void* ctx, uint8_t* dataPtr) = nullptr;
+  // Optional: called after all sections and relocations are written and before
+  // the entry point is returned. Platforms that execute code through a second
+  // mapping (e.g. PSRAM mapped on the instruction bus) commit caches here.
+  bool (*commitExec)(void* ctx, uint8_t* writePtr, uint32_t execAddr, uint32_t size) = nullptr;
 };
 
 struct InitArrayRange {
