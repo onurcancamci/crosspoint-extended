@@ -720,7 +720,8 @@ void BackgammonApp::drawPoint(const Geometry& g, const int point) {
   bool top = false;
   pointColumn(g, point, colX, top);
   const int baseY = top ? g.topY : g.bottomY;
-  const int tipY = top ? g.midY - 2 : g.midY + 2;
+  const int fullTipY = top ? g.midY - 2 : g.midY + 2;
+  const int tipY = baseY + (fullTipY - baseY) / 2;
   const int left = colX + 1;
   const int right = colX + g.colW - 1;
   const int apex = colX + g.colW / 2;
