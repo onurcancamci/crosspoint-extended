@@ -115,6 +115,7 @@ class HalFile : public Print {
   size_t write(const void* buf, size_t count);
   size_t write(uint8_t b) override;
   bool isDirectory() const;
+  uint8_t error() const;
   void rewindDirectory();
   bool close();
   HalFile openNextFile();
