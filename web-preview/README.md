@@ -79,13 +79,14 @@ the published/versioned preview because `publish.py` copies
 `emulator/apps/` alongside the firmware assets.
 
 The simulator build cannot execute arbitrary Xtensa machine code from
-`/Apps/*.bin`. It embeds the bundled `apps/tally` source compiled for the
-browser target: after importing `tally.bin`, opening it from **Home → APPS**
-runs the Tally app, including the control center and Home-key exit path. Imported
-native app files are still listed by metadata, but launching the other Xtensa
-apps shows an unsupported-platform error instead of trapping the browser
-worker. You can also upload your own `.bin` files to `/Apps/` with the SD card
-panel.
+`/Apps/*.bin`. It compiles the bundled `apps/tally`, `apps/calculator`,
+`apps/chess` and `apps/sudoku` sources for the browser target, so importing any
+of them and opening it from **Home → APPS** runs the app in the preview
+(including the control center and Home-key exit path). The import panel still
+copies the matching `.bin` files to `/Apps/` so the device builds and metadata
+stay the same. External Xtensa `.bin` files uploaded with the SD card panel are
+listed by metadata, but launching one that is not bundled with the preview
+shows an unsupported-platform error instead of trapping the browser worker.
 
 ## Controls
 
@@ -111,6 +112,8 @@ panel.
 - `emulator.js`, `sdcard.js`, `apps.js`, `index.html` — the preview page,
   input/storage runtime, SD card file manager and app import panel; they load
   `emulator/firmware.{js,wasm,data}` and `emulator/apps/` with relative URLs.
+  Bundled app sources and their SDK framework/font cuts are compiled into the
+  simulator by `scripts/sim_apps.py` (loaded from `platformio.sim.ini`).
 - `serve.py` — local HTTP server with COOP/COEP, content types and no-store
   cache headers.
 - `publish.py` — stages a build and uploads the switcher, manifest, immutable

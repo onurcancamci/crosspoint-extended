@@ -44,7 +44,9 @@ found, install PlatformIO packages with `pio pkg install` or set
 
 Web preview builds package all four app `.bin` files under
 `emulator/apps/` and expose an **Import apps** panel that copies them into
-`/Apps/` on the browser preview's virtual SD card.
+`/Apps/` on the browser preview's virtual SD card. The simulator compiles all
+four bundled app sources for the host/wasm target, so imported bundled apps run
+in the browser preview; external Xtensa apps still require an X4 Pro device.
 
 Nightly releases build all four apps and attach them alongside the firmware
 images, named from each app's `cp_app_metadata` as

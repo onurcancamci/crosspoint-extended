@@ -354,9 +354,10 @@ same selective-linking and allowlist rules for the sample and app binaries.
   ELF/metadata regions, and the loader reports allocation failures and loaded
   code/data sizes.
 - The Linux simulator and browser preview cannot execute Xtensa app ELFs. They
-  compile the bundled `apps/tally` source for the host/wasm target and run it
-  when `/Apps/tally.bin` (matching app id `tally`) is opened; other SD apps show
-  an unsupported-platform error screen instead of crashing.
+  compile the bundled `apps/tally`, `apps/calculator`, `apps/chess` and
+  `apps/sudoku` sources for the host/wasm target and run each one when its
+  matching app id is opened from `/Apps/`; other SD apps show an
+  unsupported-platform error screen instead of crashing.
 - If a running app faults, the device resets and the firmware uses the retained
   run marker to return to a safe screen (Home/Apps or the crash report) with SD
   state intact; an interrupted run does not wedge the reader.
