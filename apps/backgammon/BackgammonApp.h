@@ -15,10 +15,11 @@ namespace fui = freeink::ui;
 // Backgammon board screen.
 //
 // Landscape native (800x480) with no header: the board fills the page above a
-// single bottom line carrying Back, the match score, the roll/dice/status area
-// and Settings. Touch selects a source point (or the bar) and then a destination
-// point or the off tray. State is saved after every roll, move and turn change
-// under /.crosspoint/apps/backgammon/.
+// single bottom line carrying Back, the match score, off counts, status and
+// Settings. Dice sit in the middle gap on each player's half of the board.
+// Touch selects a source point (or the bar) and then a destination point or the
+// OFF control. State is saved after every roll, move and turn change under
+// /.crosspoint/apps/backgammon/.
 class BackgammonApp final {
  public:
   explicit BackgammonApp(freeink::ui::DisplayTarget& target);
@@ -39,6 +40,7 @@ class BackgammonApp final {
     int barBottom = 0;
     Rect back{};
     Rect score{};
+    Rect off{};
     Rect status{};
     Rect settings{};
     int boardX = 0;
@@ -52,8 +54,6 @@ class BackgammonApp final {
     int rightX = 0;
     int barX = 0;
     int barW = 0;
-    int offX = 0;
-    int offW = 0;
     int colW = 0;
   };
 
@@ -99,7 +99,7 @@ class BackgammonApp final {
   void drawPoint(const Geometry& g, int point);
   void drawPointCheckers(const Geometry& g, int point);
   void drawBarCheckers(const Geometry& g);
-  void drawOffCheckers(const Geometry& g);
+  void drawBoardDice(const Geometry& g);
   void drawSelection(const Geometry& g);
   void drawBottomBar(const Geometry& g, bool settingsScreen);
   void drawDiceAndStatus(const Geometry& g);
@@ -127,6 +127,8 @@ class BackgammonApp final {
 
   uint8_t remainingDice[4] = {};
   int remainingCount = 0;
+  uint8_t lastDice[backgammon::kPlayerCount][2] = {};
+  bool hasLastDice[backgammon::kPlayerCount] = {false, false};
   backgammon::Move allowedMoves[backgammon::kMaxFirstMoves];
   int allowedCount = 0;
   int selectedSource = backgammon::kNoSelection;

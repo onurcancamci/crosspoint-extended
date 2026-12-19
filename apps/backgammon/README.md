@@ -23,10 +23,12 @@ from the firmware version). Copy either the built `.bin` or the release asset to
   shortlist with the opponent's best reply expected over all 21 dice outcomes
   under a short time budget. The worker yields while thinking.
 - `BackgammonApp.*` — the landscape-native (`800x480`) screen: no header, one
-  bottom line with Back, match score, roll/dice/status and Settings, plus the
+  bottom line with Back, match score, off counts, status and Settings, plus the
   traditional triangular points drawn with alternating gray-fill and
-  gray-border styles. Points, bar and off tray are tappable; settings change
-  difficulty, start a new game or reset the score.
+  gray-border styles. Dice sit in the board's middle gap on each player's half
+  (opponent left, player right), and checkers on crowded points compress to fit
+  along the spike. Points and bar are tappable and the OFF pill bears checkers
+  off; settings change difficulty, start a new game or reset the score.
 
 ## Data
 

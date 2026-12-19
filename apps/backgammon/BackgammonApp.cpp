@@ -29,15 +29,15 @@ constexpr char kSettingsPath[] = "/.crosspoint/apps/backgammon/backgammon.cfg";
 constexpr char kSavePath[] = "/.crosspoint/apps/backgammon/backgammon.sav";
 constexpr int kSaveVersion = 1;
 
-constexpr int kBarHeight = 52;
-constexpr int kBarBottomMargin = 6;
-constexpr int kButtonHeight = 44;
+constexpr int kBarHeight = 46;
+constexpr int kBarBottomMargin = 3;
+constexpr int kButtonHeight = 40;
 constexpr int kButtonRadius = 10;
 constexpr int kRowHeight = 62;
 constexpr int kRowGap = 12;
 constexpr int kSettingsRowsTop = 132;
-constexpr int kCheckerRadius = 14;
-constexpr int kOffRadius = 11;
+constexpr int kCheckerRadius = 17;
+constexpr int kTipGap = 24;
 
 bool readFileText(const char* path, const size_t cap, std::string& out) {
   out.clear();
@@ -104,27 +104,25 @@ BackgammonApp::Geometry BackgammonApp::geometry() const {
   const int buttonY = g.barTop + (kBarHeight - kButtonHeight) / 2;
   g.back = fui::makeRect(16, buttonY, 76, kButtonHeight);
   g.score = fui::makeRect(102, buttonY, 150, kButtonHeight);
+  g.off = fui::makeRect(260, buttonY, 80, kButtonHeight);
   g.settings = fui::makeRect(g.width - 16 - 116, buttonY, 116, kButtonHeight);
-  const int statusX = g.score.x + g.score.width + 10;
+  const int statusX = g.off.right() + 8;
   g.status = fui::makeRect(statusX, buttonY, g.settings.x - 10 - statusX, kButtonHeight);
 
-  g.boardX = 14;
-  g.boardY = 10;
-  g.boardW = g.width - 28;
-  g.boardH = g.barTop - g.boardY - 6;
-  const int pad = 6;
+  g.boardX = 8;
+  g.boardY = 5;
+  g.boardW = g.width - 16;
+  g.boardH = g.barTop - g.boardY - 4;
+  const int pad = 12;
   const int innerX = g.boardX + pad;
   const int innerW = g.boardW - 2 * pad;
-  g.barW = 26;
-  g.offW = 38;
-  const int colsW = innerW - g.barW - g.offW;
-  g.colW = colsW / 12;
-  const int usedW = g.colW * 12 + g.barW + g.offW;
+  g.barW = 40;
+  g.colW = (innerW - g.barW) / 12;
+  const int usedW = g.colW * 12 + g.barW;
   const int startX = innerX + (innerW - usedW) / 2;
   g.leftX = startX;
   g.barX = g.leftX + 6 * g.colW;
   g.rightX = g.barX + g.barW;
-  g.offX = g.rightX + 6 * g.colW;
   g.topY = g.boardY + pad;
   g.bottomY = g.boardY + g.boardH - pad;
   g.midY = (g.topY + g.bottomY) / 2;
@@ -182,7 +180,7 @@ int BackgammonApp::pointAt(const Geometry& g, int x, int y) const {
   int col = -1;
   if (x >= g.leftX && x < g.barX) {
     col = (x - g.leftX) / g.colW;
-  } else if (x >= g.rightX && x < g.offX) {
+  } else if (x >= g.rightX && x < g.rightX + 6 * g.colW) {
     col = 6 + (x - g.rightX) / g.colW;
   } else {
     return -1;
@@ -195,9 +193,7 @@ bool BackgammonApp::inBar(const Geometry& g, int x, int y) const {
   return x >= g.barX && x < g.barX + g.barW && y >= g.topY && y <= g.bottomY;
 }
 
-bool BackgammonApp::inOffTray(const Geometry& g, int x, int y) const {
-  return x >= g.offX && x < g.offX + g.offW && y >= g.topY && y <= g.bottomY;
-}
+bool BackgammonApp::inOffTray(const Geometry& g, int x, int y) const { return inRect(g.off, x, y); }
 
 void BackgammonApp::initialize() {
   cp_storage_mkdir(kStateDir);
@@ -263,6 +259,9 @@ void BackgammonApp::startNewGame(const bool keepScore) {
   winner = -1;
   aiThinking = false;
   passPending = false;
+  std::memset(lastDice, 0, sizeof(lastDice));
+  hasLastDice[0] = false;
+  hasLastDice[1] = false;
   saveState();
   requestUpdate();
 }
@@ -370,6 +369,9 @@ void BackgammonApp::startRoll() {
   if (gameOver || aiThinking || turn != backgammon::Player::White || phase != Phase::Roll) return;
   const uint8_t d1 = backgammon::rollDie(rng);
   const uint8_t d2 = backgammon::rollDie(rng);
+  lastDice[static_cast<int>(backgammon::Player::White)][0] = d1;
+  lastDice[static_cast<int>(backgammon::Player::White)][1] = d2;
+  hasLastDice[static_cast<int>(backgammon::Player::White)] = true;
   backgammon::makeDice(d1, d2, remainingDice, remainingCount);
   phase = Phase::Move;
   selectedSource = backgammon::kNoSelection;
@@ -394,6 +396,9 @@ void BackgammonApp::playAiTurn() {
   if (phase == Phase::Roll) {
     const uint8_t d1 = backgammon::rollDie(rng);
     const uint8_t d2 = backgammon::rollDie(rng);
+    lastDice[static_cast<int>(backgammon::Player::Black)][0] = d1;
+    lastDice[static_cast<int>(backgammon::Player::Black)][1] = d2;
+    hasLastDice[static_cast<int>(backgammon::Player::Black)] = true;
     backgammon::makeDice(d1, d2, remainingDice, remainingCount);
     phase = Phase::Move;
   }
@@ -572,6 +577,9 @@ bool BackgammonApp::loadState() {
   allowedCount = 0;
   aiThinking = false;
   passPending = false;
+  std::memset(lastDice, 0, sizeof(lastDice));
+  hasLastDice[0] = false;
+  hasLastDice[1] = false;
   screen = Screen::Game;
   return true;
 }
@@ -720,10 +728,11 @@ void BackgammonApp::drawPoint(const Geometry& g, const int point) {
   bool top = false;
   pointColumn(g, point, colX, top);
   const int baseY = top ? g.topY : g.bottomY;
-  const int fullTipY = top ? g.midY - 2 : g.midY + 2;
-  const int tipY = baseY + (fullTipY - baseY) * 3 / 4;
-  const int left = colX + 1;
-  const int right = colX + g.colW - 1;
+  const int tipY = top ? g.midY - kTipGap : g.midY + kTipGap;
+  const int baseW = (g.colW * 3) / 5;
+  const int margin = (g.colW - baseW) / 2;
+  const int left = colX + margin;
+  const int right = colX + g.colW - margin;
   const int apex = colX + g.colW / 2;
   const bool filled = (((point >= 12 ? point - 12 : 11 - point) & 1) == 0);
   const fui::Paint border = fui::Paint::dither(fui::Color::DarkGray);
@@ -753,69 +762,70 @@ void BackgammonApp::drawPointCheckers(const Geometry& g, const int point) {
   const int cx = colX + g.colW / 2;
   const int radius = kCheckerRadius;
   const int outer = top ? g.topY + 3 : g.bottomY - 3;
-  const int span = g.bottomY - g.topY - 2 * radius - 10;
-  int spacing = radius * 2 - 2;
+  const int firstCenter = top ? outer + radius : outer - radius;
+  const int limitY = top ? g.midY - kTipGap - radius : g.midY + kTipGap + radius;
+  const int travel = std::max(0, top ? limitY - firstCenter : firstCenter - limitY);
+  int spacing = radius * 2 - 4;
   if (count > 1) {
-    const int fit = span / (count - 1);
+    const int fit = travel / (count - 1);
     if (spacing > fit) spacing = fit;
-    if (spacing < 6) spacing = 6;
+    if (spacing < 5) spacing = 5;
   }
   for (int i = 0; i < count; ++i) {
-    const int cy = top ? outer + radius + i * spacing : outer - radius - i * spacing;
+    const int cy = top ? firstCenter + i * spacing : firstCenter - i * spacing;
     drawDisc(cx, cy, radius, isBlack);
   }
 }
 
 void BackgammonApp::drawBarCheckers(const Geometry& g) {
   const int cx = g.barX + g.barW / 2;
-  const int radius = kCheckerRadius - 1;
-  const int halfHeight = (g.bottomY - g.topY) / 2;
-  const int span = halfHeight - 2 * radius - 4;
+  const int radius = kCheckerRadius - 2;
+  const int halfSpan = (g.bottomY - g.topY) / 2 - 3 * radius;
   for (int side = 0; side < 2; ++side) {
     const int count = board.bar[side];
     if (count <= 0) continue;
     const bool black = side == static_cast<int>(backgammon::Player::Black);
     const int outer = black ? g.topY + 2 : g.bottomY - 2;
-    int spacing = radius * 2 - 2;
+    const int firstCenter = black ? outer + radius : outer - radius;
+    int spacing = radius * 2 - 4;
     if (count > 1) {
-      const int fit = span / (count - 1);
+      const int fit = halfSpan / (count - 1);
       if (spacing > fit) spacing = fit;
-      if (spacing < 6) spacing = 6;
+      if (spacing < 5) spacing = 5;
     }
     for (int i = 0; i < count; ++i) {
-      const int cy = black ? outer + radius + i * spacing : outer - radius - i * spacing;
+      const int cy = black ? firstCenter + i * spacing : firstCenter - i * spacing;
       drawDisc(cx, cy, radius, black);
     }
   }
 }
 
-void BackgammonApp::drawOffCheckers(const Geometry& g) {
-  const int cx = g.offX + g.offW / 2;
-  const int radius = kOffRadius;
-  const int halfHeight = (g.bottomY - g.topY) / 2;
-  const int span = halfHeight - 2 * radius - 22;
-  for (int side = 0; side < 2; ++side) {
-    const int count = board.off[side];
-    const bool black = side == static_cast<int>(backgammon::Player::Black);
-    const int outer = black ? g.topY + 2 : g.bottomY - 2;
-    if (count > 0) {
-      int spacing = radius * 2 - 3;
-      if (count > 1) {
-        const int fit = span / (count - 1);
-        if (spacing > fit) spacing = fit;
-        if (spacing < 6) spacing = 6;
-      }
-      for (int i = 0; i < count; ++i) {
-        const int cy = black ? outer + radius + i * spacing : outer - radius - i * spacing;
-        drawDisc(cx, cy, radius, black);
-      }
+void BackgammonApp::drawBoardDice(const Geometry& g) {
+  const int dieSize = 30;
+  const int dieGap = 8;
+  const int leftCenter = (g.leftX + g.barX) / 2;
+  const int rightCenter = (g.rightX + g.leftX + 12 * g.colW) / 2;
+  const auto drawSide = [&](const int playerIndex, const int centerX) {
+    const uint8_t* values = nullptr;
+    int count = 0;
+    if (turn == static_cast<backgammon::Player>(playerIndex) && phase == Phase::Move && remainingCount > 0) {
+      values = remainingDice;
+      count = remainingCount;
+    } else if (hasLastDice[playerIndex]) {
+      values = lastDice[playerIndex];
+      count = 2;
     }
-    char label[8];
-    std::snprintf(label, sizeof(label), "%d", count);
-    const Rect labelRect =
-        black ? fui::makeRect(g.offX, g.midY - 20, g.offW, 18) : fui::makeRect(g.offX, g.midY + 2, g.offW, 18);
-    drawCentered(labelRect, label, fui::FONT_SLOT_SMALL, true);
-  }
+    if (values == nullptr || count <= 0) return;
+    const int totalW = count * dieSize + (count - 1) * dieGap;
+    int x = centerX - totalW / 2;
+    const int y = g.midY - dieSize / 2;
+    for (int i = 0; i < count; ++i) {
+      drawDie(fui::makeRect(x, y, dieSize, dieSize), values[i]);
+      x += dieSize + dieGap;
+    }
+  };
+  drawSide(static_cast<int>(backgammon::Player::Black), leftCenter);
+  drawSide(static_cast<int>(backgammon::Player::White), rightCenter);
 }
 
 void BackgammonApp::drawSelection(const Geometry& g) {
@@ -828,23 +838,15 @@ void BackgammonApp::drawSelection(const Geometry& g) {
     int colX = 0;
     bool top = false;
     pointColumn(g, selectedSource, colX, top);
-    const int y = top ? g.topY + 2 : g.midY + 2;
-    const int h = top ? g.midY - 4 : g.bottomY - g.midY - 4;
-    target.stroke(fui::makeRect(colX + 2, y, g.colW - 4, h), fui::Paint::solid(fui::Color::Black), 3, 8);
+    const int y = top ? g.topY + 2 : g.midY + kTipGap + 2;
+    const int bottom = top ? g.midY - kTipGap - 2 : g.bottomY - 2;
+    target.stroke(fui::makeRect(colX + 2, y, g.colW - 4, bottom - y), fui::Paint::solid(fui::Color::Black), 3, 8);
   }
 
-  bool markedOff = false;
   for (int i = 0; i < allowedCount; ++i) {
     const backgammon::Move& move = allowedMoves[i];
     if (move.from != selectedSource) continue;
-    if (move.to == backgammon::kOffTarget) {
-      if (!markedOff) {
-        target.stroke(fui::makeRect(g.offX + 1, g.topY + 1, g.offW - 2, g.bottomY - g.topY - 2),
-                      fui::Paint::solid(fui::Color::Black), 3, 5);
-        markedOff = true;
-      }
-      continue;
-    }
+    if (move.to == backgammon::kOffTarget) continue;
     int colX = 0;
     bool top = false;
     pointColumn(g, move.to, colX, top);
@@ -857,7 +859,7 @@ void BackgammonApp::drawSelection(const Geometry& g) {
     }
     if (seen) continue;
     const int cx = colX + g.colW / 2;
-    const int cy = top ? g.midY - 18 : g.midY + 18;
+    const int cy = top ? g.midY - kTipGap - 16 : g.midY + kTipGap + 16;
     target.fill(fui::makeRect(cx - 7, cy - 7, 14, 14), fui::Paint::solid(fui::Color::White), 7);
     target.fill(fui::makeRect(cx - 4, cy - 4, 8, 8), fui::Paint::solid(fui::Color::Black), 4);
   }
@@ -946,24 +948,9 @@ void BackgammonApp::drawDiceAndStatus(const Geometry& g) {
     return;
   }
 
-  target.fill(g.status, fui::Paint::solid(fui::Color::White), kButtonRadius);
-  target.stroke(g.status, fui::Paint::solid(fui::Color::Black), 2, kButtonRadius);
-
-  const int dieSize = 30;
-  const int dieGap = 6;
-  int x = g.status.x + 12;
-  const int dieY = g.status.y + (g.status.height - dieSize) / 2;
-  for (int i = 0; i < remainingCount; ++i) {
-    drawDie(fui::makeRect(x, dieY, dieSize, dieSize), remainingDice[i]);
-    x += dieSize + dieGap;
-  }
   const char* message =
       passPending ? "NO MOVES" : (selectedSource == backgammon::kNoSelection ? "YOUR MOVE" : "TAP DESTINATION");
-  const int textX = std::max(x + 6, g.status.x + 12);
-  const int available = g.status.right() - 10 - textX;
-  const fui::FontId slot =
-      textWidth(message, fui::FONT_SLOT_BODY) <= available ? fui::FONT_SLOT_BODY : fui::FONT_SLOT_SMALL;
-  drawLeftCentered(g.status, textX, message, slot, true);
+  drawPill(g.status, message, 2);
 }
 
 void BackgammonApp::drawBottomBar(const Geometry& g, const bool settingsScreen) {
@@ -974,6 +961,18 @@ void BackgammonApp::drawBottomBar(const Geometry& g, const bool settingsScreen) 
   const fui::FontId scoreSlot =
       textWidth(scoreText, fui::FONT_SLOT_BODY) <= g.score.width - 4 ? fui::FONT_SLOT_BODY : fui::FONT_SLOT_SMALL;
   drawCentered(g.score, scoreText, scoreSlot, true);
+  char offText[24];
+  std::snprintf(offText, sizeof(offText), "OFF %d-%d", static_cast<int>(board.off[0]), static_cast<int>(board.off[1]));
+  uint8_t offStroke = 2;
+  if (!settingsScreen && selectedSource != backgammon::kNoSelection) {
+    for (int i = 0; i < allowedCount; ++i) {
+      if (allowedMoves[i].from == selectedSource && allowedMoves[i].to == backgammon::kOffTarget) {
+        offStroke = 3;
+        break;
+      }
+    }
+  }
+  drawPill(g.off, offText, offStroke);
   drawButton(g.settings, "SETTINGS");
   if (settingsScreen) {
     drawPill(g.status, "CHOOSE AN OPTION", 2);
@@ -991,13 +990,10 @@ void BackgammonApp::drawBoard(const Geometry& g) {
   target.fill(barRect, fui::Paint::dither(fui::Color::LightGray), 3);
   target.stroke(barRect, fui::Paint::dither(fui::Color::DarkGray), 2, 3);
 
-  const Rect offRect = fui::makeRect(g.offX, g.topY, g.offW, g.bottomY - g.topY);
-  target.stroke(offRect, fui::Paint::dither(fui::Color::DarkGray), 2, 3);
-
   for (int point = 0; point < backgammon::kPoints; ++point) drawPoint(g, point);
   for (int point = 0; point < backgammon::kPoints; ++point) drawPointCheckers(g, point);
   drawBarCheckers(g);
-  drawOffCheckers(g);
+  drawBoardDice(g);
   drawSelection(g);
 }
 
@@ -1055,6 +1051,16 @@ uint32_t BackgammonApp::surfaceMeaning() const {
   meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(turn));
   meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(phase));
   meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(remainingCount));
+  for (int i = 0; i < remainingCount; ++i) {
+    meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(remainingDice[i]));
+  }
+  for (int p = 0; p < backgammon::kPlayerCount; ++p) {
+    meaning = paintclock::mixMeaning(meaning, hasLastDice[p] ? 1u : 0u);
+    if (hasLastDice[p]) {
+      meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(lastDice[p][0]));
+      meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(lastDice[p][1]));
+    }
+  }
   meaning = paintclock::mixMeaning(meaning, gameOver ? 1u : 0u);
   meaning = paintclock::mixMeaning(meaning, static_cast<uint32_t>(winner + 2));
   meaning = paintclock::mixMeaning(meaning, aiThinking ? 1u : 0u);
