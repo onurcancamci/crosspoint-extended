@@ -81,7 +81,8 @@ struct ElfFixture {
   uint32_t entryOffset = 0;
 };
 
-ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1, bool withInitArray = false) {
+ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1, bool withInitArray = false,
+                       size_t extraSections = 0) {
   ElfFixture fixture;
 
   // .text: entry, l32r, call8, retw + literal pool at offsets 16/20/24.
@@ -204,6 +205,11 @@ ElfFixture makeFixture(bool withUnknownReloc = false, uint32_t requiredAbi = 1, 
     const uint32_t initArrayIndex = static_cast<uint32_t>(sections.size());
     sections.push_back({".init_array", kShtInitArray, kShfAlloc | kShfWrite, initData, 0, 4, 0, 0, 4});
     sections.push_back({".rela.init_array", kShtRela, 0, initRelaBytes, 0, 4, 3, initArrayIndex, 12});
+  }
+  // Real C++ SDK apps emit hundreds of per-function/COMDAT sections and
+  // matching relocation sections; inflate the fixture to cover that shape.
+  for (size_t i = 0; i < extraSections; ++i) {
+    sections.push_back({".pad", kShtProgbits, 0, {}, 0, 1});
   }
   const uint16_t shstrIndex = static_cast<uint16_t>(sections.size());
   sections.push_back({".shstrtab", kShtStrtab, 0, {}, 0, 1});
@@ -341,6 +347,23 @@ TEST(AppRuntime, ParsesMetadata) {
   EXPECT_EQ(std::string(metadata.name), "Test App");
   EXPECT_EQ(metadata.appVersion, 3);
   EXPECT_EQ(metadata.requiredAbi, 1);
+}
+
+TEST(AppRuntime, AcceptsCxxAppsWithHundredsOfSections) {
+  const auto fixture = makeFixture(false, 2, false, 800);
+  AppMetadata metadata{};
+  AppErrorInfo error{};
+  ASSERT_TRUE(appruntime::parseMetadata(fixture.bytes.data(), fixture.bytes.size(), metadata, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_EQ(std::string(metadata.id), "test");
+
+  AllocState state;
+  const auto memory = makeMemory(state);
+  const auto hosts = makeHosts(0x42001234, 0x40379000, 0x50000100, 2);
+  LoadedApp app{};
+  ASSERT_TRUE(appruntime::loadApp(fixture.bytes.data(), fixture.bytes.size(), hosts.table, memory, app, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_EQ(std::string(app.metadata.id), "test");
 }
 
 TEST(AppRuntime, RejectsCorruptElf) {

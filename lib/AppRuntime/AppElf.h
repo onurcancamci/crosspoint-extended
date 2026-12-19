@@ -7,7 +7,10 @@ namespace appruntime {
 
 constexpr uint32_t kHostAbiVersion = 2;
 constexpr uint32_t kMaxAppFileBytes = 4U * 1024U * 1024U;
-constexpr uint16_t kMaxElfSections = 128;
+// C++ SDK apps carry per-function/per-COMDAT sections and relocations; the
+// pinned toolchain emits several hundred for Calculator/Chess/Sudoku. Keep a
+// bounded cap for malformed files while accepting real C++ app binaries.
+constexpr uint16_t kMaxElfSections = 4096;
 constexpr uint32_t kMaxInitArrayRanges = 8;
 
 struct AppMetadata {

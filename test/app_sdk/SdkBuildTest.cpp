@@ -1,5 +1,7 @@
+#include <AppElf.h>
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -31,6 +33,52 @@ std::string buildApp(const std::string& repoRoot, const std::string& app, const 
   return output;
 }
 
+bool allocExec(void*, uint32_t size, uint32_t, uint8_t** writePtr, uint32_t* execAddr) {
+  *writePtr = static_cast<uint8_t*>(std::malloc(size != 0 ? size : 1));
+  *execAddr = 0x40378000u;
+  return *writePtr != nullptr;
+}
+
+bool allocData(void*, uint32_t size, uint32_t, uint8_t** addrPtr) {
+  *addrPtr = static_cast<uint8_t*>(std::malloc(size != 0 ? size : 1));
+  return *addrPtr != nullptr;
+}
+
+void freeExec(void*, uint8_t* ptr) { std::free(ptr); }
+void freeData(void*, uint8_t* ptr) { std::free(ptr); }
+
+// Builds against the pinned toolchain can emit hundreds of sections (one per
+// C++ function/COMDAT and relocation group). Load each built app with the
+// firmware's own ELF loader so release binaries cannot drift outside its
+// metadata/section/relocation contract.
+void expectLoads(const std::string& repoRoot, const std::string& appBytes, const char* expectedId) {
+  std::ifstream manifest(repoRoot + "/scripts/app_exports.txt");
+  ASSERT_TRUE(manifest.good());
+  std::vector<std::string> names;
+  std::string line;
+  while (std::getline(manifest, line)) {
+    const size_t comment = line.find('#');
+    if (comment != std::string::npos) line.resize(comment);
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.pop_back();
+    if (!line.empty()) names.push_back(line);
+  }
+  ASSERT_FALSE(names.empty());
+  std::vector<appruntime::HostSymbol> symbols;
+  for (size_t i = 0; i < names.size(); ++i) {
+    symbols.push_back({names[i].c_str(), static_cast<uint32_t>(0x42001000u + i * 0x40u)});
+  }
+  const appruntime::HostSymbolTable hosts{symbols.data(), static_cast<uint32_t>(symbols.size()),
+                                          appruntime::kHostAbiVersion};
+  const appruntime::AppMemory memory{nullptr, &allocExec, &allocData, &freeExec, &freeData};
+  appruntime::LoadedApp app{};
+  appruntime::AppErrorInfo error{};
+  const auto* bytes = reinterpret_cast<const uint8_t*>(appBytes.data());
+  ASSERT_TRUE(appruntime::loadApp(bytes, appBytes.size(), hosts, memory, app, error))
+      << appruntime::errorName(error.error) << ": " << error.detail;
+  EXPECT_EQ(std::string(app.metadata.id), expectedId);
+  appruntime::unloadApp(app, memory);
+}
+
 }  // namespace
 
 TEST(AppSdkBuild, TallyAndSmokeBuildAsValidSelectiveEtRel) {
@@ -46,6 +94,7 @@ TEST(AppSdkBuild, TallyAndSmokeBuildAsValidSelectiveEtRel) {
                                "\x7f"
                                "ELF"),
             0);
+  expectLoads(root, tallyBytes, "tally");
 
   buildApp(root, "examples/apps/smoke", smokeOut);
   const std::string smokeBytes = readFile(smokeOut);
@@ -54,6 +103,7 @@ TEST(AppSdkBuild, TallyAndSmokeBuildAsValidSelectiveEtRel) {
                                "\x7f"
                                "ELF"),
             0);
+  expectLoads(root, smokeBytes, "smoke");
 
   const std::string report = readFile(smokeOut + ".sdk.json");
   EXPECT_NE(report.find("\"sdk/framework/src/status_panel.cpp\""), std::string::npos) << report;
@@ -83,6 +133,7 @@ TEST(AppSdkBuild, ToyboxSampleLinksOnlyUsedFrameworkAndFontCuts) {
                           "\x7f"
                           "ELF"),
             0);
+  expectLoads(root, bytes, "toybox");
 
   const std::string report = readFile(out + ".sdk.json");
   EXPECT_NE(report.find("sdk/framework/toybox/ToyboxFonts.cpp"), std::string::npos) << report;
@@ -124,6 +175,7 @@ TEST(AppSdkBuild, ChessAppLinksOnlyUsedFrameworkAndFontCuts) {
                           "\x7f"
                           "ELF"),
             0);
+  expectLoads(root, bytes, "chess");
 
   const std::string report = readFile(out + ".sdk.json");
   EXPECT_NE(report.find("sdk/framework/toybox/ToyboxFonts.cpp"), std::string::npos) << report;
@@ -166,6 +218,7 @@ TEST(AppSdkBuild, CalculatorAppBuildsSelectivelyWithCalcFontsOnly) {
                           "\x7f"
                           "ELF"),
             0);
+  expectLoads(root, bytes, "calculator");
 
   const std::string report = readFile(out + ".sdk.json");
   EXPECT_NE(report.find("freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp"), std::string::npos) << report;
@@ -213,6 +266,7 @@ TEST(AppSdkBuild, SudokuAppLinksOnlyUsedFrameworkAndFontCuts) {
                           "\x7f"
                           "ELF"),
             0);
+  expectLoads(root, bytes, "sudoku");
 
   const std::string report = readFile(out + ".sdk.json");
   EXPECT_NE(report.find("sdk/framework/toybox/ToyboxFonts.cpp"), std::string::npos) << report;
