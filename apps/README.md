@@ -8,6 +8,26 @@ and copied to `/Apps/<name>.bin` on the device SD card. See
 troubleshooting), and [`docs/apps-sdk.md`](../docs/apps-sdk.md) for the ABI, API
 and file format.
 
+## Prebuilt cache for app work
+
+Before building/testing app changes in a fresh container, restore the trusted
+prebuilt firmware/simulator/web-preview objects instead of rebuilding
+firmware:
+
+```bash
+python3 scripts/prebuilt_cache.py download --profile all
+```
+
+A valid cache compiles only the changed app plus link/packaging. If `latest`
+is missing/stale/corrupt or the branch changed firmware inputs, the script
+prints fallback commands; run a full simulator/web-preview build instead
+(`pio run -e simulator_x4_pro`, then
+`pio run -e simulator_x4_pro -t compiledb`,
+`source ~/emsdk/emsdk_env.sh`,
+`python3 web-preview/build/build.py`). See
+[`docs/building-apps.md`](../docs/building-apps.md) and
+[`docs/build-cache.md`](../docs/build-cache.md).
+
 ## Building
 
 ```bash

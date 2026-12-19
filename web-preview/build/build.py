@@ -31,11 +31,18 @@ import time
 from datetime import datetime, timezone
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import prebuilt_cache  # noqa: E402
+
 WEB_PREVIEW = ROOT / "web-preview"
 BUILD_DIR = WEB_PREVIEW / "build"
 EMULATOR_DIR = WEB_PREVIEW / "emulator"
 CACHE_DIR = BUILD_DIR / ".build"
 APP_BUILD_DIR = ROOT / "build" / "apps"
+PREVIEW_VERSION_DEFINE = "dev-simulator"
+APP_SOURCE_PREFIXES = ("apps/", "sdk/runtime/", "sdk/framework/toybox/")
 COMPILE_DB = ROOT / "compile_commands.json"
 APP_META_MAGIC = 0x50415043  # "CPAP"
 APP_META_SIZE = 92
@@ -249,8 +256,73 @@ def find_tool(name: str) -> str:
     )
 
 
+def is_app_source(source: pathlib.Path) -> bool:
+    try:
+        rel = source.relative_to(ROOT).as_posix()
+    except ValueError:
+        return False
+    if rel == "src/activities/apps/SimulatorTallyApp.c":
+        return True
+    return rel.startswith(APP_SOURCE_PREFIXES)
+
+
+def prepare_cache(
+    cache_dir: pathlib.Path, preview_key: str, apps_key: str, clean: bool
+) -> dict:
+    """Validate the object-cache marker against the current preview-key.
+
+    A missing or incompatible marker clears cached objects instead of mixing
+    objects built from stale firmware headers. App-source changes do not change
+    preview-key; they are handled per object through apps_key.
+    """
+    marker_path = cache_dir / "cache.json"
+    marker: dict | None = None
+    if marker_path.is_file():
+        try:
+            raw = json.loads(marker_path.read_text())
+            if isinstance(raw, dict):
+                marker = raw
+        except (OSError, json.JSONDecodeError):
+            marker = None
+    valid = (
+        marker is not None
+        and marker.get("schema") == 1
+        and marker.get("preview_key") == preview_key
+    )
+    obj_dir = cache_dir / "obj"
+    had_objects = obj_dir.exists() and any(obj_dir.iterdir())
+    if clean or not valid:
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        if not clean and had_objects:
+            reason = "preview-key mismatch" if marker is not None else "cache marker missing"
+            print(
+                f"[prebuilt-cache] {reason}; cleared web-preview objects before rebuilding",
+                flush=True,
+            )
+        marker = {
+            "schema": 1,
+            "kind": "build-cache",
+            "preview_key": preview_key,
+            "apps_key": apps_key,
+        }
+    else:
+        assert marker is not None
+        marker["apps_key"] = apps_key
+        if marker.get("kind") == "prebuilt-cache" and marker.get("build_id"):
+            print(
+                "[prebuilt-cache] using restored prebuilt web-preview objects "
+                f"({marker['build_id']})",
+                flush=True,
+            )
+    marker_path.write_text(json.dumps(marker, indent=2, sort_keys=True) + "\n")
+    return marker
+
+
 def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) -> tuple[str, list[str], pathlib.Path]:
-    # shlex handles escaped quotes in -DCROSSPOINT_VERSION=\"dev-simulator\".
+    # Keep the cached version define stable across commits; provenance.json
+    # records the real commit/version/title.
     import shlex
 
     tokens = shlex.split(entry["command"])
@@ -276,6 +348,18 @@ def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) ->
         break
     compiler = tokens[compiler_index] if compiler_index < len(tokens) else ""
 
+    root_text = str(ROOT)
+
+    def normalize_path_token(token: str) -> str:
+        if root_text in token:
+            return token.replace(root_text + "/", "").replace(root_text, ".")
+        return token
+
+    try:
+        stubs_rel = stubs_dir.relative_to(ROOT).as_posix()
+    except ValueError:
+        stubs_rel = str(stubs_dir)
+
     flags: list[str] = []
     index = compiler_index + 1
     while index < len(tokens):
@@ -286,7 +370,7 @@ def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) ->
         if token == "-c":
             index += 1
             continue
-        if token == str(entry["file"]):
+        if token == str(entry["file"]) or token == str(source):
             index += 1
             continue
         if token == "-I/usr/include/SDL2":
@@ -295,11 +379,20 @@ def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) ->
         if token.startswith("-DCROSSPOINT_VERSION="):
             index += 1
             continue
-        flags.append(token)
+        flags.append(normalize_path_token(token))
         index += 1
 
     # Put our SDL stub include directory ahead of every other include path.
-    flags = [f"-I{stubs_dir}", "-include", f"{stubs_dir / 'compat.h'}", "-O2", "-pthread", "-Wno-error", f'-DCROSSPOINT_VERSION="{version}"', *flags]
+    flags = [
+        f"-I{stubs_rel}",
+        "-include",
+        f"{stubs_rel}/compat.h",
+        "-O2",
+        "-pthread",
+        "-Wno-error",
+        f'-DCROSSPOINT_VERSION="{PREVIEW_VERSION_DEFINE}"',
+        *flags,
+    ]
     return compiler, flags, source
 
 
@@ -312,16 +405,64 @@ def stubs_digest(stubs_dir: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
-def object_paths(
-    source: pathlib.Path, flags: list[str], compiler: str, stub_salt: str
-) -> tuple[pathlib.Path, pathlib.Path]:
+def object_fingerprint(
+    source: pathlib.Path,
+    flags: list[str],
+    compiler: str,
+    stub_salt: str,
+    preview_key: str,
+    apps_key: str,
+    kind: str,
+) -> str:
     digest = hashlib.sha256()
     digest.update(source.read_bytes())
-    digest.update(("\0".join([compiler, stub_salt, *flags])).encode())
-    key = digest.hexdigest()[:16]
+    compiler_name = pathlib.Path(compiler).name
+    parts = [compiler_name, stub_salt, preview_key, *flags]
+    if kind == "app":
+        parts.append(apps_key)
+    digest.update(("\0".join(parts)).encode())
+    return digest.hexdigest()
+
+
+def object_paths(
+    source: pathlib.Path,
+    flags: list[str],
+    compiler: str,
+    stub_salt: str,
+    preview_key: str,
+    apps_key: str,
+    kind: str,
+) -> tuple[pathlib.Path, pathlib.Path, str]:
+    fingerprint = object_fingerprint(
+        source, flags, compiler, stub_salt, preview_key, apps_key, kind
+    )
+    key = fingerprint[:16]
     obj = CACHE_DIR / "obj" / f"{source.stem}-{key}.o"
     meta = CACHE_DIR / "obj" / f"{source.stem}-{key}.meta"
-    return obj, meta
+    return obj, meta, fingerprint
+
+
+def expected_meta(
+    source: pathlib.Path,
+    fingerprint: str,
+    preview_key: str,
+    apps_key: str,
+    kind: str,
+) -> dict:
+    try:
+        source_name = source.relative_to(ROOT).as_posix()
+    except ValueError:
+        source_name = str(source)
+    meta = {
+        "schema": 1,
+        "kind": kind,
+        "source": source_name,
+        "fingerprint": fingerprint,
+        "preview_key": preview_key,
+    }
+    if kind == "app":
+        meta["apps_key"] = apps_key
+    return meta
 
 
 def compile_one(
@@ -396,13 +537,15 @@ def main() -> int:
     subject = commit_subject()
     title = preview_title(args.title, firmware_version, branch=branch, subject=subject)
 
-    if args.clean:
-        shutil.rmtree(CACHE_DIR, ignore_errors=True)
+    keys = prebuilt_cache.compute_keys(ROOT)
+    preview_key = keys.preview_key
+    apps_key = keys.apps_key
+    prepare_cache(CACHE_DIR, preview_key, apps_key, args.clean)
 
     stubs_dir = BUILD_DIR / "stubs"
     stub_salt = stubs_digest(stubs_dir)
     entries = json.loads(COMPILE_DB.read_text())
-    jobs: list[tuple[str, pathlib.Path, list[str], pathlib.Path, pathlib.Path]] = []
+    jobs: list[tuple[str, pathlib.Path, list[str], pathlib.Path, pathlib.Path, str, str, dict]] = []
     base_cpp_flags: list[str] | None = None
     seen: set[pathlib.Path] = set()
 
@@ -426,17 +569,45 @@ def main() -> int:
         compiler = emcc if resolved_source.suffix.lower() == ".c" else emxx
         if resolved_source == ROOT / "src/main.cpp":
             base_cpp_flags = flags
-        obj, meta = object_paths(resolved_source, flags, compiler, stub_salt)
-        jobs.append((compiler, resolved_source, flags, obj, meta))
+        kind = "app" if is_app_source(resolved_source) else "firmware"
+        obj, meta, fingerprint = object_paths(
+            resolved_source, flags, compiler, stub_salt, preview_key, apps_key, kind
+        )
+        jobs.append(
+            (
+                compiler,
+                resolved_source,
+                flags,
+                obj,
+                meta,
+                kind,
+                fingerprint,
+                expected_meta(resolved_source, fingerprint, preview_key, apps_key, kind),
+            )
+        )
 
     if base_cpp_flags is None:
         raise SystemExit("src/main.cpp not found in compile_commands.json; regenerate with compiledb")
 
     for added in ADDED_SOURCES:
         resolved = added.resolve()
-        flags = [*base_cpp_flags, f"-I{BUILD_DIR}", f"-I{ROOT / 'src'}"]
-        obj, meta = object_paths(resolved, flags, emxx, stub_salt)
-        jobs.append((emxx, resolved, flags, obj, meta))
+        build_rel = BUILD_DIR.relative_to(ROOT).as_posix()
+        flags = [*base_cpp_flags, f"-I{build_rel}", "-Isrc"]
+        obj, meta, fingerprint = object_paths(
+            resolved, flags, emxx, stub_salt, preview_key, apps_key, "firmware"
+        )
+        jobs.append(
+            (
+                emxx,
+                resolved,
+                flags,
+                obj,
+                meta,
+                "firmware",
+                fingerprint,
+                expected_meta(resolved, fingerprint, preview_key, apps_key, "firmware"),
+            )
+        )
 
     # Deduplicate object paths (same source included with a different flag set
     # should produce different hashes, so this is only a safety check).
@@ -446,31 +617,48 @@ def main() -> int:
 
     started = time.time()
     pending = []
-    for compiler, source, flags, obj, meta in jobs:
-        expected_meta = hashlib.sha256(("\0".join([stub_salt, *flags])).encode()).hexdigest()
-        if obj.is_file() and meta.is_file() and meta.read_text().strip() == expected_meta:
+    for job in jobs:
+        compiler, source, flags, obj, meta, kind, fingerprint, meta_data = job
+        cached = False
+        if obj.is_file() and obj.stat().st_size > 0 and meta.is_file():
+            try:
+                existing = json.loads(meta.read_text())
+                cached = existing == meta_data
+            except (OSError, json.JSONDecodeError):
+                cached = False
+        if cached:
             continue
-        pending.append((compiler, source, flags, obj, meta))
+        pending.append(job)
 
+    app_pending = sum(1 for job in pending if job[5] == "app")
+    fw_pending = len(pending) - app_pending
     print(
         f"Building web preview {build_id}: {len(pending)}/{len(jobs)} objects "
-        f"({len(jobs) - len(pending)} cached), Emscripten {version_info}"
+        f"({len(jobs) - len(pending)} cached; compiling {app_pending} app, "
+        f"{fw_pending} firmware), Emscripten {version_info}"
     )
+    for job in pending:
+        source = job[1]
+        try:
+            rel_source = source.relative_to(ROOT).as_posix()
+        except ValueError:
+            rel_source = str(source)
+        print(f"  compiling [{job[5]}] {rel_source}")
 
     completed = 0
     failures: list[str] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         future_map = {}
-        for compiler, source, flags, obj, meta in pending:
+        for compiler, source, flags, obj, meta, kind, fingerprint, meta_data in pending:
             future = pool.submit(
                 compile_one, compiler, source, flags, obj, compiler_cache
             )
-            future_map[future] = (source, flags, obj, meta)
+            future_map[future] = (source, obj, meta, meta_data)
         for future in concurrent.futures.as_completed(future_map):
-            source, flags, obj, meta = future_map[future]
+            source, obj, meta, meta_data = future_map[future]
             try:
                 future.result()
-                meta.write_text(hashlib.sha256(("\0".join([stub_salt, *flags])).encode()).hexdigest())
+                meta.write_text(json.dumps(meta_data, indent=2, sort_keys=True) + "\n")
             except Exception as exc:  # noqa: BLE001
                 failures.append(str(exc))
             completed += 1
@@ -536,6 +724,8 @@ def main() -> int:
         "version": firmware_version,
         "target": "simulator_x4_pro",
         "emscripten": version_info,
+        "preview_key": preview_key,
+        "apps_key": apps_key,
         "apps": apps,
     }
     provenance_path = EMULATOR_DIR / "provenance.json"
