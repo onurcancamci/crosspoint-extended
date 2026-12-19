@@ -15,6 +15,7 @@
 #include "SimulatorApps.h"
 #endif
 #include "MappedInputManager.h"
+#include "activities/RenderLock.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -70,6 +71,14 @@ AppHostActivity::AppHostActivity(GfxRenderer& renderer, MappedInputManager& mapp
 void AppHostActivity::onEnter() {
   Activity::onEnter();
   LOG_INF("APP", "Loading %s", path_.c_str());
+
+  // onEnter() runs without the render lock; answer the launch immediately while the
+  // blocking file read and ELF load below run. The popup stays on the panel until the
+  // app paints its first frame or failLoad() renders the error page.
+  {
+    RenderLock lock;
+    GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
+  }
 
   HalFile file = Storage.open(path_.c_str(), O_RDONLY);
   if (!file || !file.isOpen() || file.isDirectory()) {

@@ -53,6 +53,120 @@ You need:
 Running an app on hardware requires a supported PSRAM device with the fork
 firmware installed and a copy of the built `.bin` under `/Apps/`.
 
+## Prebuilt cache workflow for app work
+
+App work should compile only app translation units, never firmware translation
+units. The prebuilt artifact cache (`firmwares/prebuilt/latest.json`) provides
+the latest verified X4 Pro firmware binaries, native simulator build tree and
+web-preview firmware objects/baseline built from `main`; the separate sccache
+object cache accelerates C/C++ compiles. Both are described in
+[`docs/build-cache.md`](build-cache.md). Aglio containers have an empty disk,
+so restore the cache before building/testing in each new container.
+
+### Prerequisites and restore
+
+The checkout must be at a commit whose firmware inputs match `latest.json`.
+Restore reads the same environment variables used by the other S3 scripts
+(`AWS_BUCKET_NAME`, `AWS_USER_ID`, `AWS_USER_KEY`; optional
+`AWS_REGION`/`AWS_DEFAULT_REGION` and `AWS_ENDPOINT_URL`/`S3_ENDPOINT_URL`) and
+never prints them. If S3 credentials are unavailable or the network is down,
+the command fails open with a concise notice and fallback instructions.
+
+```bash
+# Default profile: firmware binaries + simulator + web-preview objects/baseline
+python3 scripts/prebuilt_cache.py download --profile all
+
+# Or restore one component:
+python3 scripts/prebuilt_cache.py download --profile simulator
+python3 scripts/prebuilt_cache.py download --profile web-preview
+python3 scripts/prebuilt_cache.py download --profile firmware
+```
+
+Profiles and restore locations (all ignored/build paths; tracked files are
+never modified):
+
+| Profile | Restores |
+| --- | --- |
+| `firmware` | `build/prebuilt/firmware/crosspoint-<version>-x4pro.bin`, `-full.bin`, `provenance.json` |
+| `simulator` | `.pio/build/project.checksum`, `.pio/build/simulator_x4_pro/` (objects, `program`, marker), `.pio/libdeps/simulator_x4_pro/`, `.cache/.sconsign*.dblite`, and ignored generated headers under `src/*.generated.h` / `lib/I18n/` |
+| `web-preview` | `web-preview/build/.build/obj/` firmware objects/meta, baseline `web-preview/emulator/`, and baseline app bins seeded into `build/apps/` |
+
+The script validates schema, keys, sizes and SHA-256 checksums and writes
+markers. A `firmware-key` mismatch refuses restore because the branch changed
+firmware inputs; a `preview-key` mismatch refuses only web-preview. If only
+`apps-key` differs (app source changes), firmware/simulator/web-preview
+objects are still restored and the changed app is compiled and linked. Repeat
+downloads are idempotent.
+
+### Compile only the changed app
+
+```bash
+# Xtensa SD-card binary for the changed app only
+python3 scripts/build_app.py apps/<name> --output build/apps/<name>.bin
+
+# Native simulator: restored firmware objects stay up to date; SCons compiles
+# only restored app translation units + link
+pio run -e simulator_x4_pro
+
+# Browser web preview: generate the compile database (no firmware compile),
+# then compile only app objects and link against restored firmware objects
+pio run -e simulator_x4_pro -t compiledb
+source ~/emsdk/emsdk_env.sh
+python3 web-preview/build/build.py --apps-dir build/apps
+```
+
+`build/apps/` is seeded with baseline bundled apps by the web-preview restore;
+passing `--apps-dir build/apps` reuses the app you just rebuilt and does not
+rebuild all bundled apps. Use `python3 scripts/build_apps.py --output-dir
+build/apps` only when you need all app binaries. The build logs report what was
+restored and each `[app]`/`[firmware]` object compiled; with a valid cache no
+firmware translation unit compiles.
+
+Run the native baseline with `.pio/build/simulator_x4_pro/program`. For the
+browser preview, serve it with `python3 web-preview/serve.py 8099`, open
+`http://127.0.0.1:8099/`, import the changed app from the **Import apps** panel
+(or place its `.bin` under `/Apps/` in the virtual SD card), and capture a
+screenshot for UI verification. The cache restore marker and web-preview
+`preview-key` marker make incompatible object reuse impossible: changed headers
+or `web-preview/build` inputs clear incompatible objects instead of mixing
+stale ones.
+
+### Fallback: full simulator/web-preview build
+
+If `latest.json` is missing, the package is corrupt, S3 is unreachable, or the
+branch changes firmware inputs (`firmware-key` mismatch), do **not** use stale
+objects. Run the full build and report the fallback in the task summary:
+
+```bash
+pio run -e simulator_x4_pro
+pio run -e simulator_x4_pro -t compiledb
+source ~/emsdk/emsdk_env.sh
+python3 web-preview/build/build.py
+```
+
+The last command builds all bundled SD-card apps into `build/apps` unless
+`--apps-dir DIR` is passed. Firmware binaries are not required for app-only
+work; if you explicitly need a firmware image, build it with
+`pio run -e x4pro-gh_release` (or `pio run -e x4pro` for development).
+
+### Cache troubleshooting
+
+- **Missing credentials / network / S3 error:** `prebuilt_cache.py` prints a
+  non-sensitive notice, fallback commands and exits nonzero; run the full build
+  fallback above. Never print or echo S3 variables.
+- **`firmware-key mismatch`:** the branch changed firmware-affecting inputs
+  (`src/`, `lib/`, `sdk/`, config, etc.) relative to `latest.json`. Use the
+  full fallback until a main workflow publishes a new package.
+- **`preview-key mismatch`:** only `web-preview/build/` or other web-preview
+  build inputs changed; simulator restore still works, but rebuild the web
+  preview with the full fallback (or run `build.py --clean`).
+- **Checksum/schema/key error:** the package or pointer is corrupt or unsafe;
+  restore refuses to extract it and exits nonzero. Fall back to a full build.
+- **Stale objects:** restored simulator/web-preview paths carry markers tied to
+  the current keys. If firmware inputs change after restore, the simulator
+  pre-build guard clears its build tree and `build.py` clears incompatible
+  web-preview objects before compiling.
+
 ## Build and run an existing app
 
 Start with the Tally example from the repository root:

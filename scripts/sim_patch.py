@@ -25,7 +25,8 @@ def _patch(path, old, new, marker):
 
 def main(env):
     project = pathlib.Path(env.subst("$PROJECT_DIR"))
-    sim = pathlib.Path(env.subst("$PROJECT_LIBDEPS_DIR")) / env.subst("$PIOENV") / "simulator" / "src"
+    libdeps_sim = pathlib.Path(env.subst("$PROJECT_LIBDEPS_DIR")) / env.subst("$PIOENV") / "simulator"
+    sim = libdeps_sim / "src"
     sdk_board = project / "freeink-sdk/libs/hardware/BoardConfig/include/BoardConfig.h"
 
     # The simulator ships an older BoardConfig.  The firmware uses the current
@@ -97,6 +98,23 @@ def main(env):
                 '    case BoardConfig::DisplayController::Epdiy:\n      return "EPDIY";\n'):
         text = text.replace(old, "")
     display.write_text(text)
+
+    # Keep the generated patched GfxRenderer.cpp path-independent so restored
+    # simulator/web-preview object caches stay valid across checkout paths.
+    _patch(
+        libdeps_sim / "run_simulator.py",
+        "    source = node.srcnode().get_abspath()\n",
+        "    source = node.srcnode().get_abspath()\n"
+        '    project_dir = os.path.abspath(lib_env.subst("$PROJECT_DIR"))\n'
+        '    display_source = os.path.relpath(source, project_dir).replace("\\\\", "/")\n',
+        "display_source = os.path.relpath",
+    )
+    _patch(
+        libdeps_sim / "run_simulator.py",
+        '    patched = [\'#include "SimScreenText.h"\\n\', \'#line 1 "%s"\\n\' % source.replace("\\\\", "/")]',
+        '    patched = [\'#include "SimScreenText.h"\\n\', \'#line 1 "%s"\\n\' % display_source]',
+        "% display_source]",
+    )
 
 
 main(env)
