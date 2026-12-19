@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -318,9 +319,37 @@ def _wrap_compiler(command: object, compiler_var: str, wrapper: str) -> object:
     return wrapped if count else command
 
 
+def _script_dir() -> str | None:
+    try:
+        return os.path.dirname(os.path.abspath(__file__))
+    except NameError:
+        return None
+
+
+def compiler_launcher_path(project_root: str | None = None) -> str | None:
+    candidates = []
+    if project_root:
+        candidates.append(os.path.join(project_root, "scripts", "sccache_compiler.py"))
+    script_dir = _script_dir()
+    if script_dir:
+        candidates.append(os.path.join(script_dir, "sccache_compiler.py"))
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
+    return candidates[0] if candidates else None
+
+
+def compiler_launcher_command(project_root: str | None = None) -> str | None:
+    launcher = compiler_launcher_path(project_root)
+    return shlex.quote(launcher) if launcher else None
+
+
 def make_wrapped_commands(
-    cccom: object, cxxcom: object, wrapper: str = "sccache"
+    cccom: object, cxxcom: object, wrapper: str | None = None
 ) -> dict[str, str] | None:
+    wrapper = wrapper or compiler_launcher_command()
+    if not wrapper:
+        return None
     wrapped_c = _wrap_compiler(cccom, "$CC", wrapper)
     wrapped_cxx = _wrap_compiler(cxxcom, "$CXX", wrapper)
     if (
@@ -350,12 +379,20 @@ def configure_process_environment(
 ) -> tuple[bool, str | None, str]:
     """Configure sccache for a non-PlatformIO Python build helper.
 
-    Returns (enabled, sccache_path, one-line non-sensitive notice). The
-    supplied environment (default os.environ) is updated in place when the
+    Returns (enabled, compiler_launcher_path, one-line non-sensitive notice).
+    The supplied environment (default os.environ) is updated in place when the
     cache is enabled so child compiler processes inherit the configuration.
+    The returned launcher is the fail-open sccache compiler wrapper.
     """
     target = os.environ if environ is None else environ
-    root = project_root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = project_root
+    if not root:
+        script_dir = _script_dir()
+        root = (
+            os.path.dirname(script_dir)
+            if script_dir
+            else os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[0])))
+        )
     sccache_path = shutil.which("sccache", path=target.get("PATH"))
     enabled, updates, notice = build_environment(
         target,
@@ -364,10 +401,13 @@ def configure_process_environment(
     )
     if not enabled:
         return False, None, notice
+    launcher = compiler_launcher_path(root)
+    if not launcher:
+        return False, None, "compiler launcher unavailable; building without object cache"
     if not _prepare_cache_dir(updates):
         return False, None, "SCCACHE_DIR unavailable; building without object cache"
     target.update(updates)
-    return True, sccache_path, notice
+    return True, launcher, notice
 
 
 def _wrap_native_compile(build_env, node):
@@ -381,7 +421,15 @@ def _wrap_native_compile(build_env, node):
     """
     if build_env.get("__CROSSPOINT_OBJECT_CACHE_WRAPPED"):
         return node
-    wrapped = make_wrapped_commands(build_env.get("CCCOM"), build_env.get("CXXCOM"))
+    project_root = build_env.subst("$PROJECT_DIR") or os.getcwd()
+    wrapper = compiler_launcher_command(project_root)
+    wrapped = (
+        make_wrapped_commands(
+            build_env.get("CCCOM"), build_env.get("CXXCOM"), wrapper=wrapper
+        )
+        if wrapper
+        else None
+    )
     if wrapped is not None and (
         build_env.get("CCCOM") != wrapped["CCCOM"]
         or build_env.get("CXXCOM") != wrapped["CXXCOM"]
@@ -406,7 +454,14 @@ def configure_scons_env(env, source_environ: dict[str, str] | None = None) -> bo
         print(f"{NOTICE_PREFIX} {notice}")
         return False
 
-    wrapped = make_wrapped_commands(env.get("CCCOM"), env.get("CXXCOM"))
+    wrapper = compiler_launcher_command(project_root)
+    wrapped = (
+        make_wrapped_commands(
+            env.get("CCCOM"), env.get("CXXCOM"), wrapper=wrapper
+        )
+        if wrapper
+        else None
+    )
     if wrapped is None:
         print(
             f"{NOTICE_PREFIX} object cache disabled: PlatformIO compiler commands unavailable"
@@ -629,10 +684,12 @@ def run_self_test() -> None:
         "LINKCOM": "${TEMPFILE('$LINK -o $TARGET $LINKFLAGS $__RPATH $SOURCES $_LIBDIRFLAGS $_LIBFLAGS','$LINKCOMSTR')}",
         "ARCOM": "$AR $ARFLAGS $TARGET $SOURCES",
     }
+    launcher = compiler_launcher_command()
+    assert launcher
     wrapped = make_wrapped_commands(commands["CCCOM"], commands["CXXCOM"])
     assert wrapped is not None
-    assert "sccache $CC " in wrapped["CCCOM"]
-    assert "sccache $CXX " in wrapped["CXXCOM"]
+    assert f"{launcher} $CC " in wrapped["CCCOM"]
+    assert f"{launcher} $CXX " in wrapped["CXXCOM"]
     assert "$CCCOMSTR" in wrapped["CCCOM"]
     assert "$CXXCOMSTR" in wrapped["CXXCOM"]
     assert "$AS " in commands["ASCOM"] and "sccache" not in commands["ASCOM"]
@@ -641,6 +698,144 @@ def run_self_test() -> None:
     assert "sccache" not in commands["ARCOM"]
     assert make_wrapped_commands(wrapped["CCCOM"], wrapped["CXXCOM"]) == wrapped
     assert make_wrapped_commands("", "") is None
+
+    # The compiler launcher wrapper passes through normal cache results,
+    # falls back directly on sccache infrastructure failures, and does not
+    # retry normal compiler failures.
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = os.path.join(tmp)
+        bin_dir = os.path.join(tmp_path, "bin")
+        os.makedirs(bin_dir)
+        fake_sccache = os.path.join(bin_dir, "sccache")
+        fake_compiler = os.path.join(tmp_path, "fake-compiler")
+        sccache_log = os.path.join(tmp_path, "sccache.log")
+        sccache_args_log = os.path.join(tmp_path, "sccache-args.log")
+        compiler_log = os.path.join(tmp_path, "compiler.log")
+        compiler_args_log = os.path.join(tmp_path, "compiler-args.log")
+        with open(fake_sccache, "w", encoding="utf-8") as f:
+            f.write(
+                """#!/bin/sh
+printf 'INVOKE\n' >> "$FAKE_SCCACHE_LOG"
+printf '%s\n' "$@" >> "$FAKE_SCCACHE_ARGS_LOG"
+mode="${FAKE_SCCACHE_MODE:-ok}"
+if [ "$mode" = "ok" ]; then
+  printf 'cache-stdout\n'
+  printf 'cache-stderr\n' >&2
+  exit 0
+fi
+if [ "$mode" = "fatal" ]; then
+  printf 'sccache: encountered fatal error\n' >&2
+  printf "sccache: error: while hashing the input file 'x.c': No such file or directory\n" >&2
+  exit 2
+fi
+if [ "$mode" = "passthrough" ]; then
+  compiler="$1"
+  shift
+  exec "$compiler" "$@"
+fi
+exit 99
+"""
+            )
+        with open(fake_compiler, "w", encoding="utf-8") as f:
+            f.write(
+                """#!/bin/sh
+printf 'INVOKE\n' >> "$FAKE_COMPILER_LOG"
+printf '%s\n' "$@" >> "$FAKE_COMPILER_ARGS_LOG"
+printf 'compiler-stdout\n'
+printf 'compiler-stderr\n' >&2
+exit "${FAKE_COMPILER_EXIT:-0}"
+"""
+            )
+        os.chmod(fake_sccache, 0o755)
+        os.chmod(fake_compiler, 0o755)
+
+        def launcher_invocations(path: str) -> int:
+            if not os.path.exists(path):
+                return 0
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read().count("INVOKE")
+
+        def read_lines(path: str) -> list[str]:
+            if not os.path.exists(path):
+                return []
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read().splitlines()
+
+        def clear_logs() -> None:
+            for path in (
+                sccache_log,
+                sccache_args_log,
+                compiler_log,
+                compiler_args_log,
+            ):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+
+        def run_launcher(mode: str, compiler_exit: str = "0") -> tuple[subprocess.CompletedProcess, list[str]]:
+            clear_logs()
+            env = dict(os.environ)
+            env.update(
+                {
+                    "PATH": bin_dir + os.pathsep + env.get("PATH", ""),
+                    "FAKE_SCCACHE_MODE": mode,
+                    "FAKE_SCCACHE_LOG": sccache_log,
+                    "FAKE_SCCACHE_ARGS_LOG": sccache_args_log,
+                    "FAKE_COMPILER_LOG": compiler_log,
+                    "FAKE_COMPILER_ARGS_LOG": compiler_args_log,
+                    "FAKE_COMPILER_EXIT": compiler_exit,
+                    "AWS_USER_KEY": secret_secret,
+                }
+            )
+            compiler_args = [
+                "-c",
+                "source file.c",
+                "-o",
+                "out.o",
+                "-DNAME=a b",
+            ]
+            proc = subprocess.run(
+                [launcher_path, fake_compiler, *compiler_args],
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            return proc, compiler_args
+
+        launcher_path = compiler_launcher_path()
+        assert launcher_path
+        assert os.access(launcher_path, os.X_OK), "compiler launcher is not executable"
+
+        normal, args = run_launcher("ok")
+        assert normal.returncode == 0, normal.stderr
+        assert normal.stdout == b"cache-stdout\n"
+        assert normal.stderr == b"cache-stderr\n"
+        assert launcher_invocations(sccache_log) == 1
+        assert read_lines(sccache_args_log) == [fake_compiler, *args]
+        assert launcher_invocations(compiler_log) == 0
+
+        fatal, args = run_launcher("fatal", compiler_exit="7")
+        assert fatal.returncode == 7, fatal.stderr
+        assert fatal.stdout == b"compiler-stdout\n"
+        assert b"compiler-stderr\n" in fatal.stderr
+        assert launcher_invocations(sccache_log) == 1
+        assert launcher_invocations(compiler_log) == 1
+        assert read_lines(compiler_args_log) == args
+        fatal_stderr = fatal.stderr.decode("utf-8", "replace")
+        warnings = [line for line in fatal_stderr.splitlines() if NOTICE_PREFIX in line]
+        assert len(warnings) == 1, fatal_stderr
+        assert "retrying this compile directly" in warnings[0]
+        assert "sccache: encountered fatal error" not in fatal_stderr
+        assert secret_secret not in fatal_stderr
+
+        compiler_error, args = run_launcher("passthrough", compiler_exit="3")
+        assert compiler_error.returncode == 3, compiler_error.stderr
+        assert compiler_error.stdout == b"compiler-stdout\n"
+        assert compiler_error.stderr == b"compiler-stderr\n"
+        assert launcher_invocations(sccache_log) == 1
+        assert launcher_invocations(compiler_log) == 1
+        assert NOTICE_PREFIX.encode() not in compiler_error.stderr
 
 
 def _platformio_main() -> bool:

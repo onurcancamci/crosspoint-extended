@@ -5,9 +5,10 @@ Usage:
     python3 scripts/with_object_cache.py -- <command> [args...]
 
 The shared configuration is resolved exactly like the PlatformIO pre-build
-script. If the cache cannot be used (GitHub Actions, missing tools/S3 config,
-unreachable backend or CROSSPOINT_OBJECT_CACHE=0), the command still runs and
-one non-sensitive notice is printed.
+script. CMake configures the fail-open sccache compiler launcher wrapper when
+the cache is enabled. If the cache cannot be used (GitHub Actions, missing
+tools/S3 config, unreachable backend or CROSSPOINT_OBJECT_CACHE=0), the command
+still runs and one non-sensitive notice is printed.
 """
 
 from __future__ import annotations

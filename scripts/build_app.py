@@ -328,9 +328,9 @@ def main():
 
     gcc = find_tool("gcc")
     gxx = find_tool("g++")
-    cache_enabled, sccache_path, notice = build_cache.configure_process_environment(REPO_ROOT)
+    cache_enabled, compiler_launcher, notice = build_cache.configure_process_environment(REPO_ROOT)
     print(f"{build_cache.NOTICE_PREFIX} {notice}")
-    compiler_cache = [sccache_path] if cache_enabled and sccache_path else []
+    compiler_cache = [compiler_launcher] if cache_enabled and compiler_launcher else []
     objects = []
 
     def compile_one(src, tag, extra_flags=()):

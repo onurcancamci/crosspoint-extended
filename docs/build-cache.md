@@ -100,7 +100,10 @@ existing variables to sccache:
 
 The same settings are applied by `scripts/with_object_cache.py`, the CMake
 launcher, the simulator pre-build hook, the web-preview builder and the native
-app builder. Credentials, the bucket name and the endpoint are never printed.
+app builder. Every compile entry point invokes compilers through the fail-open
+`scripts/sccache_compiler.py` launcher instead of calling `sccache` directly.
+
+Credentials, the bucket name and the endpoint are never printed.
 
 ## Expected logs and stats
 
@@ -135,6 +138,14 @@ non-sensitive notice, when sccache is not installed, a required S3 variable is
 missing, the bucket region cannot be discovered, or the cache backend is
 unreachable. Cache errors never fail the build. GitHub Actions builds are
 explicitly left uncached (`is_github_actions` in `scripts/build_cache.py`).
+
+The compiler launcher also fails open per translation unit: if a local sccache
+invocation exits non-zero with an sccache infrastructure/fatal marker (for
+example `sccache: encountered fatal error`, a server connection failure, or an
+error hashing an input file), the launcher prints one non-sensitive warning and
+retries that single compile directly with the real compiler. Normal compiler
+errors and successful cache hits/misses are passed through unchanged. Fallback
+warnings never include credentials, bucket names or captured sccache output.
 
 ## Cache keys and correctness limits
 
