@@ -69,6 +69,7 @@ class BackgammonApp final {
   bool inBar(const Geometry& g, int x, int y) const;
   bool inOffTray(const Geometry& g, int x, int y) const;
   void pointColumn(const Geometry& g, int point, int& colX, bool& top) const;
+  int pointCheckerCenterY(const Geometry& g, bool top, int index, int count) const;
 
   void handleInput(const cpapp::InputState& input);
   void routeGame(const cpapp::InputState& input);

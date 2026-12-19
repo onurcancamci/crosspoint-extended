@@ -175,6 +175,21 @@ void BackgammonApp::pointColumn(const Geometry& g, int point, int& colX, bool& t
   }
 }
 
+int BackgammonApp::pointCheckerCenterY(const Geometry& g, const bool top, const int index, const int count) const {
+  const int radius = kCheckerRadius;
+  const int outer = top ? g.topY + 3 : g.bottomY - 3;
+  const int firstCenter = top ? outer + radius : outer - radius;
+  const int limitY = top ? g.midY - kTipGap - radius : g.midY + kTipGap + radius;
+  const int travel = std::max(0, top ? limitY - firstCenter : firstCenter - limitY);
+  int spacing = radius * 2 - 4;
+  if (count > 1) {
+    const int fit = travel / (count - 1);
+    if (spacing > fit) spacing = fit;
+    if (spacing < 5) spacing = 5;
+  }
+  return top ? firstCenter + index * spacing : firstCenter - index * spacing;
+}
+
 int BackgammonApp::pointAt(const Geometry& g, int x, int y) const {
   if (y < g.topY || y > g.bottomY) return -1;
   int col = -1;
@@ -821,20 +836,9 @@ void BackgammonApp::drawPointCheckers(const Geometry& g, const int point) {
   bool top = false;
   pointColumn(g, point, colX, top);
   const int cx = colX + g.colW / 2;
-  const int radius = kCheckerRadius;
-  const int outer = top ? g.topY + 3 : g.bottomY - 3;
-  const int firstCenter = top ? outer + radius : outer - radius;
-  const int limitY = top ? g.midY - kTipGap - radius : g.midY + kTipGap + radius;
-  const int travel = std::max(0, top ? limitY - firstCenter : firstCenter - limitY);
-  int spacing = radius * 2 - 4;
-  if (count > 1) {
-    const int fit = travel / (count - 1);
-    if (spacing > fit) spacing = fit;
-    if (spacing < 5) spacing = 5;
-  }
   for (int i = 0; i < count; ++i) {
-    const int cy = top ? firstCenter + i * spacing : firstCenter - i * spacing;
-    drawDisc(cx, cy, radius, isBlack);
+    const int cy = pointCheckerCenterY(g, top, i, count);
+    drawDisc(cx, cy, kCheckerRadius, isBlack);
   }
 }
 
@@ -904,9 +908,14 @@ void BackgammonApp::drawSelection(const Geometry& g) {
     bool top = false;
     pointColumn(g, targetPoint, colX, top);
     const int cx = colX + g.colW / 2;
-    const int cy = top ? g.midY - kTipGap - 16 : g.midY + kTipGap + 16;
-    target.fill(fui::makeRect(cx - 8, cy - 8, 16, 16), fui::Paint::solid(fui::Color::White), 8);
-    target.fill(fui::makeRect(cx - 4, cy - 4, 8, 8), fui::Paint::solid(fui::Color::Black), 4);
+    const int ownCount = backgammon::checkerCount(board, targetPoint, backgammon::Player::White);
+    const int cy = pointCheckerCenterY(g, top, ownCount, ownCount > 0 ? ownCount : 1);
+    const int dotRadius = 7;
+    const int haloRadius = dotRadius + 3;
+    target.fill(fui::makeRect(cx - haloRadius, cy - haloRadius, haloRadius * 2, haloRadius * 2),
+                fui::Paint::solid(fui::Color::White), static_cast<uint8_t>(haloRadius));
+    target.fill(fui::makeRect(cx - dotRadius, cy - dotRadius, dotRadius * 2, dotRadius * 2),
+                fui::Paint::solid(fui::Color::Black), static_cast<uint8_t>(dotRadius));
   };
   for (int i = 0; i < allowedCount; ++i) {
     const backgammon::Move& move = allowedMoves[i];
