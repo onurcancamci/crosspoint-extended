@@ -37,7 +37,10 @@ void drawText(toybox::Screen& screen, const fui::Rect& rect, const char* text, c
 
 void chrome(toybox::Screen& screen, const char* title, const fui::ActionId trailingAction = fui::NO_ACTION,
             const char* trailingLabel = nullptr) {
-  fui::HeaderProps header;
+  // HeaderProps is ~1.2 KB and headerBand copies it again. A single static
+  // scratch (rendering is single-threaded, and headerBand consumes it before
+  // returning) keeps that off the 8 KB app worker stack.
+  static fui::HeaderProps header;
   header.title = title;
   header.borderEdges = fui::EdgesNone;
   header.subtitleText = fui::TextStyle{};
@@ -51,6 +54,9 @@ void chrome(toybox::Screen& screen, const char* title, const fui::ActionId trail
     header.trailingText.font = toybox::kUiFont;
     header.trailingText.color = fui::Color::Black;
     header.trailingText.align = fui::TextAlign::Center;
+  } else {
+    header.trailingLabel = nullptr;
+    header.trailingAction = fui::NO_ACTION;
   }
   toybox::absoluteChrome(screen);
   toybox::headerBand(screen, header);
@@ -446,27 +452,26 @@ void buildResultBody(toybox::Screen& screen, const TableModel& table, const Hand
     }
   }
 
+  fui::ButtonProps button;
   if (endButtons) {
-    fui::ButtonProps newButton;
-    newButton.label = "NEW TOURNAMENT";
-    newButton.action = ActionNewTournament;
-    newButton.borderEdges = fui::EdgesNone;
-    newButton.styles = toybox::invertedStyles();
-    screen.button(newButton, fui::Rect{16, 632, 448, 64});
+    button.label = "NEW TOURNAMENT";
+    button.action = ActionNewTournament;
+    button.borderEdges = fui::EdgesNone;
+    button.styles = toybox::invertedStyles();
+    screen.button(button, fui::Rect{16, 632, 448, 64});
 
-    fui::ButtonProps menuButton;
-    menuButton.label = "MENU";
-    menuButton.action = ActionBackToMenu;
-    menuButton.borderEdges = fui::EdgesAll;
-    menuButton.styles = toybox::rowStyles();
-    screen.button(menuButton, fui::Rect{16, 704, 448, 64});
+    button = fui::ButtonProps{};
+    button.label = "MENU";
+    button.action = ActionBackToMenu;
+    button.borderEdges = fui::EdgesAll;
+    button.styles = toybox::rowStyles();
+    screen.button(button, fui::Rect{16, 704, 448, 64});
   } else {
-    fui::ButtonProps next;
-    next.label = "NEXT HAND";
-    next.action = ActionNextHand;
-    next.borderEdges = fui::EdgesNone;
-    next.styles = toybox::invertedStyles();
-    screen.button(next, fui::Rect{16, 660, 448, 64});
+    button.label = "NEXT HAND";
+    button.action = ActionNextHand;
+    button.borderEdges = fui::EdgesNone;
+    button.styles = toybox::invertedStyles();
+    screen.button(button, fui::Rect{16, 660, 448, 64});
   }
 }
 
@@ -532,19 +537,19 @@ void buildConfirmNew(toybox::Screen& screen, const ConfirmNewModel& model) {
   drawText(screen, fui::Rect{24, 306, 432, 21}, "THIS WILL CLEAR THE CURRENT SAVE.",
            tileStyle(fui::Color::Black, true));
 
-  fui::ButtonProps cancel;
-  cancel.label = "CANCEL";
-  cancel.action = ActionCancelNew;
-  cancel.borderEdges = fui::EdgesAll;
-  cancel.styles = toybox::rowStyles();
-  screen.button(cancel, fui::Rect{16, 696, 448, 64});
+  fui::ButtonProps button;
+  button.label = "CANCEL";
+  button.action = ActionCancelNew;
+  button.borderEdges = fui::EdgesAll;
+  button.styles = toybox::rowStyles();
+  screen.button(button, fui::Rect{16, 696, 448, 64});
 
-  fui::ButtonProps confirm;
-  confirm.label = "NEW TOURNAMENT";
-  confirm.action = ActionConfirmNew;
-  confirm.borderEdges = fui::EdgesNone;
-  confirm.styles = toybox::invertedStyles();
-  screen.button(confirm, fui::Rect{16, 620, 448, 64});
+  button = fui::ButtonProps{};
+  button.label = "NEW TOURNAMENT";
+  button.action = ActionConfirmNew;
+  button.borderEdges = fui::EdgesNone;
+  button.styles = toybox::invertedStyles();
+  screen.button(button, fui::Rect{16, 620, 448, 64});
 }
 
 const char* difficultyName(const poker::AiDifficulty difficulty) {
@@ -615,20 +620,20 @@ void buildHelp(toybox::Screen& screen, const HelpModel& model) {
 
   const bool hasPrev = page > 0;
   const bool isLast = page + 1 >= helpPageCount();
-  fui::ButtonProps prev;
-  prev.label = "PREV";
-  prev.action = ActionHelpPrev;
-  prev.enabled = hasPrev;
-  prev.borderEdges = fui::EdgesAll;
-  prev.styles = hasPrev ? toybox::rowStyles() : toybox::disabledButtonStyles();
-  screen.button(prev, fui::Rect{16, 690, 219, 72});
+  fui::ButtonProps button;
+  button.label = "PREV";
+  button.action = ActionHelpPrev;
+  button.enabled = hasPrev;
+  button.borderEdges = fui::EdgesAll;
+  button.styles = hasPrev ? toybox::rowStyles() : toybox::disabledButtonStyles();
+  screen.button(button, fui::Rect{16, 690, 219, 72});
 
-  fui::ButtonProps next;
-  next.label = isLast ? "DONE" : "NEXT";
-  next.action = ActionHelpNext;
-  next.borderEdges = fui::EdgesNone;
-  next.styles = toybox::invertedStyles();
-  screen.button(next, fui::Rect{245, 690, 219, 72});
+  button = fui::ButtonProps{};
+  button.label = isLast ? "DONE" : "NEXT";
+  button.action = ActionHelpNext;
+  button.borderEdges = fui::EdgesNone;
+  button.styles = toybox::invertedStyles();
+  screen.button(button, fui::Rect{245, 690, 219, 72});
 }
 
 const char* seatName(const int seat) {
@@ -726,9 +731,12 @@ fui::Rect buildRaisePanel(toybox::Screen& screen, const RaiseModel& model) {
                 model.legal.maxRaiseTo);
   drawText(screen, fui::Rect{16, 164, 448, 21}, info, tileStyle(fui::Color::Black, true));
 
+  // One ButtonProps scratch instead of one per control: the struct is ~400 B
+  // and keeping five alive on the worker stack is what overflowed the app task.
+  fui::ButtonProps button;
   static constexpr const char* kPresets[4] = {"MIN", "1/2 POT", "POT", "ALL-IN"};
   for (int i = 0; i < 4; ++i) {
-    fui::ButtonProps button;
+    button = fui::ButtonProps{};
     button.label = kPresets[i];
     button.action = ActionRaisePreset;
     button.value = static_cast<int16_t>(i);
@@ -742,43 +750,43 @@ fui::Rect buildRaisePanel(toybox::Screen& screen, const RaiseModel& model) {
 
   const bool canMinus = raiseTo > model.legal.minRaiseTo;
   const bool canPlus = raiseTo < model.legal.maxRaiseTo;
-  fui::ButtonProps minus;
-  minus.label = "-";
-  minus.action = ActionRaiseMinus;
-  minus.enabled = canMinus;
-  minus.borderEdges = fui::EdgesNone;
-  minus.styles = canMinus ? toybox::invertedStyles() : toybox::disabledButtonStyles();
-  screen.button(minus, fui::Rect{16, 400, 96, 76});
+  button = fui::ButtonProps{};
+  button.label = "-";
+  button.action = ActionRaiseMinus;
+  button.enabled = canMinus;
+  button.borderEdges = fui::EdgesNone;
+  button.styles = canMinus ? toybox::invertedStyles() : toybox::disabledButtonStyles();
+  screen.button(button, fui::Rect{16, 400, 96, 76});
 
   char amount[24];
   std::snprintf(amount, sizeof(amount), "%d", raiseTo);
   drawText(screen, fui::Rect{124, 418, 232, 42}, amount, bodyStyle(true));
 
-  fui::ButtonProps plus;
-  plus.label = "+";
-  plus.action = ActionRaisePlus;
-  plus.enabled = canPlus;
-  plus.borderEdges = fui::EdgesNone;
-  plus.styles = canPlus ? toybox::invertedStyles() : toybox::disabledButtonStyles();
-  screen.button(plus, fui::Rect{368, 400, 96, 76});
+  button = fui::ButtonProps{};
+  button.label = "+";
+  button.action = ActionRaisePlus;
+  button.enabled = canPlus;
+  button.borderEdges = fui::EdgesNone;
+  button.styles = canPlus ? toybox::invertedStyles() : toybox::disabledButtonStyles();
+  screen.button(button, fui::Rect{368, 400, 96, 76});
 
   char range[64];
   std::snprintf(range, sizeof(range), "MIN %d  MAX %d", model.legal.minRaiseTo, model.legal.maxRaiseTo);
   drawText(screen, fui::Rect{16, 496, 448, 21}, range, tileStyle(fui::Color::Black, true));
 
-  fui::ButtonProps confirm;
-  confirm.label = "CONFIRM";
-  confirm.action = ActionRaiseConfirm;
-  confirm.borderEdges = fui::EdgesNone;
-  confirm.styles = toybox::invertedStyles();
-  screen.button(confirm, fui::Rect{16, 636, 219, 72});
+  button = fui::ButtonProps{};
+  button.label = "CONFIRM";
+  button.action = ActionRaiseConfirm;
+  button.borderEdges = fui::EdgesNone;
+  button.styles = toybox::invertedStyles();
+  screen.button(button, fui::Rect{16, 636, 219, 72});
 
-  fui::ButtonProps cancel;
-  cancel.label = "CANCEL";
-  cancel.action = ActionRaiseCancel;
-  cancel.borderEdges = fui::EdgesAll;
-  cancel.styles = toybox::rowStyles();
-  screen.button(cancel, fui::Rect{245, 636, 219, 72});
+  button = fui::ButtonProps{};
+  button.label = "CANCEL";
+  button.action = ActionRaiseCancel;
+  button.borderEdges = fui::EdgesAll;
+  button.styles = toybox::rowStyles();
+  screen.button(button, fui::Rect{245, 636, 219, 72});
   return fui::Rect{0, 0, 0, 0};
 }
 
