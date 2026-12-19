@@ -710,16 +710,16 @@ void BackgammonApp::drawLeftCentered(const Rect& rect, const int x, const char* 
 }
 
 void BackgammonApp::drawDisc(const int cx, const int cy, const int radius, const bool black) {
+  const Rect outer = fui::makeRect(cx - radius, cy - radius, radius * 2, radius * 2);
+  const int innerRadius = (radius + 1) / 2;
+  const Rect inner = fui::makeRect(cx - innerRadius, cy - innerRadius, innerRadius * 2, innerRadius * 2);
   if (black) {
-    target.fill(fui::makeRect(cx - radius, cy - radius, radius * 2, radius * 2), fui::Paint::solid(fui::Color::White),
-                static_cast<uint8_t>(radius));
-    target.fill(fui::makeRect(cx - radius + 1, cy - radius + 1, radius * 2 - 2, radius * 2 - 2),
-                fui::Paint::solid(fui::Color::Black), static_cast<uint8_t>(radius - 1));
+    target.fill(outer, fui::Paint::solid(fui::Color::Black), static_cast<uint8_t>(radius));
+    target.stroke(inner, fui::Paint::solid(fui::Color::White), 1, static_cast<uint8_t>(innerRadius));
   } else {
-    target.fill(fui::makeRect(cx - radius, cy - radius, radius * 2, radius * 2), fui::Paint::solid(fui::Color::White),
-                static_cast<uint8_t>(radius));
-    target.stroke(fui::makeRect(cx - radius, cy - radius, radius * 2, radius * 2), fui::Paint::solid(fui::Color::Black),
-                  2, static_cast<uint8_t>(radius));
+    target.fill(outer, fui::Paint::solid(fui::Color::White), static_cast<uint8_t>(radius));
+    target.stroke(outer, fui::Paint::solid(fui::Color::Black), 4, static_cast<uint8_t>(radius));
+    target.stroke(inner, fui::Paint::solid(fui::Color::Black), 1, static_cast<uint8_t>(innerRadius));
   }
 }
 
