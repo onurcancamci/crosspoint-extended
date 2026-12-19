@@ -12,15 +12,17 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Use the shared sccache/S3 cache when the environment was configured by
-# scripts/build_cache.py or scripts/with_object_cache.py.
+# scripts/build_cache.py or scripts/with_object_cache.py. Compilation goes
+# through the fail-open launcher wrapper rather than sccache directly.
 if(DEFINED ENV{SCCACHE_BUCKET})
   find_program(CROSSPOINT_SCCACHE_PROGRAM sccache)
-  if(CROSSPOINT_SCCACHE_PROGRAM)
+  set(CROSSPOINT_SCCACHE_LAUNCHER "${REPO_ROOT}/scripts/sccache_compiler.py")
+  if(CROSSPOINT_SCCACHE_PROGRAM AND EXISTS "${CROSSPOINT_SCCACHE_LAUNCHER}")
     if(NOT CMAKE_C_COMPILER_LAUNCHER)
-      set(CMAKE_C_COMPILER_LAUNCHER "${CROSSPOINT_SCCACHE_PROGRAM}")
+      set(CMAKE_C_COMPILER_LAUNCHER "${CROSSPOINT_SCCACHE_LAUNCHER}")
     endif()
     if(NOT CMAKE_CXX_COMPILER_LAUNCHER)
-      set(CMAKE_CXX_COMPILER_LAUNCHER "${CROSSPOINT_SCCACHE_PROGRAM}")
+      set(CMAKE_CXX_COMPILER_LAUNCHER "${CROSSPOINT_SCCACHE_LAUNCHER}")
     endif()
   endif()
 endif()

@@ -261,11 +261,19 @@ def strip_compile_command(entry: dict, version: str, stubs_dir: pathlib.Path) ->
 
     # The PlatformIO compile database may start with the shared cache wrapper.
     compiler_index = 0
-    while compiler_index < len(tokens) and pathlib.Path(tokens[compiler_index]).name in (
-        "sccache",
-        "ccache",
-    ):
-        compiler_index += 1
+    while compiler_index < len(tokens):
+        token_name = pathlib.Path(tokens[compiler_index]).name
+        if token_name in ("sccache", "ccache", "sccache_compiler.py"):
+            compiler_index += 1
+            continue
+        if (
+            token_name.startswith("python")
+            and compiler_index + 1 < len(tokens)
+            and pathlib.Path(tokens[compiler_index + 1]).name == "sccache_compiler.py"
+        ):
+            compiler_index += 2
+            continue
+        break
     compiler = tokens[compiler_index] if compiler_index < len(tokens) else ""
 
     flags: list[str] = []
@@ -321,11 +329,11 @@ def compile_one(
     source: pathlib.Path,
     flags: list[str],
     output: pathlib.Path,
-    sccache_path: str | None = None,
+    compiler_launcher: str | None = None,
 ) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     command = [
-        *([sccache_path] if sccache_path else []),
+        *([compiler_launcher] if compiler_launcher else []),
         compiler,
         *flags,
         "-c",
@@ -368,11 +376,11 @@ def main() -> int:
     sys.path.insert(0, str(ROOT / "scripts"))
     import build_cache
 
-    cache_enabled, sccache_path, notice = build_cache.configure_process_environment(
+    cache_enabled, compiler_launcher, notice = build_cache.configure_process_environment(
         str(ROOT)
     )
     print(f"{build_cache.NOTICE_PREFIX} {notice}", flush=True)
-    compiler_cache = sccache_path if cache_enabled else None
+    compiler_cache = compiler_launcher if cache_enabled else None
 
     emcc = find_tool("emcc")
     emxx = find_tool("em++")
