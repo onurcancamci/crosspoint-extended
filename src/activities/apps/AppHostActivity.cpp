@@ -108,9 +108,14 @@ void AppHostActivity::onEnter() {
     failLoad(error.error, error.detail[0] != '\0' ? error.detail : nullptr);
     return;
   }
+  if (metadata.requiredAbi == 0 || metadata.requiredAbi > CP_HOST_ABI_VERSION) {
+    failLoad(appruntime::AppError::UnsupportedAbi, "requires a newer firmware");
+    return;
+  }
   const appruntime::SimulatorApp* simulatorApp = appruntime::findSimulatorApp(metadata.id);
   if (simulatorApp == nullptr) {
-    failLoad(appruntime::AppError::UnsupportedPlatform, "Xtensa ELF apps require an X4 Pro device.");
+    failLoad(appruntime::AppError::UnsupportedPlatform,
+             "This app is not bundled with the simulator preview; run it on an X4 Pro device.");
     return;
   }
   metadata_ = metadata;

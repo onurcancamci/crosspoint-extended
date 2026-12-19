@@ -8,6 +8,16 @@
 
 #include "CalcFormat.h"
 
+#ifdef SIMULATOR
+// The simulator links all bundled apps into one binary, so each app needs unique
+// symbol names for its metadata and entry point.
+#define cp_app_metadata sim_calculator_metadata
+#define cp_app_entry sim_calculator_entry
+// Namespace-scope const objects have internal linkage in C++; declare the
+// renamed metadata extern so SimulatorApps.cpp can reference it.
+extern "C" const cp_app_metadata_t sim_calculator_metadata;
+#endif
+
 CP_APP_METADATA("calculator", "Calculator", 1, CP_HOST_ABI_VERSION);
 
 namespace c = calc;
