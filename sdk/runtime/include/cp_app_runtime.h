@@ -1,8 +1,8 @@
 #pragma once
 
 // Internal allocation/runtime hooks implemented by sdk/runtime/cp_app_runtime.cpp.
-// They use the host's cp_malloc_psram / cp_malloc_internal / cp_free calls so
-// every allocation remains visible to the host and is released on app exit.
+// They use the host's cp_malloc_psram / cp_free calls so every allocation lives
+// in PSRAM, remains visible to the host and is released on app exit.
 
 #include <stddef.h>
 

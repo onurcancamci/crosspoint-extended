@@ -12,17 +12,16 @@ namespace calc {
 namespace {
 
 #if defined(__XTENSA__)
-// Calculator workspaces and scratch live in PSRAM when available, falling back
-// to internal RAM. Every block records the host allocation pointer immediately
-// before the aligned address so cp_free() can release it.
+// Calculator workspaces and scratch live in PSRAM. Every block records the host
+// allocation pointer immediately before the aligned address so cp_free() can
+// release it.
 void* allocateAlignedFromHost(const size_t bytes, const size_t alignment) {
   size_t align = alignment < sizeof(void*) ? sizeof(void*) : alignment;
   if (align == 0 || (align & (align - 1)) != 0) return nullptr;
   if (bytes > static_cast<size_t>(-1) - align - sizeof(void*)) return nullptr;
   const size_t total = bytes + align + sizeof(void*);
   if (total > 0xffffffffu) return nullptr;
-  void* raw = cp_malloc_psram(static_cast<uint32_t>(total));
-  if (raw == nullptr) raw = cp_malloc_internal(static_cast<uint32_t>(total));
+  void* const raw = cp_malloc_psram(static_cast<uint32_t>(total));
   if (raw == nullptr) return nullptr;
   const uintptr_t base = reinterpret_cast<uintptr_t>(raw) + sizeof(void*);
   const uintptr_t aligned = (base + align - 1) & ~(static_cast<uintptr_t>(align) - 1);
