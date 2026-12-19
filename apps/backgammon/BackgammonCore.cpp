@@ -295,7 +295,7 @@ int generateMergedMoves(const Board& board, Player player, const uint8_t* dice, 
 }
 
 TurnOutcome generateTurn(const Board& board, Player player, const uint8_t* dice, int diceCount, TurnWorkspace& work,
-                         Move* firstMoves, int maxFirstMoves, Board* results, int maxResults) {
+                         Move* firstMoves, int maxFirstMoves, Board* results, int maxResults, MovePlan* resultPlans) {
   TurnOutcome outcome{};
   if (dice == nullptr || diceCount <= 0 || diceCount > 4) return outcome;
 
@@ -306,10 +306,14 @@ TurnOutcome generateTurn(const Board& board, Player player, const uint8_t* dice,
   TurnState* cur = work.statesA;
   TurnState* next = work.statesB;
   int curCount = 1;
-  cur[0] = {};
   cur[0].board = board;
   cur[0].diceCount = static_cast<uint8_t>(diceCount);
-  for (int i = 0; i < diceCount; ++i) cur[0].dice[i] = sorted[i];
+  for (int i = 0; i < 4; ++i) cur[0].dice[i] = i < diceCount ? sorted[i] : 0;
+  cur[0].firstMove.from = kBarSource;
+  cur[0].firstMove.to = kOffTarget;
+  cur[0].firstMove.die = 0;
+  cur[0].moveCount = 0;
+  cur[0].key = 0;
 
   const bool needFirst = firstMoves != nullptr && maxFirstMoves > 0;
   const int32_t tableCapacity = static_cast<int32_t>(kMaxTurnStates * 2);
@@ -361,6 +365,9 @@ TurnOutcome generateTurn(const Board& board, Player player, const uint8_t* dice,
           added.diceCount = static_cast<uint8_t>(remainingCount);
           for (int j = 0; j < 4; ++j) added.dice[j] = j < remainingCount ? remaining[j] : 0;
           added.firstMove = firstMove;
+          added.moveCount = state.moveCount;
+          for (int j = 0; j < state.moveCount && j < kMaxPlanMoves; ++j) added.moves[j] = state.moves[j];
+          if (added.moveCount < kMaxPlanMoves) added.moves[added.moveCount++] = moves[m];
           added.key = key;
           work.table[slot] = nextCount;
           ++nextCount;
@@ -426,6 +433,15 @@ TurnOutcome generateTurn(const Board& board, Player player, const uint8_t* dice,
       }
       if (duplicate) continue;
       results[outcome.resultCount] = state.board;
+      if (resultPlans != nullptr) {
+        MovePlan& plan = resultPlans[outcome.resultCount];
+        plan.from = state.moveCount > 0 ? state.moves[0].from : kNoSelection;
+        plan.to = state.moveCount > 0 ? state.moves[state.moveCount - 1].to : kNoSelection;
+        plan.count = state.moveCount;
+        for (int j = 0; j < state.moveCount && j < kMaxPlanMoves; ++j) {
+          plan.moves[j] = state.moves[j];
+        }
+      }
       work.table[slot] = static_cast<int32_t>(outcome.resultCount);
       ++outcome.resultCount;
     }

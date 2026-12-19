@@ -15,12 +15,13 @@ namespace fui = freeink::ui;
 // Backgammon board screen.
 //
 // Landscape native (800x480) with no header: the board fills the page above a
-// single bottom line carrying Back, the match score, off counts, status and
-// Settings. Only the active player's dice are shown in the middle gap on their
-// own half of the board (toggleable in Settings, default on). Touch selects a
-// source point (or the bar), shows destination dots for legal single and merged
-// multi-die moves, then applies the tap. State is saved after every roll, move
-// and turn change under /.crosspoint/apps/backgammon/.
+// single bottom line carrying a back arrow, the match score, status and a
+// settings gear. Only the active player's dice are shown in the middle gap on
+// their own half of the board. Touch selects a source point (or the bar), shows
+// destination dots for legal single and merged multi-die moves, then applies
+// the tap; bearing off uses a dot on the middle bar. Rolls are automatic and
+// the AI's moves are animated one die at a time. State is saved after every
+// roll, move and turn change under /.crosspoint/apps/backgammon/.
 class BackgammonApp final {
  public:
   explicit BackgammonApp(freeink::ui::DisplayTarget& target);
@@ -41,7 +42,6 @@ class BackgammonApp final {
     int barBottom = 0;
     Rect back{};
     Rect score{};
-    Rect off{};
     Rect status{};
     Rect settings{};
     int boardX = 0;
@@ -67,7 +67,6 @@ class BackgammonApp final {
   bool mapTouch(int rawX, int rawY, int& x, int& y) const;
   int pointAt(const Geometry& g, int x, int y) const;
   bool inBar(const Geometry& g, int x, int y) const;
-  bool inOffTray(const Geometry& g, int x, int y) const;
   void pointColumn(const Geometry& g, int point, int& colX, bool& top) const;
   int pointCheckerCenterY(const Geometry& g, bool top, int index, int count) const;
 
@@ -89,6 +88,7 @@ class BackgammonApp final {
   void finishTurn();
   void finishGame(backgammon::Player winner);
   void playAiTurn();
+  void stepAiAnimation();
   void startNewGame(bool keepScore);
   void resetScore();
 
@@ -110,8 +110,7 @@ class BackgammonApp final {
   void drawDiceAndStatus(const Geometry& g);
   void drawDie(const Rect& rect, int value);
   void drawDisc(int cx, int cy, int radius, bool black);
-  void drawButton(const Rect& rect, const char* label);
-  void drawPill(const Rect& rect, const char* label, uint8_t stroke);
+  void drawBackArrow(const Rect& box) const;
   void drawSettings();
 
   int textWidth(const char* text, fui::FontId font) const;
@@ -138,11 +137,13 @@ class BackgammonApp final {
   backgammon::MovePlan mergedPlans[32];
   int mergedPlanCount = 0;
   int selectedSource = backgammon::kNoSelection;
-  bool showDice = true;
-
   bool gameOver = false;
   int winner = -1;  // 0 White, 1 Black
   bool aiThinking = false;
+  bool aiAnimating = false;
+  backgammon::MovePlan aiPlan{};
+  int aiStepIndex = 0;
+  uint32_t aiNextStepMs = 0;
   bool passPending = false;
   uint32_t passDeadlineMs = 0;
   uint32_t rng = 1;

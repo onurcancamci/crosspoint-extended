@@ -164,13 +164,14 @@ TEST(BackgammonCore, DoublesPlayAllFourDice) {
 TEST(BackgammonCore, TurnResultsAreValidAndUnique) {
   auto workspace = std::unique_ptr<bg::TurnWorkspace>(new bg::TurnWorkspace);
   auto results = std::unique_ptr<bg::Board[]>(new bg::Board[bg::kMaxTurnResults]);
+  auto plans = std::unique_ptr<bg::MovePlan[]>(new bg::MovePlan[bg::kMaxTurnResults]);
   bg::Board board;
   bg::setStartPosition(board);
   uint8_t dice[4] = {};
   int diceCount = 0;
   bg::makeDice(6, 5, dice, diceCount);
   const bg::TurnOutcome outcome = bg::generateTurn(board, bg::Player::White, dice, diceCount, *workspace, nullptr, 0,
-                                                   results.get(), bg::kMaxTurnResults);
+                                                   results.get(), bg::kMaxTurnResults, plans.get());
   EXPECT_FALSE(outcome.overflowed);
   EXPECT_EQ(outcome.maxUsed, 2);
   EXPECT_GT(outcome.resultCount, 0);
@@ -178,6 +179,12 @@ TEST(BackgammonCore, TurnResultsAreValidAndUnique) {
     const BoardCounts counts = totalCheckers(results[i]);
     EXPECT_EQ(counts.white, 15);
     EXPECT_EQ(counts.black, 15);
+    ASSERT_EQ(plans[i].count, outcome.maxUsed);
+    bg::Board replayed = board;
+    for (int m = 0; m < plans[i].count; ++m) {
+      bg::applyMove(replayed, bg::Player::White, plans[i].moves[m]);
+    }
+    EXPECT_TRUE(bg::boardEquals(replayed, results[i])) << "plan does not reach result " << i;
     for (int j = i + 1; j < outcome.resultCount; ++j) {
       EXPECT_FALSE(bg::boardEquals(results[i], results[j])) << "duplicate result " << i << " vs " << j;
     }
@@ -270,6 +277,12 @@ TEST(BackgammonAI, NormalTakesWinningBearOff) {
       bg::chooseMove(board, bg::Player::White, dice, diceCount, bg::Difficulty::Normal, rng, *workspace, {}, choice));
   EXPECT_TRUE(choice.hasMove);
   EXPECT_TRUE(bg::hasWon(choice.board, bg::Player::White));
+  ASSERT_EQ(choice.plan.count, 2);
+  bg::Board replayed = board;
+  for (int m = 0; m < choice.plan.count; ++m) {
+    bg::applyMove(replayed, bg::Player::White, choice.plan.moves[m]);
+  }
+  EXPECT_TRUE(bg::boardEquals(replayed, choice.board));
 }
 
 TEST(BackgammonAI, AllDifficultiesReturnLegalMoves) {
@@ -298,6 +311,13 @@ TEST(BackgammonAI, AllDifficultiesReturnLegalMoves) {
     EXPECT_TRUE(containsBoard(resultSet.get(), legal.resultCount, choice.board));
     EXPECT_EQ(totalCheckers(choice.board).white, 15);
     EXPECT_EQ(totalCheckers(choice.board).black, 15);
+    ASSERT_GT(choice.plan.count, 0);
+    EXPECT_EQ(choice.plan.count, choice.usedDice);
+    bg::Board replayed = board;
+    for (int m = 0; m < choice.plan.count; ++m) {
+      bg::applyMove(replayed, bg::Player::White, choice.plan.moves[m]);
+    }
+    EXPECT_TRUE(bg::boardEquals(replayed, choice.board)) << "difficulty " << static_cast<int>(difficulty);
   }
 }
 

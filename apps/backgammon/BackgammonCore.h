@@ -56,6 +56,8 @@ struct TurnState {
   uint8_t dice[4] = {};
   uint8_t diceCount = 0;
   Move firstMove{};
+  Move moves[kMaxPlanMoves] = {};
+  uint8_t moveCount = 0;
   uint32_t key = 0;
 };
 
@@ -98,11 +100,13 @@ int generateMergedMoves(const Board& board, Player player, const uint8_t* dice, 
 
 // Enumerates the legal turn. Returns maxUsed = how many dice the player is
 // obliged to play (0 means pass). `firstMoves` receives the legal first moves
-// from that obligation; `results` receives unique resulting boards. Pass null
-// for whichever list is not needed. `results` is only complete when
+// from that obligation; `results` receives unique resulting boards, and when
+// `resultPlans` is supplied it receives one legal move sequence per result.
+// Pass null for whichever list is not needed. `results` is only complete when
 // kMaxTurnResults is not exceeded; that cap is far above real positions.
 TurnOutcome generateTurn(const Board& board, Player player, const uint8_t* dice, int diceCount, TurnWorkspace& work,
-                         Move* firstMoves, int maxFirstMoves, Board* results, int maxResults);
+                         Move* firstMoves, int maxFirstMoves, Board* results, int maxResults,
+                         MovePlan* resultPlans = nullptr);
 
 // True when the player has no legal move with the given dice.
 bool hasAnyMove(const Board& board, Player player, const uint8_t* dice, int diceCount, TurnWorkspace& work);

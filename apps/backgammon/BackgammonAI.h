@@ -30,6 +30,7 @@ struct AiWorkspace {
   TurnWorkspace turn;
   Board results[kMaxTurnResults];
   Board replyResults[kMaxTurnResults];
+  MovePlan resultPlans[kMaxTurnResults];
 };
 
 struct AiObserver {
@@ -42,6 +43,7 @@ struct AiObserver {
 struct AiChoice {
   bool hasMove = false;
   Board board{};
+  MovePlan plan{};
   int score = 0;
   uint8_t usedDice = 0;
 };

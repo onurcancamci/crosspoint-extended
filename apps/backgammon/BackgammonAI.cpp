@@ -135,9 +135,15 @@ int evaluateBoard(const Board& board, Player me) { return staticEval(board, me);
 
 bool chooseMove(const Board& board, Player me, const uint8_t* dice, int diceCount, Difficulty difficulty, uint32_t& rng,
                 AiWorkspace& workspace, const AiObserver& observer, AiChoice& out) {
-  out = {};
-  const TurnOutcome outcome =
-      generateTurn(board, me, dice, diceCount, workspace.turn, nullptr, 0, workspace.results, kMaxTurnResults);
+  out.hasMove = false;
+  out.board = Board{};
+  out.plan.from = kNoSelection;
+  out.plan.to = kNoSelection;
+  out.plan.count = 0;
+  out.score = 0;
+  out.usedDice = 0;
+  const TurnOutcome outcome = generateTurn(board, me, dice, diceCount, workspace.turn, nullptr, 0, workspace.results,
+                                           kMaxTurnResults, workspace.resultPlans);
   if (outcome.maxUsed == 0 || outcome.resultCount <= 0) return false;
 
   out.hasMove = true;
@@ -151,6 +157,7 @@ bool chooseMove(const Board& board, Player me, const uint8_t* dice, int diceCoun
     rng ^= rng << 5;
     const int pick = static_cast<int>(rng % static_cast<uint32_t>(count));
     out.board = workspace.results[pick];
+    out.plan = workspace.resultPlans[pick];
     out.score = evaluateBoard(out.board, me);
     return true;
   }
@@ -165,6 +172,7 @@ bool chooseMove(const Board& board, Player me, const uint8_t* dice, int diceCoun
     }
   }
   out.board = workspace.results[bestIndex];
+  out.plan = workspace.resultPlans[bestIndex];
   out.score = bestScore;
 
   if (difficulty != Difficulty::Hard) return true;
@@ -194,6 +202,7 @@ bool chooseMove(const Board& board, Player me, const uint8_t* dice, int diceCoun
   const Player opponent = otherPlayer(me);
   int bestHardScore = -2000000000;
   bool haveHardResult = false;
+  int hardBestIndex = bestIndex;
   for (int candidate = 0; candidate < candidateCount; ++candidate) {
     if (stopped(observer)) break;
     const Board candidateBoard = workspace.results[candidateIndices[candidate]];
@@ -228,13 +237,13 @@ bool chooseMove(const Board& board, Player me, const uint8_t* dice, int diceCoun
     if (!haveHardResult || expected > bestHardScore) {
       haveHardResult = true;
       bestHardScore = expected;
-      out.board = candidateBoard;
-      out.score = expected;
+      hardBestIndex = candidateIndices[candidate];
     }
   }
-  if (!haveHardResult) {
-    out.board = workspace.results[bestIndex];
-    out.score = bestScore;
+  if (haveHardResult) {
+    out.board = workspace.results[hardBestIndex];
+    out.plan = workspace.resultPlans[hardBestIndex];
+    out.score = bestHardScore;
   }
   return true;
 }
