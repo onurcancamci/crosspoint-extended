@@ -5,6 +5,7 @@
 #include <Logging.h>
 
 #include <algorithm>
+#include <utility>
 
 #include "AppHostActivity.h"
 #include "MappedInputManager.h"
@@ -23,9 +24,40 @@ AppsActivity::AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInpu
 }
 
 void AppsActivity::onEnter() {
-  scanSdApps(sdApps_);
-  rebuildRows();
+  loadApps();
   UiListActivity::onEnter();
+}
+
+void AppsActivity::onExit() {
+  clearApps();
+  UiListActivity::onExit();
+}
+
+void AppsActivity::onPause() {
+  // Free the listing while another activity (e.g. an app) is in front of us.
+  // The render task may still be painting this screen until we take the lock.
+  RenderLock lock;
+  clearApps();
+  UiListActivity::onPause();
+}
+
+void AppsActivity::onResume() {
+  UiListActivity::onResume();
+  loadApps();
+  requestUpdate();
+}
+
+void AppsActivity::loadApps() {
+  rowItems_.clear();
+  loadSdApps(sdApps_);
+  rebuildRows();
+}
+
+void AppsActivity::clearApps() {
+  rowItems_.clear();
+  sdApps_.clear();
+  std::vector<freeink::ui::ListItem>().swap(rowItems_);
+  std::vector<SdAppEntry>().swap(sdApps_);
 }
 
 void AppsActivity::rebuildRows() {

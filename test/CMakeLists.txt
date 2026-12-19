@@ -134,6 +134,7 @@ add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
 add_subdirectory(ota_version)
+add_subdirectory(sd_app_cache)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME FirmwareManagerTitles COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_firmware_manager.py)

@@ -899,6 +899,59 @@ Then, for GSUB and then GPOS: `stageCount` and `lookupCount` (`u16` each),
 run after it, `u8` reserved) and `lookupCount` lookups (`u16` lookup index,
 `u8` lookup flags, `u8` reserved, `u32` mask).
 
+## SD app cache (`/.crosspoint/apps.cache`)
+
+`AppsActivity` persists the resolved list of eligible `/Apps/*.bin` apps so
+reopening Home → APPS does not reopen and parse every app ELF for metadata. The
+file is safe to delete; a missing, truncated, corrupt or old-version cache is
+treated as a plain miss and rebuilt on the next Apps open. It is written only on
+a miss (or when the live listing changes), via the temp file
+`/.crosspoint/apps.cache.tmp` and `Storage.replaceFile()`. No cache entries are
+retained in RAM outside the Apps menu.
+
+All fields are little-endian. Bounds are enforced on both encode and decode:
+maximum 256 records, maximum cache file size 70,156 bytes, max path/filename
+133/127 bytes, and max resolved display name 127 bytes (metadata names are
+limited to 47 bytes, filename-stem fallbacks fit the filename bound).
+
+### Header (12 bytes)
+
+| Field | Type | Meaning |
+|---|---|---|
+| magic | `char[4]` | `CPAC` (0x43 0x50 0x41 0x43) |
+| version | `u16` | 1 |
+| reserved | `u16` | 0 |
+| entryCount | `u32` | number of records that follow (0–256) |
+
+### Records (repeated `entryCount` times, display-name order)
+
+| Field | Type | Meaning |
+|---|---|---|
+| pathLen | `u8` | byte length of path, 1–133 |
+| path | `char[pathLen]` | `/Apps/<filename>`, where filename is 1–127 bytes, not a dotfile, and ends in `.bin` case-insensitively |
+| fileSize | `u64` | size of the app file in bytes, from the directory entry |
+| modificationTime | `u32` | packed FAT modification date/time from `HalFile::modificationTime()` |
+| displayNameLen | `u8` | byte length of resolved display name, 1–127 |
+| displayName | `char[displayNameLen]` | metadata display name when valid metadata exists, otherwise the filename stem |
+
+Records contain no `AppMetadata`; `AppHostActivity` parses metadata itself when
+launching an app. Paths and display names must not contain NUL bytes. The record
+layout is exact: truncated files, trailing bytes, bad magic/version/reserved
+values, and malformed or oversized records reject the whole cache as a miss.
+
+### Invalidation
+
+On each Apps menu open the scanner lazily lists `/Apps` top-level directory
+entries (skipping directories, dotfiles and non-`.bin` names) and reads each
+candidate's name, size and modification time without opening the `.bin`. The
+cache is a hit only when its records match the filtered listing as an unordered
+multiset on path + fileSize + modificationTime and the counts are equal. Ignored
+files and directory enumeration order do not invalidate it. Adding, removing,
+renaming or replacing an eligible app changes path/size/mtime and triggers a
+full metadata rescan and cache rewrite. A missing `/Apps` is a valid empty
+listing; an open/read I/O error returns no entries for that open without
+overwriting an existing cache.
+
 ## Clipping store (`/.crosspoint/clippings/epub_<path-hash>.bin`)
 
 Version 4 retains the version 3 header and page-local range fields. After each

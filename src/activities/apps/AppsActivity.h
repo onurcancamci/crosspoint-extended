@@ -11,6 +11,9 @@ class AppsActivity final : public UiListActivity {
   AppsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
 
   void onEnter() override;
+  void onExit() override;
+  void onPause() override;
+  void onResume() override;
 
  private:
   std::vector<SdAppEntry> sdApps_;
@@ -22,5 +25,7 @@ class AppsActivity final : public UiListActivity {
   void activateIndex(int index) override;
   void onBackButton() override;
 
+  void loadApps();
+  void clearApps();
   void rebuildRows();
 };
