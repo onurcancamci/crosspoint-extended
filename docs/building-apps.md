@@ -220,7 +220,9 @@ the reader.
 - The Linux simulator and browser preview cannot execute arbitrary Xtensa
   `.bin` files. They compile the bundled `apps/tally` source for the host/wasm
   target and run it when `/Apps/tally.bin` (app id `tally`) is opened; other SD
-  apps show an unsupported-platform error screen.
+  apps show an unsupported-platform error screen. The web preview's **Import
+  apps** panel lists the built app binaries packaged with the preview and copies
+  the selected `.bin` into `/Apps/` on its virtual SD card.
 
 ### Sharing apps
 

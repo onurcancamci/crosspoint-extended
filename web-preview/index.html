@@ -150,6 +150,13 @@
       }
       .sd-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
       .sd-status { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+      .sd-head-actions {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 6px;
+        flex-shrink: 0;
+      }
       .sd-head button {
         flex-shrink: 0;
         padding: 6px 9px;
@@ -159,6 +166,12 @@
         background: #f4faf7;
       }
       .sd-head button:hover { background: #e8f4ee; }
+      .sd-head button.primary {
+        color: var(--accent-ink);
+        border-color: var(--accent);
+        background: var(--accent);
+      }
+      .sd-head button.primary:hover { background: #1d4a36; }
       .sd-toolbar {
         display: flex;
         flex-direction: column;
@@ -306,6 +319,64 @@
       }
       .dialog-body input:focus { outline: 2px solid #b9d1c4; outline-offset: 1px; }
       .dialog-error { margin: 0; color: #8a1f1f; font-size: 12px; }
+      #apps-dialog { width: min(94vw, 440px); }
+      .apps-message { min-height: 17px; color: var(--muted); font-size: 12px; }
+      .apps-message.error { color: #8a1f1f; }
+      .apps-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 320px;
+        overflow: auto;
+        background: #fcfbf8;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .app-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-bottom: 1px solid #ece9e1;
+      }
+      .app-row:last-child { border-bottom: none; }
+      .app-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      .app-name { font-size: 13px; font-weight: 600; }
+      .app-file {
+        color: var(--muted);
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .app-side {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .app-status { min-height: 14px; color: var(--muted); font-size: 10px; }
+      .app-row button {
+        appearance: none;
+        border: 1px solid var(--line);
+        background: #fff;
+        color: var(--ink);
+        border-radius: 7px;
+        padding: 5px 9px;
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .app-row button:hover { background: #f4f2ec; }
+      .app-row button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-ink);
+      }
+      .app-row button.primary:hover { background: #1d4a36; }
+      .app-row button:disabled { opacity: 0.55; cursor: default; }
       .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
       .dialog-actions button { padding: 7px 12px; font-size: 13px; }
       .dialog-actions button.primary {
@@ -373,9 +444,14 @@
             <h2 id="sd-title">Virtual SD card</h2>
             <p class="sd-status" id="sd-status">Checking browser storage…</p>
           </div>
-          <button type="button" id="sd-persist" hidden title="Ask the browser to keep preview files on this device">
-            Keep files
-          </button>
+          <div class="sd-head-actions">
+            <button type="button" id="sd-import-apps" class="primary" title="Import bundled SD-card apps into /Apps">
+              Import apps
+            </button>
+            <button type="button" id="sd-persist" hidden title="Ask the browser to keep preview files on this device">
+              Keep files
+            </button>
+          </div>
         </div>
 
         <div class="sd-toolbar">
@@ -415,8 +491,23 @@
       </form>
     </dialog>
 
+    <dialog id="apps-dialog" aria-labelledby="apps-dialog-title">
+      <div class="dialog-body">
+        <h3 id="apps-dialog-title">Import apps</h3>
+        <p class="dialog-message">
+          Copy a bundled app build into <code>/Apps</code> on the virtual SD card.
+        </p>
+        <div class="apps-message" id="apps-message" role="status" aria-live="polite"></div>
+        <ul class="apps-list" id="apps-list" aria-label="Bundled apps"></ul>
+        <div class="dialog-actions">
+          <button type="button" id="apps-dialog-close">Close</button>
+        </div>
+      </div>
+    </dialog>
+
     <script src="emulator.js"></script>
     <script src="sdcard.js"></script>
+    <script src="apps.js"></script>
     <script>
       (async function () {
         const status = document.getElementById("status");
@@ -437,7 +528,8 @@
             device.bindButton(button, scancode);
           });
           document.getElementById("back-swipe").addEventListener("click", device.swipeBack);
-          window.SdCardUI.mount(device);
+          const sdCard = window.SdCardUI.mount(device);
+          window.AppImportUI.mount(device, sdCard);
         } catch (error) {
           status.hidden = false;
           status.textContent = "Could not start the preview: " + (error && error.message ? error.message : error);

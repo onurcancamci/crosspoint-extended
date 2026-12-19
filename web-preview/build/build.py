@@ -24,6 +24,7 @@ import json
 import os
 import pathlib
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -34,7 +35,10 @@ WEB_PREVIEW = ROOT / "web-preview"
 BUILD_DIR = WEB_PREVIEW / "build"
 EMULATOR_DIR = WEB_PREVIEW / "emulator"
 CACHE_DIR = BUILD_DIR / ".build"
+APP_BUILD_DIR = ROOT / "build" / "apps"
 COMPILE_DB = ROOT / "compile_commands.json"
+APP_META_MAGIC = 0x50415043  # "CPAP"
+APP_META_SIZE = 92
 
 EXCLUDED_SOURCES = {
     ".pio/libdeps/simulator_x4_pro/simulator/src/simulator_main.cpp",
@@ -84,6 +88,114 @@ GENERIC_BRANCHES = {"", "HEAD", "main", "master"}
 
 def commit_subject() -> str:
     return git_value("log", "-1", "--format=%s").strip()
+
+
+def read_app_metadata(path: pathlib.Path) -> dict:
+    """Read the .crosspoint_app metadata from a built Xtensa app ELF."""
+    data = path.read_bytes()
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+        raise ValueError(f"{path}: not an ELF32 little-endian file")
+    e_type, e_machine = struct.unpack_from("<HH", data, 16)
+    if e_type != 1 or e_machine != 94:
+        raise ValueError(f"{path}: not an Xtensa ET_REL app")
+    e_shoff, _flags, _ehsize, _phentsize, _phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(
+        "<IIHHHHHH", data, 32
+    )
+    if e_shentsize != 40 or e_shnum == 0 or e_shstrndx >= e_shnum:
+        raise ValueError(f"{path}: invalid ELF section table")
+    if e_shoff + e_shnum * 40 > len(data):
+        raise ValueError(f"{path}: truncated ELF section table")
+    sections = [struct.unpack_from("<IIIIIIIIII", data, e_shoff + i * 40) for i in range(e_shnum)]
+    shstr = sections[e_shstrndx]
+    if shstr[4] + shstr[5] > len(data):
+        raise ValueError(f"{path}: truncated ELF section names")
+    names_raw = data[shstr[4] : shstr[4] + shstr[5]]
+    names = []
+    for sh in sections:
+        name_off = sh[0]
+        end = names_raw.find(b"\0", name_off)
+        if end < 0:
+            raise ValueError(f"{path}: invalid ELF section name")
+        names.append(names_raw[name_off:end].decode("ascii", "replace"))
+    if ".crosspoint_app" not in names:
+        raise ValueError(f"{path}: missing .crosspoint_app metadata section")
+    section = sections[names.index(".crosspoint_app")]
+    sh_type, sh_offset, sh_size = section[1], section[4], section[5]
+    if sh_type != 1 or sh_size < APP_META_SIZE or sh_offset + sh_size > len(data):
+        raise ValueError(f"{path}: invalid .crosspoint_app metadata section")
+    magic, struct_size, app_version, required_abi, id_bytes, name_bytes = struct.unpack_from(
+        "<IHHI32s48s", data, sh_offset
+    )
+    if magic != APP_META_MAGIC or struct_size != APP_META_SIZE:
+        raise ValueError(f"{path}: unsupported app metadata")
+    if id_bytes[-1] != 0 or name_bytes[-1] != 0:
+        raise ValueError(f"{path}: unterminated app metadata string")
+    app_id = id_bytes.split(b"\0", 1)[0].decode("ascii", "strict")
+    app_name = name_bytes.split(b"\0", 1)[0].decode("utf-8", "strict")
+    if not app_id or not app_name:
+        raise ValueError(f"{path}: empty app id or name")
+    return {
+        "id": app_id,
+        "name": app_name,
+        "version": app_version,
+        "required_abi": required_abi,
+    }
+
+
+def stage_apps(apps_dir: pathlib.Path, out_dir: pathlib.Path) -> list[dict]:
+    """Copy built app binaries into the emulator tree and write apps.json."""
+    if not apps_dir.is_dir():
+        raise SystemExit(f"SD-card app directory not found: {apps_dir}")
+    app_paths = sorted(path for path in apps_dir.glob("*.bin") if path.is_file())
+    if not app_paths:
+        raise SystemExit(f"no SD-card app binaries found in {apps_dir}")
+
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True)
+
+    entries: list[dict] = []
+    seen_ids: set[str] = set()
+    for app_path in app_paths:
+        try:
+            metadata = read_app_metadata(app_path)
+        except (OSError, ValueError, struct.error) as exc:
+            raise SystemExit(f"invalid SD-card app {app_path}: {exc}") from exc
+        if "/" in metadata["id"] or "\\" in metadata["id"] or metadata["id"] in (".", ".."):
+            raise SystemExit(f"invalid app id {metadata['id']!r} in {app_path}")
+        if metadata["id"] in seen_ids:
+            raise SystemExit(f"duplicate app id {metadata['id']!r} in {apps_dir}")
+        seen_ids.add(metadata["id"])
+        shutil.copy2(app_path, out_dir / app_path.name)
+        entries.append(
+            {
+                **metadata,
+                "file": app_path.name,
+                "size": app_path.stat().st_size,
+            }
+        )
+
+    entries.sort(key=lambda entry: (entry["name"].casefold(), entry["id"]))
+    manifest = {"schema": 1, "apps": entries}
+    (out_dir / "apps.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    return entries
+
+
+def build_bundled_apps(output_dir: pathlib.Path) -> None:
+    script = ROOT / "scripts" / "build_apps.py"
+    print(f"Building SD-card apps into {output_dir.relative_to(ROOT)} ...")
+    result = subprocess.run(
+        [sys.executable, str(script), "--output-dir", str(output_dir)],
+        cwd=str(ROOT),
+        text=True,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        raise SystemExit(
+            "building SD-card apps failed. Install the Xtensa toolchain with "
+            "`pio pkg install -e x4pro` or pass --apps-dir with prebuilt binaries.\n"
+            f"{result.stdout}\n{result.stderr}"
+        )
 
 
 def preview_title(
@@ -235,6 +347,11 @@ def main() -> int:
     parser.add_argument("--clean", action="store_true", help="discard cached objects")
     parser.add_argument("--build-id", default=os.environ.get("WEB_PREVIEW_BUILD_ID", ""))
     parser.add_argument(
+        "--apps-dir",
+        default=None,
+        help="prebuilt SD-card app directory (default: build apps from apps/ into build/apps)",
+    )
+    parser.add_argument(
         "--title",
         default=None,
         help="display title (default: git branch, or commit subject on main/detached; "
@@ -355,6 +472,12 @@ def main() -> int:
     if failures:
         raise SystemExit("\n\n".join(failures[:5]))
 
+    apps_dir = pathlib.Path(args.apps_dir).resolve() if args.apps_dir else APP_BUILD_DIR
+    if args.apps_dir is None:
+        build_bundled_apps(APP_BUILD_DIR)
+    apps = stage_apps(apps_dir, EMULATOR_DIR / "apps")
+    print(f"Staged {len(apps)} SD-card app(s): " + ", ".join(f"{app['id']} ({app['file']})" for app in apps))
+
     EMULATOR_DIR.mkdir(parents=True, exist_ok=True)
     out_js = EMULATOR_DIR / "firmware.js"
     for stale in ("firmware.js", "firmware.wasm", "firmware.data"):
@@ -405,6 +528,7 @@ def main() -> int:
         "version": firmware_version,
         "target": "simulator_x4_pro",
         "emscripten": version_info,
+        "apps": apps,
     }
     provenance_path = EMULATOR_DIR / "provenance.json"
     provenance_path.write_text(json.dumps(provenance, indent=2) + "\n")

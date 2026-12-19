@@ -141,7 +141,7 @@ def commit_subject_for(sha: str) -> str:
 
 def copy_build(source_root: pathlib.Path, dest_root: pathlib.Path) -> None:
     dest_root.mkdir(parents=True, exist_ok=True)
-    for name in ("index.html", "emulator.js", "sdcard.js"):
+    for name in ("index.html", "emulator.js", "sdcard.js", "apps.js"):
         shutil.copy2(source_root / name, dest_root / name)
     emulator_dir = dest_root / "emulator"
     emulator_dir.mkdir(parents=True, exist_ok=True)
@@ -153,6 +153,13 @@ def copy_build(source_root: pathlib.Path, dest_root: pathlib.Path) -> None:
                 "python3 web-preview/build/build.py"
             )
         shutil.copy2(source, emulator_dir / name)
+    apps_source = EMULATOR / "apps"
+    if not (apps_source / "apps.json").is_file():
+        raise SystemExit(
+            f"Missing {(apps_source / 'apps.json').relative_to(ROOT)}. Build it first with "
+            "python3 web-preview/build/build.py"
+        )
+    shutil.copytree(apps_source, emulator_dir / "apps")
     shutil.copy2(EMULATOR / "provenance.json", dest_root / "provenance.json")
 
 

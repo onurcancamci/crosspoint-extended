@@ -1,8 +1,10 @@
 """Firmware manager and preview title regression checks."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -146,6 +148,67 @@ class PreviewTitleTest(unittest.TestCase):
             publish.meaningful_title("Vendor Toybox framework", build_id="b", version="web-b23b399"),
             "Vendor Toybox framework",
         )
+
+
+
+
+class PreviewAppsTest(unittest.TestCase):
+    def test_stage_apps_reads_metadata_and_writes_manifest(self):
+        source = ROOT / "apps" / "tally" / "build" / "tally.bin"
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "apps"
+            entries = build.stage_apps(source.parent, out_dir)
+            self.assertEqual(len(entries), 1)
+            entry = entries[0]
+            self.assertEqual(entry["id"], "tally")
+            self.assertEqual(entry["name"], "Tally")
+            self.assertEqual(entry["file"], "tally.bin")
+            self.assertEqual(entry["size"], source.stat().st_size)
+            self.assertTrue((out_dir / "tally.bin").is_file())
+            manifest = json.loads((out_dir / "apps.json").read_text())
+            self.assertEqual(manifest["schema"], 1)
+            self.assertEqual(manifest["apps"], entries)
+
+    def test_stage_apps_rejects_non_app_and_duplicate_ids(self):
+        source = ROOT / "apps" / "tally" / "build" / "tally.bin"
+        with tempfile.TemporaryDirectory() as tmp:
+            apps = Path(tmp) / "apps"
+            apps.mkdir()
+            (apps / "broken.bin").write_bytes(b"not an elf")
+            with self.assertRaises(SystemExit):
+                build.stage_apps(apps, Path(tmp) / "out")
+            (apps / "broken.bin").unlink()
+            (apps / "a.bin").write_bytes(source.read_bytes())
+            (apps / "b.bin").write_bytes(source.read_bytes())
+            with self.assertRaises(SystemExit):
+                build.stage_apps(apps, Path(tmp) / "out")
+
+    def test_publish_copy_build_includes_apps_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            source.mkdir()
+            for name in ("index.html", "emulator.js", "sdcard.js", "apps.js"):
+                (source / name).write_text(name)
+            emulator = root / "emulator"
+            (emulator / "apps").mkdir(parents=True)
+            for name in ("firmware.js", "firmware.wasm", "firmware.data", "provenance.json"):
+                (emulator / name).write_text(name)
+            (emulator / "apps" / "apps.json").write_text('{"schema": 1, "apps": []}')
+            (emulator / "apps" / "tally.bin").write_bytes(b"app")
+            destination = root / "published"
+            old_emulator = publish.EMULATOR
+            publish.EMULATOR = emulator
+            try:
+                publish.copy_build(source, destination)
+            finally:
+                publish.EMULATOR = old_emulator
+            self.assertEqual((destination / "apps.js").read_text(), "apps.js")
+            self.assertEqual(
+                (destination / "emulator" / "apps" / "apps.json").read_text(),
+                '{"schema": 1, "apps": []}',
+            )
+            self.assertEqual((destination / "emulator" / "apps" / "tally.bin").read_bytes(), b"app")
 
 
 if __name__ == "__main__":
