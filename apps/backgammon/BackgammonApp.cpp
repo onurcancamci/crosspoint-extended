@@ -36,8 +36,8 @@ constexpr int kButtonRadius = 10;
 constexpr int kRowHeight = 62;
 constexpr int kRowGap = 12;
 constexpr int kSettingsRowsTop = 132;
-constexpr int kCheckerRadius = 11;
-constexpr int kOffRadius = 9;
+constexpr int kCheckerRadius = 14;
+constexpr int kOffRadius = 11;
 
 bool readFileText(const char* path, const size_t cap, std::string& out) {
   out.clear();
@@ -721,7 +721,7 @@ void BackgammonApp::drawPoint(const Geometry& g, const int point) {
   pointColumn(g, point, colX, top);
   const int baseY = top ? g.topY : g.bottomY;
   const int fullTipY = top ? g.midY - 2 : g.midY + 2;
-  const int tipY = baseY + (fullTipY - baseY) / 2;
+  const int tipY = baseY + (fullTipY - baseY) * 3 / 4;
   const int left = colX + 1;
   const int right = colX + g.colW - 1;
   const int apex = colX + g.colW / 2;
