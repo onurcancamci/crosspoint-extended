@@ -1,6 +1,6 @@
 # CrossPoint fork — X4 Pro agent notes
 
-CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK. This personal fork adds standalone SD-card apps (Calculator, Chess, Sudoku and Tally) to the upstream reader; they are not built into the firmware.
+CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK. This personal fork adds standalone SD-card apps (Calculator, Backgammon, Chess, Sudoku and Tally) to the upstream reader; they are not built into the firmware.
 
 ## Target and repository
 
@@ -8,20 +8,21 @@ CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK.
 - Upstream device profiles (C3/X3/X4-classic/Sticky/PaperMono/Metalio/Eego/Picco/Onepage/WS397) are not maintained, built or verified in this fork.
 - PlatformIO envs: `x4pro` (default/dev: `LOG_LEVEL=2`, serial test hooks) and `x4pro-gh_release` (CI/releases). Both extend `base` (prebuilt TinyUSB Arduino variant), not `firmware_tuned`.
 - Branch `main` tracks upstream `crosspoint-reader/crosspoint-reader` `develop`; `origin` is the fork remote. There is no PR build workflow; `nightly.yml` is the only build/release workflow.
-- `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, builds and validates the SD-card apps, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image), `-full.bin` (USB first install at `0x0`) and the four metadata-named app binaries.
+- `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, builds and validates the SD-card apps, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image), `-full.bin` (USB first install at `0x0`) and the five metadata-named app binaries.
 - The SD updater accepts only the app-only image; the full image is for a first USB install.
 
 ## Fork additions
 
-- The firmware contains no built-in Calculator, Sudoku, Chess or Toybox code. All apps are app-only under `/Apps/*.bin`; `AppsActivity` scans only `/Apps/*.bin` and launches them from **Home → APPS**.
+- The firmware contains no built-in Calculator, Backgammon, Sudoku, Chess or Toybox code. All apps are app-only under `/Apps/*.bin`; `AppsActivity` scans only `/Apps/*.bin` and launches them from **Home → APPS**.
 - `apps/tally/` — standalone SD-card Tally counter example and SDK baseline; docs `apps/tally/README.md`.
 - `apps/calculator/` — standalone SD-card scientific calculator, solver/CAS/grapher; docs `apps/calculator/README.md`.
 - `apps/sudoku/` — standalone SD-card Sudoku app; docs `apps/sudoku/README.md`.
+- `apps/backgammon/` — standalone SD-card Backgammon app (rules, AI, landscape board screen, entrypoint); docs `apps/backgammon/README.md`.
 - `apps/chess/` — standalone SD-card Chess app (rules, engine, screens, entrypoint); docs `apps/chess/README.md`.
-- `apps/` holds the four SD-card native app sources, built with `scripts/build_app.py` / `scripts/build_apps.py`; docs `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md`. The full app-side Toybox framework lives only under `sdk/framework/toybox/` (there is no `src/components/toybox/`).
-- Nightly releases attach four app binaries named from each app's `cp_app_metadata` as `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-1.bin`, `sudoku-abi2-1.bin`), never the firmware version. `scripts/validate_release_apps.py` guards app build size/selectivity/host symbols before publishing.
-- SD state lives under `/.crosspoint/apps/<id>/`: calculator `{calc.cfg,calc.hist,calc.vars}`, sudoku `sudoku.sav`, chess `{chess.cfg,chess.sav}`, tally `state`. Saves survive OTA.
-- Calculator, Sudoku, Chess UI/rules and the app-side Toybox framework are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
+- `apps/` holds the five SD-card native app sources, built with `scripts/build_app.py` / `scripts/build_apps.py`; docs `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md`. The full app-side Toybox framework lives only under `sdk/framework/toybox/` (there is no `src/components/toybox/`).
+- Nightly releases attach five app binaries named from each app's `cp_app_metadata` as `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `backgammon-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin`), never the firmware version. `scripts/validate_release_apps.py` guards app build size/selectivity/host symbols before publishing.
+- SD state lives under `/.crosspoint/apps/<id>/`: calculator `{calc.cfg,calc.hist,calc.vars}`, sudoku `sudoku.sav`, backgammon `{backgammon.cfg,backgammon.sav}`, chess `{chess.cfg,chess.sav}`, tally `state`. Saves survive OTA.
+- Calculator, Backgammon, Sudoku, Chess UI/rules and the app-side Toybox framework are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`).
 
 ## FreeInk SDK
 
@@ -95,7 +96,7 @@ Docs are not authoritative and may lag the code; current source and `platformio.
 
 - `docs/contributing/` — architecture, development workflow, getting started, testing/debugging, touch and UI.
 - `docs/` — `file-formats.md`, `i18n.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
-- `apps/calculator/README.md`, `apps/sudoku/README.md`, `apps/chess/README.md` — fork app behavior, data and verification.
+- `apps/calculator/README.md`, `apps/backgammon/README.md`, `apps/sudoku/README.md`, `apps/chess/README.md` — fork app behavior, data and verification.
 - `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md` — SD-card native app onboarding guide, SDK reference, folder layout, build and release workflow.
 - `USER_GUIDE.md` — end-user documentation.
 - `SCOPE.md` — upstream scope (says no interactive apps); this fork intentionally adds them, with the fork app docs above as authority.

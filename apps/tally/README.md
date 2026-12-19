@@ -32,7 +32,7 @@ firmware addresses.
 
 In the Linux simulator and browser preview, the simulator builds the same
 `apps/tally/tally.c` source for the host target and runs it when the SD card
-contains a matching `/Apps/tally.bin`. The other bundled apps (Calculator, Chess
+contains a matching `/Apps/tally.bin`. The other bundled apps (Calculator, Backgammon, Chess
 and Sudoku) are compiled the same way. External Xtensa native apps show an
 unsupported-platform message in the simulator instead of running.
 
