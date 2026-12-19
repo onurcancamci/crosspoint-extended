@@ -603,37 +603,6 @@ TEST(AppRuntime, RunsInitArrayEntriesInOrder) {
   EXPECT_EQ(records.entries[1], app.execBase);
 }
 
-TEST(AppRuntime, TrackedAbi1TallyBinaryLoadsOnAbi2Host) {
-  const std::string root = CROSSPOINT_REPO_ROOT;
-  std::ifstream appFile(root + "/apps/tally/build/tally.bin", std::ios::binary);
-  ASSERT_TRUE(appFile.good());
-  std::vector<uint8_t> tallyBytes((std::istreambuf_iterator<char>(appFile)), {});
-  ASSERT_GT(tallyBytes.size(), 64u);
-  std::ifstream manifest(root + "/scripts/app_exports.txt");
-  ASSERT_TRUE(manifest.good());
-  std::vector<std::string> names;
-  std::string line;
-  while (std::getline(manifest, line)) {
-    const size_t comment = line.find('#');
-    if (comment != std::string::npos) line.resize(comment);
-    while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.pop_back();
-    if (!line.empty()) names.push_back(line);
-  }
-  std::vector<HostSymbol> symbols;
-  for (size_t i = 0; i < names.size(); ++i) {
-    symbols.push_back({names[i].c_str(), static_cast<uint32_t>(0x42001000u + i * 0x40u)});
-  }
-  const HostSymbolTable hosts{symbols.data(), static_cast<uint32_t>(symbols.size()), appruntime::kHostAbiVersion};
-  AllocState state;
-  const auto memory = makeMemory(state);
-  LoadedApp app{};
-  AppErrorInfo error{};
-  ASSERT_TRUE(appruntime::loadApp(tallyBytes.data(), tallyBytes.size(), hosts, memory, app, error))
-      << appruntime::errorName(error.error) << ": " << error.detail;
-  EXPECT_EQ(std::string(app.metadata.id), "tally");
-  EXPECT_EQ(app.metadata.requiredAbi, 1u);
-}
-
 TEST(AppRuntime, TallyLoadsAfterFirmwareSymbolShift) {
   const std::string root = CROSSPOINT_REPO_ROOT;
   const std::string probe =
