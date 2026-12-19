@@ -20,8 +20,9 @@ namespace fui = freeink::ui;
 // their own half of the board. Touch selects a source point (or the bar), shows
 // destination dots for legal single and merged multi-die moves, then applies
 // the tap; bearing off uses a dot on the middle bar. Rolls are automatic and
-// the AI's moves are animated one die at a time. State is saved after every
-// roll, move and turn change under /.crosspoint/apps/backgammon/.
+// the AI's moves are animated one die at a time. Settings also offer a local
+// two-player mode where both sides are played by people. State is saved after
+// every roll, move and turn change under /.crosspoint/apps/backgammon/.
 class BackgammonApp final {
  public:
   explicit BackgammonApp(freeink::ui::DisplayTarget& target);
@@ -34,6 +35,7 @@ class BackgammonApp final {
 
   enum class Screen : uint8_t { Game, Settings };
   enum class Phase : uint8_t { Roll, Move };
+  enum class Opponent : uint8_t { Ai = 0, TwoPlayer = 1 };
 
   struct Geometry {
     int width = 0;
@@ -96,6 +98,7 @@ class BackgammonApp final {
   bool loadState();
   void saveSettings() const;
   void loadSettings();
+  void applyOpponentMode();
 
   void render();
   void renderGame();
@@ -116,6 +119,7 @@ class BackgammonApp final {
   int textWidth(const char* text, fui::FontId font) const;
   void drawCentered(const Rect& rect, const char* text, fui::FontId font, bool black) const;
   void drawLeftCentered(const Rect& rect, int x, const char* text, fui::FontId font, bool black) const;
+  bool isAiTurn() const { return opponent == Opponent::Ai && turn == backgammon::Player::Black; }
   uint32_t surfaceMeaning() const;
   bool surfaceRevealed() const { return surfaceGate.routable(surfaceMeaning()); }
 
@@ -127,6 +131,7 @@ class BackgammonApp final {
   Phase phase = Phase::Roll;
   Screen screen = Screen::Game;
   backgammon::Difficulty difficulty = backgammon::Difficulty::Normal;
+  Opponent opponent = Opponent::Ai;
   int score[backgammon::kPlayerCount] = {0, 0};
 
   uint8_t remainingDice[4] = {};

@@ -32,14 +32,15 @@ from the firmware version). Copy either the built `.bin` or the release asset to
   Selecting a checker shows dots on every legal destination, including direct
   merged multi-die moves (for example a 1 and 3 can move one checker 4 when
   both single steps are legal) and a dot in the middle bar when bearing off;
-  tapping the bar bears checkers off. Settings change difficulty, start a new
-  game or reset the score.
+  tapping the bar bears checkers off. Settings choose difficulty and opponent
+  (`VS AI` or `2 PLAYERS` for local pass-and-play, where both sides roll and
+  move by hand), start a new game or reset the score.
 
 ## Data
 
 ```text
 /.crosspoint/apps/backgammon/backgammon.sav   # board, turn, dice, score and game-over winner
-/.crosspoint/apps/backgammon/backgammon.cfg   # saved difficulty (easy/normal/hard)
+/.crosspoint/apps/backgammon/backgammon.cfg   # saved difficulty (easy/normal/hard) and opponent (VS AI / 2 PLAYERS)
 ```
 
 Both files are versioned and live under the app's scoped folder. Firmware
