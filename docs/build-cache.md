@@ -1,4 +1,19 @@
-# Shared S3 object cache
+# S3 caches
+
+Two separate caches live in the existing private S3 bucket. They serve
+different purposes and must not be confused:
+
+1. **sccache object cache** (`build-cache/crosspoint/v1/`) — C/C++ compilation
+   objects and compiler-generated `.d` dependency files, keyed by sccache.
+2. **Prebuilt artifact cache** (`firmwares/prebuilt/`) — immutable packages of
+   firmware binaries, native simulator build trees and web-preview objects plus
+   the trusted mutable pointer `firmwares/prebuilt/latest.json`.
+
+Both are fail-open for local builds, both are separate from final release
+artifacts under `firmwares/firmware/` and `firmwares/web-preview/`, and GitHub
+Actions object builds intentionally stay uncached.
+
+## Shared sccache object cache
 
 X4 Pro firmware, simulator, host unit-test, web-preview and native-app C/C++
 builds share compiled object files (and the compiler-generated `.d` dependency
@@ -175,17 +190,132 @@ cache entry.
 - The link step is not cached. Archives, firmware images, test execution,
   simulator links and web-preview links are outside sccache.
 
+## Prebuilt artifact cache
+
+The prebuilt artifact cache lets app tasks download the latest verified X4 Pro
+firmware binaries, native simulator build tree and web-preview build inputs
+without compiling firmware translation units. Aglio containers start with an
+empty disk, so this cache is the persistent source of those build inputs.
+
+### Layout and immutable packages
+
+```text
+firmwares/prebuilt/
+  latest.json                                      sole mutable pointer
+  <firmware-key>/<build-id>/                       immutable package
+    firmware/crosspoint-<version>-x4pro.bin
+    firmware/crosspoint-<version>-x4pro-full.bin
+    firmware/provenance.json
+    simulator/simulator_x4_pro-build.tar.zst
+    web-preview/web-preview-objects.tar.zst
+    manifest.json
+```
+
+- `firmware-key` is a deterministic SHA-256 of firmware-affecting inputs only:
+  `src/`, `lib/`, `include/`, `sdk/`, the `freeink-sdk` submodule revision,
+  `boards/`, partitions, `platformio.ini`, `platformio.sim.ini` and build
+  scripts that affect firmware/simulator output. It deliberately excludes
+  `apps/`, examples, docs, tests, workflows, READMEs and app-only build scripts.
+- `preview-key` is `firmware-key` plus `web-preview/build/` and the other
+  web-preview build inputs (excluding `apps/`). A change under
+  `web-preview/build/` changes only `preview-key`.
+- `apps-key` hashes bundled app sources `apps/` and app SDK/framework inputs for
+  metadata only. It is not required to match for firmware/preview object reuse;
+  an app-only change can compile and link the changed app against restored
+  firmware/preview objects.
+- `build-id` is a path-safe UTC timestamp plus short commit SHA, for example
+  `20261219T210000Z-abc1234`, so rolling/concurrent runs never overwrite an
+  existing package.
+- The simulator archive contains the native build tree/objects, SCons signature
+  data (`.cache/.sconsign*.dblite`) and reusable `.pio/libdeps/simulator_x4_pro`
+  files, with bundled-app objects omitted and the baseline `program` included.
+- The web-preview archive contains Emscripten firmware objects and metadata in
+  `web-preview/build/.build/obj/` (bundled-app objects omitted), plus the
+  baseline emulator bundle (`firmware.js`, `firmware.wasm`, `firmware.data`,
+  staged apps and provenance). `web-preview/build/build.py` uses a stable
+  `CROSSPOINT_VERSION` define for cached objects and records the real commit,
+  version and title in `provenance.json`.
+- `manifest.json` records schema version, keys, source commit/version/timestamp,
+  artifact keys, sizes and SHA-256 checksums.
+- `latest.json` records the keys, `build-id`, manifest key/size/checksum and
+  source metadata. It is written **last**, only after every immutable object in
+  that package uploaded successfully, and only by the trusted `main` workflow.
+  Unmerged branches, PRs and cards must never update `latest.json`.
+
+### Publisher workflow
+
+`.github/workflows/prebuilt.yml` runs on pushes to `main` and
+`workflow_dispatch` with a non-cancelling concurrency group. It builds
+`x4pro-gh_release`, `simulator_x4_pro`, the bundled baseline SD-card apps and
+the web-preview baseline using the pinned CI toolchains, then calls:
+
+```bash
+python3 scripts/publish_prebuilt_s3.py --version <version> --commit <sha> --latest
+```
+
+`scripts/publish_prebuilt_s3.py` reuses the credentials/region discovery
+conventions of `scripts/publish_firmware_s3.py`, validates every key stays under
+`firmwares/prebuilt/`, supports `--dry-run`, uploads immutable objects first and
+updates `latest.json` last. `--latest` refuses any ref other than
+`refs/heads/main`; the workflow also checks the ref before uploading. If the S3
+secrets are absent, the workflow emits a visible warning and skips only the
+upload step. The existing `web-preview/publish.py` workflow and the public
+version switcher under `firmwares/web-preview/` are unchanged. GitHub Actions
+compiles remain uncached; the prebuilt cache is a separate artifact cache.
+
+### Download and fallback
+
+Restore from a checkout with:
+
+```bash
+python3 scripts/prebuilt_cache.py download --profile firmware|simulator|web-preview|all
+```
+
+`all` is the default. The script reads `latest.json`, computes local keys and
+validates schema, keys, sizes and SHA-256 checksums before writing anything. It
+only writes under ignored/build paths:
+
+- `build/prebuilt/firmware/` — firmware binaries, provenance and marker;
+- `.pio/build/project.checksum`, `.pio/build/simulator_x4_pro/`,
+  `.pio/libdeps/simulator_x4_pro/` and `.cache/` — native simulator build
+  tree/signatures, PlatformIO project checksum and marker (plus the ignored
+  generated headers under `src/*.generated.h` and `lib/I18n/` that PlatformIO
+  includes in its checksum);
+- `web-preview/build/.build/` and `web-preview/emulator/` — firmware objects,
+  baseline bundle and marker (baseline app bins also seed `build/apps/` for
+  changed-app `--apps-dir` use).
+
+If the local `firmware-key` differs from `latest.json`, restore refuses to use
+stale firmware and prints full-build fallback commands. If only `apps-key`
+differs, restore proceeds so the changed app can be compiled and linked. A
+`preview-key` mismatch refuses only the web-preview profile. Missing S3
+configuration, network/S3 errors, missing `latest.json` or corrupt checksums
+also produce a concise non-sensitive notice and nonzero status with fallback
+commands. Repeat downloads with matching markers are idempotent. Simulator and
+web-preview build paths validate their restored markers against current keys
+and clear incompatible objects rather than mixing stale headers/objects.
+
 ## Retention, lifecycle and IAM
 
-Cache entries are content-addressed. The build script never deletes or
-overwrites old entries when source files change, so other branches, rollbacks
-and concurrent workers keep using their entries. There is no delete/list logic
-in the build script.
+Both caches are content-addressed and never overwritten by a different source
+state: old build-cache entries and old prebuilt packages remain usable by other
+branches, rollbacks and concurrent workers. Prebuilt package objects are
+immutable; only `firmwares/prebuilt/latest.json` is mutable.
 
-Recommended S3 lifecycle rule: expire objects beneath the `build-cache/` prefix
-after 30 days. Keep `firmwares/` on its own lifecycle policy.
+Use separate S3 lifecycle policies:
 
-Minimal IAM permissions for a read/write cache, scoped to the cache prefix:
+- expire `build-cache/` entries after 30 days;
+- give `firmwares/prebuilt/` its own explicit lifecycle policy (for example
+  keep the newest packages for 90 days, expire non-current immutable packages
+  older than that, and never expire `latest.json` by age alone). Keep
+  `firmwares/firmware/`, `firmwares/web-preview/` and app release assets on
+  their existing release policies.
+
+Read-only restore needs `s3:GetObject` for objects beneath
+`firmwares/prebuilt/*` (and `s3:ListBucket` with that prefix so a missing key
+returns `404 Not Found` instead of `403`). Publishing additionally needs
+`s3:PutObject` beneath `firmwares/prebuilt/*`. Minimal IAM covering both
+caches:
 
 ```json
 {
@@ -194,23 +324,35 @@ Minimal IAM permissions for a read/write cache, scoped to the cache prefix:
     {
       "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:PutObject"],
-      "Resource": "arn:aws:s3:::<bucket>/build-cache/crosspoint/v1/*"
+      "Resource": [
+        "arn:aws:s3:::<bucket>/build-cache/crosspoint/v1/*",
+        "arn:aws:s3:::<bucket>/firmwares/prebuilt/*"
+      ]
     },
     {
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::<bucket>",
       "Condition": {
-        "StringLike": {"s3:prefix": ["build-cache/crosspoint/v1/*"]}
+        "StringLike": {
+          "s3:prefix": [
+            "build-cache/crosspoint/v1/*",
+            "firmwares/prebuilt/*"
+          ]
+        }
       }
     }
   ]
 }
 ```
 
-sccache reads cache entries with `GetObject` and writes them with `PutObject`.
-It does not list the bucket, but `s3:ListBucket` is needed so a missing entry
-returns `404 Not Found` instead of `403 Access Denied`.
+sccache reads/writes cache entries with `GetObject`/`PutObject` and does not
+list the bucket; `s3:ListBucket` is still needed so missing entries return
+`404 Not Found` instead of `403 Access Denied`. Restore only needs `GetObject`
+and `ListBucket`; the main-only publisher needs `PutObject` as well. The
+publisher and restore script never print credentials, bucket names or endpoint
+URLs.
+
 
 ## Runner image activation
 

@@ -17,6 +17,33 @@ git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
 ~/emsdk/emsdk install 6.0.6 && ~/emsdk/emsdk activate 6.0.6
 ```
 
+## Prebuilt cache
+
+In a fresh container, restore the trusted prebuilt firmware objects and
+baseline preview instead of compiling firmware sources:
+
+```bash
+python3 scripts/prebuilt_cache.py download --profile web-preview
+```
+
+Then rebuild only your changed SD-card app and relink:
+
+```bash
+python3 scripts/build_app.py apps/<name> --output build/apps/<name>.bin
+pio run -e simulator_x4_pro -t compiledb
+source ~/emsdk/emsdk_env.sh
+python3 web-preview/build/build.py --apps-dir build/apps
+```
+
+`web-preview` restores firmware objects to `web-preview/build/.build/` and the
+baseline bundle to `web-preview/emulator/`, validating `preview-key` and
+checksums. If `latest` is missing/corrupt, S3 is unavailable, or firmware
+inputs changed (`firmware-key` mismatch), the restore command exits with
+fallback instructions; run a full build with `python3
+web-preview/build/build.py` (and `pio run -e simulator_x4_pro -t compiledb`
+first). See [`docs/building-apps.md`](../docs/building-apps.md) and
+[`docs/build-cache.md`](../docs/build-cache.md).
+
 ## Build and run locally
 
 From a clean checkout:
@@ -130,8 +157,10 @@ branch name, or to the HEAD commit subject when the branch is `main`, `master`
 or detached (falling back to the version when unavailable), and can be
 overridden with `--title` or `WEB_PREVIEW_TITLE`. Build ids keep the timestamp
 plus short SHA format (with optional `-dirty`), so slashes and spaces in the
-title never enter S3 keys or filesystem paths. The firmware version string
-embeds the same short SHA/dirty suffix.
+title never enter S3 keys or filesystem paths. Cached firmware objects compile
+with the stable `dev-simulator` `CROSSPOINT_VERSION` define so they remain
+reusable across app-only and doc-only commits; the real short SHA/dirty version
+is recorded in `provenance.json`.
 
 ## Publish to S3
 
