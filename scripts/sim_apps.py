@@ -36,8 +36,9 @@ def add_sources(name, source_dir, src_filter="+<*>"):
 
 
 # Bundled apps. Tally is already compiled through SimulatorTallyApp.c; these
-# three are compiled directly from the same sources the device builds.
+# four are compiled directly from the same sources the device builds.
 add_sources("calculator", "$PROJECT_DIR/apps/calculator", "+<*.cpp>")
+add_sources("backgammon", "$PROJECT_DIR/apps/backgammon", "+<*.cpp>")
 add_sources("chess", "$PROJECT_DIR/apps/chess", "+<*.cpp>")
 add_sources("sudoku", "$PROJECT_DIR/apps/sudoku", "+<*.cpp>")
 

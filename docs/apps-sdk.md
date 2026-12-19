@@ -13,12 +13,13 @@ see [`docs/building-apps.md`](building-apps.md). This document is the ABI, API
 and file-format reference.
 
 Copy the `.bin` to `/Apps/tally.bin` on the device SD card, then open
-**Home → APPS**. SD apps (Calculator from `apps/calculator/`, Chess from
-`apps/chess/`, Sudoku from `apps/sudoku/` and Tally) appear in
+**Home → APPS**. SD apps (Calculator from `apps/calculator/`, Backgammon from
+`apps/backgammon/`, Chess from `apps/chess/`, Sudoku from `apps/sudoku/` and
+Tally) appear in
 case-insensitive name order. Selecting an SD app loads it
 into RAM and runs it in place; Back exits to the Apps menu. `/Apps/` is the
-only app source: the firmware contains no built-in Calculator, Chess, Sudoku or
-Toybox code, and an empty or missing `/Apps/` directory simply shows an empty
+only app source: the firmware contains no built-in Calculator, Backgammon, Chess, Sudoku
+or Toybox code, and an empty or missing `/Apps/` directory simply shows an empty
 Apps list.
 
 See `apps/tally/README.md` for the hello-world app, its controls and
@@ -36,6 +37,12 @@ persisted state path (`/.crosspoint/apps/tally/state`).
   only the `toybox_20`/`toybox_30` generated `BitmapFont` cuts plus
   `ToyboxFonts.cpp`/`ToyboxSeed.cpp`; used by host tests and the
   payload-selectivity check.
+- `apps/backgammon/` — runnable Backgammon SD-card app (`BackgammonCore`,
+  `BackgammonAI`, `BackgammonApp`), landscape native `DisplayTarget` with the
+  `toybox_10`/`toybox_20`/`toybox_30` cuts; saves under
+  `/.crosspoint/apps/backgammon/`. Build it with
+  `python3 scripts/build_app.py apps/backgammon` →
+  `apps/backgammon/build/backgammon.bin`.
 - `apps/chess/` — runnable Chess SD-card app (`ChessCore`, `ChessEngine`,
   `ChessPieces`, `ChessScreens`, `ChessApp`), saves under
   `/.crosspoint/apps/chess/`. Build it with
@@ -57,7 +64,8 @@ Build one app with `python3 scripts/build_app.py apps/<name>` or all apps with
 sources with `python3 scripts/build_apps.py --output-dir build/apps`. The build
 uses the PlatformIO Xtensa toolchain; run `pio pkg install` or a firmware build
 once if the toolchain is not installed yet. The nightly release workflow builds
-all four apps in `apps/` (`tally`, `calculator`, `chess`, `sudoku`), validates
+all five apps in `apps/` (`tally`, `calculator`, `backgammon`, `chess`,
+`sudoku`), validates
 them, and attaches metadata-named `.bin` assets alongside the firmware images;
 see [Release assets and app-only distribution](#release-assets-and-app-only-distribution).
 
@@ -300,17 +308,19 @@ monolithic registry object, so apps only link what they reference.
 ## Release assets and app-only distribution
 
 The X4 Pro firmware image contains the app loader/runtime but no built-in
-Calculator, Chess, Sudoku or Tally activities and no built-in Toybox framework.
+Calculator, Backgammon, Chess, Sudoku or Tally activities and no built-in Toybox
+framework.
 App code and UI live only in the SD-card binaries under `/Apps/*.bin`; the
 app-side framework source is under `sdk/framework/toybox/` and is compiled per
 app with selective linking from `sdk/framework/sdk_sources.json`. App saves stay
 on the SD card under `/.crosspoint/apps/<id>/`, independent of firmware updates.
 
-Nightly releases attach four app assets in addition to
+Nightly releases attach five app assets in addition to
 `crosspoint-<firmware-version>-x4pro.bin` and `-full.bin`:
 
 - `tally-abi<required_abi>-<app_version>.bin`
 - `calculator-abi<required_abi>-<app_version>.bin`
+- `backgammon-abi<required_abi>-<app_version>.bin`
 - `chess-abi<required_abi>-<app_version>.bin`
 - `sudoku-abi<required_abi>-<app_version>.bin`
 
@@ -318,8 +328,8 @@ Nightly releases attach four app assets in addition to
 `<required_abi>` comes from `cp_app_metadata.required_abi` (currently `2`), and
 `<app_version>` comes from `cp_app_metadata.app_version` (currently `1` for the
 other apps and `2` for Chess). With the current metadata the assets are
-`tally-abi2-1.bin`, `calculator-abi2-1.bin`, `chess-abi2-2.bin` and
-`sudoku-abi2-1.bin`. The firmware version (`1.0.<run>`) is never part of an app asset name: app versions
+`tally-abi2-1.bin`, `calculator-abi2-1.bin`, `backgammon-abi2-1.bin`,
+`chess-abi2-2.bin` and `sudoku-abi2-1.bin`. The firmware version (`1.0.<run>`) is never part of an app asset name: app versions
 advance independently when an app is changed, and the ABI number tells the
 loader which host ABI the binary requires. Bump the app's `CP_APP_METADATA`
 version when releasing an app change; a breaking host API change bumps the host
@@ -327,7 +337,7 @@ ABI and the apps' required ABI together.
 
 The nightly workflow runs `python3 scripts/validate_release_apps.py
 --input-dir release-apps --output-dir release-app-assets` before pushing or
-publishing. The guard fails the release unless all four expected apps exist and
+publishing. The guard fails the release unless all five expected apps exist and
 each binary:
 
 - is a valid Xtensa ET_REL file with app metadata whose id matches its build
@@ -354,8 +364,9 @@ same selective-linking and allowlist rules for the sample and app binaries.
   ELF/metadata regions, and the loader reports allocation failures and loaded
   code/data sizes.
 - The Linux simulator and browser preview cannot execute Xtensa app ELFs. They
-  compile the bundled `apps/tally`, `apps/calculator`, `apps/chess` and
-  `apps/sudoku` sources for the host/wasm target and run each one when its
+  compile the bundled `apps/tally`, `apps/calculator`, `apps/backgammon`,
+  `apps/chess` and `apps/sudoku` sources for the host/wasm target and run each
+  one when its
   matching app id is opened from `/Apps/`; other SD apps show an
   unsupported-platform error screen instead of crashing.
 - If a running app faults, the device resets and the firmware uses the retained

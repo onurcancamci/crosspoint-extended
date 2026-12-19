@@ -99,15 +99,16 @@ metadata only and never changes the path-safe build id.
 ## Native SD apps in the preview
 
 The preview includes an **Import apps** panel in the virtual SD card header.
-It lists the app builds packaged with this preview (Tally, Calculator, Chess
-and Sudoku) and an app's **Import** button writes its `.bin` to `/Apps/` on the
+It lists the app builds packaged with this preview (Tally, Calculator,
+Backgammon, Chess and Sudoku) and an app's **Import** button writes its `.bin` to `/Apps/` on the
 simulated SD card, creating `/Apps` if needed. The same panel is available in
 the published/versioned preview because `publish.py` copies
 `emulator/apps/` alongside the firmware assets.
 
 The simulator build cannot execute arbitrary Xtensa machine code from
 `/Apps/*.bin`. It compiles the bundled `apps/tally`, `apps/calculator`,
-`apps/chess` and `apps/sudoku` sources for the browser target, so importing any
+`apps/backgammon`, `apps/chess` and `apps/sudoku` sources for the browser
+target, so importing any
 of them and opening it from **Home → APPS** runs the app in the preview
 (including the control center and Home-key exit path). The import panel still
 copies the matching `.bin` files to `/Apps/` so the device builds and metadata
