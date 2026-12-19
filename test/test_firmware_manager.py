@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
@@ -152,16 +153,91 @@ class PreviewTitleTest(unittest.TestCase):
 
 
 
+def app_fixture_bytes(app_id="tally", name="Tally", version=1, required_abi=2):
+    """Build a minimal Xtensa ET_REL ELF carrying .crosspoint_app metadata."""
+    section_names = b"\0.crosspoint_app\0.shstrtab\0"
+    metadata = struct.pack(
+        "<IHHI32s48s",
+        0x50415043,
+        92,
+        version,
+        required_abi,
+        app_id.encode("ascii"),
+        name.encode("utf-8"),
+    )
+    metadata_offset = 52
+    shstrtab_offset = metadata_offset + len(metadata)
+    section_table_offset = shstrtab_offset + len(section_names)
+
+    header = bytearray(52)
+    header[:16] = b"\x7fELF" + bytes((1, 1, 1, 0)) + bytes(8)
+    struct.pack_into(
+        "<HHIIIIIHHHHHH",
+        header,
+        16,
+        1,  # ET_REL
+        94,  # EM_XTENSA
+        1,
+        0,
+        0,
+        section_table_offset,
+        0,
+        52,
+        0,
+        0,
+        40,
+        3,
+        2,  # .shstrtab is section 2
+    )
+    sections = b"".join(
+        (
+            bytes(40),
+            struct.pack(
+                "<IIIIIIIIII",
+                section_names.index(b".crosspoint_app"),
+                1,  # SHT_PROGBITS
+                0,
+                0,
+                metadata_offset,
+                len(metadata),
+                0,
+                0,
+                4,
+                0,
+            ),
+            struct.pack(
+                "<IIIIIIIIII",
+                section_names.index(b".shstrtab"),
+                3,  # SHT_STRTAB
+                0,
+                0,
+                shstrtab_offset,
+                len(section_names),
+                0,
+                0,
+                1,
+                0,
+            ),
+        )
+    )
+    return bytes(header) + metadata + section_names + sections
+
+
 class PreviewAppsTest(unittest.TestCase):
     def test_stage_apps_reads_metadata_and_writes_manifest(self):
-        source = ROOT / "apps" / "tally" / "build" / "tally.bin"
         with tempfile.TemporaryDirectory() as tmp:
-            out_dir = Path(tmp) / "apps"
-            entries = build.stage_apps(source.parent, out_dir)
+            apps_dir = Path(tmp) / "apps"
+            apps_dir.mkdir()
+            source = apps_dir / "tally.bin"
+            source.write_bytes(app_fixture_bytes())
+            out_dir = Path(tmp) / "out"
+            entries = build.stage_apps(apps_dir, out_dir)
             self.assertEqual(len(entries), 1)
             entry = entries[0]
             self.assertEqual(entry["id"], "tally")
             self.assertEqual(entry["name"], "Tally")
+            self.assertEqual(entry["version"], 1)
+            self.assertEqual(entry["required_abi"], 2)
             self.assertEqual(entry["file"], "tally.bin")
             self.assertEqual(entry["size"], source.stat().st_size)
             self.assertTrue((out_dir / "tally.bin").is_file())
@@ -170,7 +246,6 @@ class PreviewAppsTest(unittest.TestCase):
             self.assertEqual(manifest["apps"], entries)
 
     def test_stage_apps_rejects_non_app_and_duplicate_ids(self):
-        source = ROOT / "apps" / "tally" / "build" / "tally.bin"
         with tempfile.TemporaryDirectory() as tmp:
             apps = Path(tmp) / "apps"
             apps.mkdir()
@@ -178,8 +253,9 @@ class PreviewAppsTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 build.stage_apps(apps, Path(tmp) / "out")
             (apps / "broken.bin").unlink()
-            (apps / "a.bin").write_bytes(source.read_bytes())
-            (apps / "b.bin").write_bytes(source.read_bytes())
+            fixture = app_fixture_bytes()
+            (apps / "a.bin").write_bytes(fixture)
+            (apps / "b.bin").write_bytes(fixture)
             with self.assertRaises(SystemExit):
                 build.stage_apps(apps, Path(tmp) / "out")
 
