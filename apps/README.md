@@ -42,6 +42,10 @@ found, install PlatformIO packages with `pio pkg install` or set
 | `apps/chess/` | Runnable Chess SD-card app: source, README and persisted state under `/.crosspoint/apps/chess/`. |
 | `apps/sudoku/` | Runnable Sudoku SD-card app: source, README and persisted state under `/.crosspoint/apps/sudoku/`. |
 
+Web preview builds package all four app `.bin` files under
+`emulator/apps/` and expose an **Import apps** panel that copies them into
+`/Apps/` on the browser preview's virtual SD card.
+
 Nightly releases build all four apps and attach them alongside the firmware
 images, named from each app's `cp_app_metadata` as
 `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,

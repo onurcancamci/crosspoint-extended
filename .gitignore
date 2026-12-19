@@ -42,6 +42,7 @@ flake.*
 /web-preview/emulator/firmware.data
 /web-preview/emulator/BUILT_FROM
 /web-preview/emulator/provenance.json
+/web-preview/emulator/apps/
 /web-preview/build/.build/
 /web-preview/build/.publish/
 

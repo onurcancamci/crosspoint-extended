@@ -55,6 +55,12 @@ jobs:
           key: pio-web-preview-${{ runner.os }}-${{ hashFiles('platformio.ini', 'platformio.sim.ini') }}
           restore-keys: pio-web-preview-${{ runner.os }}-
 
+      - name: Install Xtensa toolchain for SD-card apps
+        run: pio pkg install -e x4pro
+
+      - name: Build SD-card apps for the preview
+        run: python3 scripts/build_apps.py --output-dir build/apps
+
       - name: Install Emscripten 6.0.6
         run: |
           set -euo pipefail
@@ -67,7 +73,7 @@ jobs:
           set -euo pipefail
           pio run -e simulator_x4_pro -t compiledb
           source "$HOME/emsdk/emsdk_env.sh"
-          python3 web-preview/build/build.py
+          python3 web-preview/build/build.py --apps-dir build/apps
 
       - name: Publish web preview to S3
         env:

@@ -27,6 +27,9 @@ git submodule update --init --recursive
 # Refresh the PlatformIO compilation database for the simulator env.
 pio run -e simulator_x4_pro -t compiledb
 
+# Ensure the Xtensa toolchain is available if you have not built the firmware.
+pio pkg install -e x4pro
+
 source ~/emsdk/emsdk_env.sh
 
 # Compile the firmware sources to web-preview/emulator/firmware.{js,wasm,data}
@@ -51,6 +54,12 @@ To preview a staged/published tree (including the switcher), point `--dir` at it
 python3 web-preview/serve.py 8099 --dir path/to/published/web-preview
 ```
 
+`build.py` also builds the bundled SD-card apps into `build/apps`, copies their
+`.bin` files into `web-preview/emulator/apps/` and writes `apps.json` for the
+import panel. Pass `--apps-dir DIR` to reuse an existing directory of built
+apps instead of rebuilding them; the Xtensa toolchain must be installed
+(`pio pkg install -e x4pro`).
+
 `build.py` reuses unchanged objects from `web-preview/build/.build/`; pass
 `--clean` to force a full rebuild, `--jobs N` to limit parallelism, or
 `--build-id ID` to override the default timestamp+commit build id. The preview
@@ -62,13 +71,21 @@ metadata only and never changes the path-safe build id.
 
 ## Native SD apps in the preview
 
-The simulator build cannot execute Xtensa machine code from `/Apps/*.bin`. It
-embeds the bundled `apps/tally` source compiled for the browser target: upload
-`apps/tally/build/tally.bin` (or the nightly asset) to `/Apps/` on the virtual
-SD card and opening it runs the Tally app, including the control center and
-Home-key exit path. Other native app files are still listed by metadata, but
-launching them shows an unsupported-platform error instead of trapping the
-browser worker.
+The preview includes an **Import apps** panel in the virtual SD card header.
+It lists the app builds packaged with this preview (Tally, Calculator, Chess
+and Sudoku) and an app's **Import** button writes its `.bin` to `/Apps/` on the
+simulated SD card, creating `/Apps` if needed. The same panel is available in
+the published/versioned preview because `publish.py` copies
+`emulator/apps/` alongside the firmware assets.
+
+The simulator build cannot execute arbitrary Xtensa machine code from
+`/Apps/*.bin`. It embeds the bundled `apps/tally` source compiled for the
+browser target: after importing `tally.bin`, opening it from **Home → APPS**
+runs the Tally app, including the control center and Home-key exit path. Imported
+native app files are still listed by metadata, but launching the other Xtensa
+apps shows an unsupported-platform error instead of trapping the browser
+worker. You can also upload your own `.bin` files to `/Apps/` with the SD card
+panel.
 
 ## Controls
 
@@ -91,9 +108,9 @@ browser worker.
   copied into the persistent IDBFS mount at `/fs_` when the browser profile has
   no card yet.
 - `switcher/index.html` — static switcher page published alongside builds.
-- `emulator.js`, `sdcard.js`, `index.html` — the preview page, input/storage
-  runtime and SD card file manager; they load `emulator/firmware.{js,wasm,data}`
-  with relative URLs.
+- `emulator.js`, `sdcard.js`, `apps.js`, `index.html` — the preview page,
+  input/storage runtime, SD card file manager and app import panel; they load
+  `emulator/firmware.{js,wasm,data}` and `emulator/apps/` with relative URLs.
 - `serve.py` — local HTTP server with COOP/COEP, content types and no-store
   cache headers.
 - `publish.py` — stages a build and uploads the switcher, manifest, immutable
@@ -141,9 +158,12 @@ firmwares/web-preview/
     index.html
     emulator.js
     sdcard.js
+    apps.js
     emulator/firmware.js
     emulator/firmware.wasm
     emulator/firmware.data
+    emulator/apps/apps.json
+    emulator/apps/*.bin
     provenance.json
   latest/                       copy of the newest build
 ```
@@ -164,7 +184,7 @@ build's title and identifies the source build instead of showing the bare word
 The uploader sets object metadata so cache and content-type behavior is sane:
 
 - `Content-Type`: `.wasm` = `application/wasm`, `.js` = `text/javascript`,
-  `.data` = `application/octet-stream`, `.json` = `application/json`,
+  `.data`/`.bin` = `application/octet-stream`, `.json` = `application/json`,
   `.html` = `text/html; charset=utf-8`.
 - `Cache-Control`: versioned `<build-id>/` files get
   `public, max-age=31536000, immutable`; `latest/`, `manifest.json` and the
@@ -201,8 +221,9 @@ in CloudFront; versioned build directories never need invalidation.
 
 ### CI automation
 
-`.github/workflows/web-preview.yml` is a manual/daily workflow that builds
-`simulator_x4_pro` with Emscripten 6.0.6 and publishes via `publish.py`.
+`.github/workflows/web-preview.yml` is a manual/daily workflow that builds the
+SD-card apps (`build/apps`), builds `simulator_x4_pro` with Emscripten 6.0.6
+and publishes via `publish.py`.
 Because Aglio runner secrets are not automatically available to GitHub
 Actions, the workflow reads the same four values from GitHub repository
 secrets (`AWS_BUCKET_NAME`, `AWS_USER_ID`, `AWS_USER_KEY`, plus optional
