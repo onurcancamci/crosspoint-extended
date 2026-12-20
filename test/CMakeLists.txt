@@ -135,6 +135,7 @@ add_subdirectory(plugin_manifest_classification)
 add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
 add_subdirectory(ota_version)
+add_subdirectory(edge_light_slide)
 add_subdirectory(sd_app_cache)
 add_subdirectory(app_store)
 
