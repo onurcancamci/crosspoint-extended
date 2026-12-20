@@ -170,6 +170,8 @@ class SessionDaemon:
                 "-chardev", f"socket,id=x4proctrl,path={self.ctrl_sock},server=on,wait=off",
                 "-L", self.qemu_share,
             ]
+            if getattr(self.args, "cache_mode", "strict") == "fast":
+                cmd += ["-global", "driver=esp32s3.icache,property=strict-cache,value=off"]
             self.qemu_log.parent.mkdir(parents=True, exist_ok=True)
             self._qemu_err = open(self.qemu_log, "wb")
             self.proc = subprocess.Popen(
@@ -330,6 +332,7 @@ class SessionDaemon:
             "current_app": self.current_app,
             "heap": self.last_heap,
             "state_dir": str(self.state_dir),
+            "cache_mode": getattr(self.args, "cache_mode", "strict"),
         }
 
     def cmd_wait_home(self, timeout_ms=30000) -> dict:
@@ -508,6 +511,25 @@ class SessionDaemon:
         self.last_heap = data
         return {"ok": True, **data}
 
+    def cmd_serial(self, line: str, timeout_ms: int = 1000) -> dict:
+        if self.proc is None or self.proc.stdin is None or self.proc.poll() is not None:
+            raise RuntimeError("QEMU is not running")
+        with self.lines_cond:
+            start_len = len(self.lines)
+        try:
+            self.proc.stdin.write((line.rstrip("\n") + "\n").encode())
+            self.proc.stdin.flush()
+        except Exception as e:
+            raise RuntimeError(f"failed to send serial line: {e}")
+        deadline = time.time() + max(0, timeout_ms) / 1000.0
+        while time.time() < deadline:
+            with self.lines_cond:
+                if len(self.lines) > start_len:
+                    return {"ok": True, "lines": list(self.lines)[start_len:]}
+            time.sleep(0.005)
+        with self.lines_cond:
+            return {"ok": True, "lines": list(self.lines)[start_len:]}
+
     def cmd_periph(self, kind: str, value: str) -> dict:
         if kind == "battery":
             return self.ctrl_request(f"PERIPH battery {int(value)}")
@@ -630,6 +652,8 @@ class SessionDaemon:
             return self.cmd_logs(request.get("tail"), request.get("grep"))
         if cmd == "mem":
             return self.cmd_mem()
+        if cmd == "serial":
+            return self.cmd_serial(str(request["line"]), int(request.get("timeout_ms", 1000)))
         if cmd == "periph":
             return self.cmd_periph(str(request["kind"]), str(request["value"]))
         if cmd == "install-app":
@@ -723,6 +747,7 @@ def main(argv=None) -> int:
     ap.add_argument("--sock-dir", required=True)
     ap.add_argument("--registry-dir", required=True)
     ap.add_argument("--image", default=None)
+    ap.add_argument("--cache-mode", choices=["strict", "fast"], default="strict")
     args = ap.parse_args(argv)
     if not args.serve:
         ap.error("--serve is required")

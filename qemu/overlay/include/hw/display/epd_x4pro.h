@@ -2,6 +2,7 @@
 
 #include "hw/ssi/ssi.h"
 #include "hw/irq.h"
+#include "ui/console.h"
 
 #define TYPE_X4PRO_EPD "x4pro.epd"
 #define X4PRO_EPD(obj) OBJECT_CHECK(X4ProEpdState, (obj), TYPE_X4PRO_EPD)
@@ -45,6 +46,7 @@ typedef struct X4ProEpdState {
     char last_mode[16];
     int changed_x, changed_y, changed_w, changed_h;
     bool had_update;
+    QemuConsole *con;
 } X4ProEpdState;
 
 void x4pro_epd_set_gpio(X4ProEpdState *s, Esp32GpioState *gpio);

@@ -126,9 +126,15 @@ def prepare_source(clean: bool = False) -> Path:
 
 
 def build_qemu(src: Path, install_dir: Path, jobs: int):
+    # Enable the SDL display when SDL2 dev headers are available so humans can
+    # run qemu-system-xtensa with a visible window; agents/headless runs do not
+    # need it and use -display none. The QEMU panel console/screendump works
+    # either way.
+    sdl = subprocess.run(["pkg-config", "--exists", "sdl2"]).returncode == 0
     configure = [
         "./configure", "--target-list=xtensa-softmmu", "--disable-werror",
-        "--disable-docs", "--disable-gtk", "--disable-sdl", "--disable-vnc", "--disable-fdt",
+        "--disable-docs", "--disable-gtk", "--enable-sdl" if sdl else "--disable-sdl",
+        "--disable-vnc", "--disable-fdt",
     ]
     if not (src / "build" / "build.ninja").is_file():
         run(configure, cwd=src)

@@ -1,18 +1,14 @@
-diff --git a/hw/display/meson.build b/hw/display/meson.build
-index 36a9ace..2e5eb93 100644
 --- a/hw/display/meson.build
 +++ b/hw/display/meson.build
-@@ -144,3 +144,5 @@ endif
+@@ -144,3 +144,5 @@
  system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_lcdc.c'))
  
  modules += { 'hw-display': hw_display_modules }
 +
 +system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('epd_x4pro.c'))
-diff --git a/hw/dma/esp_gdma.c b/hw/dma/esp_gdma.c
-index 5b778dd..a89e464 100644
 --- a/hw/dma/esp_gdma.c
 +++ b/hw/dma/esp_gdma.c
-@@ -294,6 +294,30 @@ bool esp_gdma_get_channel_periph(ESPGdmaState *s, GdmaPeripheral periph, int dir
+@@ -294,6 +294,30 @@
  }
  
  
@@ -43,8 +39,6 @@ index 5b778dd..a89e464 100644
  /**
   * @brief Read data from guest RAM pointed by the linked list configured in the given DmaConfigState index.
   *        `size` bytes will be read and stored in `buffer`.
-diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
-index 5e25782..3c9e54c 100644
 --- a/hw/gpio/esp32_gpio.c
 +++ b/hw/gpio/esp32_gpio.c
 @@ -21,21 +21,59 @@
@@ -112,7 +106,7 @@ index 5e25782..3c9e54c 100644
      }
  
      return r;
-@@ -45,19 +83,41 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
+@@ -45,19 +83,41 @@
                         uint64_t value, unsigned int size)
  {
      Esp32GpioState *s = ESP32_GPIO(opaque);
@@ -158,7 +152,7 @@ index 5e25782..3c9e54c 100644
      }
  }
  
-@@ -85,9 +145,9 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
+@@ -85,9 +145,9 @@
      if (pin < s->num_gpios) {
          s->iomux_regs[pin] = (uint32_t)value;
          if (value & (1 << ESP_IOMUX_FUN_PU_BIT)) {
@@ -170,7 +164,7 @@ index 5e25782..3c9e54c 100644
          }
      }
  }
-@@ -124,6 +184,7 @@ static void esp32_gpio_init(Object *obj)
+@@ -124,6 +184,7 @@
      sysbus_init_mmio(sbd, &s->iomux);
  
      sysbus_init_irq(sbd, &s->irq);
@@ -178,8 +172,6 @@ index 5e25782..3c9e54c 100644
  }
  
  static Property esp32_gpio_properties[] = {
-diff --git a/hw/gpio/esp32s3_gpio.c b/hw/gpio/esp32s3_gpio.c
-index 0a0e477..885d430 100644
 --- a/hw/gpio/esp32s3_gpio.c
 +++ b/hw/gpio/esp32s3_gpio.c
 @@ -22,8 +22,26 @@
@@ -209,8 +201,6 @@ index 0a0e477..885d430 100644
  }
  
  /* If we need to override any function from the parent (reset, realize, ...), it shall be done
-diff --git a/hw/i2c/esp32_i2c.c b/hw/i2c/esp32_i2c.c
-index 5f4022f..c89b526 100644
 --- a/hw/i2c/esp32_i2c.c
 +++ b/hw/i2c/esp32_i2c.c
 @@ -4,6 +4,7 @@
@@ -221,7 +211,7 @@ index 5f4022f..c89b526 100644
  
  static void esp32_i2c_do_transaction(Esp32I2CState * s);
  static void esp32_i2c_update_irq(Esp32I2CState * s);
-@@ -71,8 +72,11 @@ static uint64_t esp32_i2c_read(void * opaque, hwaddr addr, unsigned int size)
+@@ -71,8 +72,11 @@
          return s->int_ena_reg;
      case A_I2C_INT_ST:
          return s->int_raw_reg & s->int_ena_reg;
@@ -235,7 +225,7 @@ index 5f4022f..c89b526 100644
      case A_I2C_TIMEOUT:
          return s->timeout_reg;
      case A_I2C_SDA_HOLD:
-@@ -137,8 +141,10 @@ static void esp32_i2c_write(void * opaque, hwaddr addr, uint64_t value, unsigned
+@@ -137,8 +141,10 @@
          s->int_ena_reg = value;
          esp32_i2c_update_irq(s);
          break;
@@ -248,7 +238,7 @@ index 5f4022f..c89b526 100644
          break;
      case A_I2C_TIMEOUT:
          s->timeout_reg = value;
-@@ -175,9 +181,20 @@ static void esp32_i2c_write(void * opaque, hwaddr addr, uint64_t value, unsigned
+@@ -175,9 +181,20 @@
  static void esp32_i2c_do_transaction(Esp32I2CState * s)
  {
      bool stop_or_end = false;
@@ -270,7 +260,7 @@ index 5f4022f..c89b526 100644
          switch (opcode) {
              case I2C_OPCODE_RSTART:
                  i2c_end_transfer(s->bus);
-@@ -261,10 +278,17 @@ static void esp32_i2c_init(Object * obj)
+@@ -261,10 +278,17 @@
      fifo8_create(&s->rx_fifo, ESP32_I2C_FIFO_LENGTH);
  }
  
@@ -288,42 +278,292 @@ index 5f4022f..c89b526 100644
  }
  
  static const TypeInfo esp32_i2c_type_info = {
-diff --git a/hw/input/meson.build b/hw/input/meson.build
-index 90a2149..8ae4027 100644
 --- a/hw/input/meson.build
 +++ b/hw/input/meson.build
-@@ -10,3 +10,5 @@ system_ss.add(when: 'CONFIG_VIRTIO_INPUT', if_true: files('virtio-input-hid.c'))
+@@ -10,3 +10,5 @@
  system_ss.add(when: 'CONFIG_VIRTIO_INPUT_HOST', if_true: files('virtio-input-host.c'))
  
  system_ss.add(when: 'CONFIG_LASIPS2', if_true: files('lasips2.c'))
 +
 +system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('gt911.c'))
-diff --git a/hw/misc/esp32s3_cache.c b/hw/misc/esp32s3_cache.c
-index ef75966..74b6def 100644
 --- a/hw/misc/esp32s3_cache.c
 +++ b/hw/misc/esp32s3_cache.c
-@@ -395,6 +395,16 @@ static IOMMUTLBEntry esp32s3_mmu_region_translate(IOMMUMemoryRegion *iommu, hwad
-     const uint32_t offset = addr % ESP32S3_PAGE_SIZE;
-     const ESP32S3MMUEntry entry = s->mmu[index];
+@@ -118,6 +118,98 @@
+ }
  
+ 
++
++/* Translate a virtual address in one of the two external-memory windows to a
++ * PSRAM physical offset, or return UINT64_MAX if the MMU entry is not a valid
++ * PSRAM mapping. */
++static uint64_t esp32s3_cache_vaddr_to_psram_offset(ESP32S3CacheState *s,
++                                                     uint32_t vaddr,
++                                                     bool instruction_bus)
++{
++    uint32_t base = instruction_bus ? ESP32S3_ICACHE_BASE : ESP32S3_DCACHE_BASE;
++    if (vaddr < base || (uint64_t)vaddr >= (uint64_t)base + ESP32S3_EXTMEM_REGION_SIZE) {
++        return UINT64_MAX;
++    }
++    uint32_t local = vaddr - base;
++    uint32_t index = local / ESP32S3_PAGE_SIZE;
++    if (index >= ESP32S3_MMU_TABLE_ENTRY_COUNT) {
++        return UINT64_MAX;
++    }
++    ESP32S3MMUEntry e = s->mmu[index];
++    if (e.invalid || e.type != ESP32S3_MMU_TYPE_PSRAM) {
++        return UINT64_MAX;
++    }
++    uint64_t paddr = (uint64_t)e.page_number * ESP32S3_PAGE_SIZE +
++                     (local % ESP32S3_PAGE_SIZE);
++    if (paddr >= s->shadow_size) {
++        return UINT64_MAX;
++    }
++    return paddr;
++}
++
++static void esp32s3_cache_dcache_sync(ESP32S3CacheState *s, uint32_t addr,
++                                      uint32_t items, uint32_t op)
++{
++    if (!s->strict_cache || !s->shadows_ready || s->psram == NULL) {
++        return;
++    }
++    uint64_t bytes = (uint64_t)items * ESP32S3_CACHE_BLOCK_SIZE;
++    uint8_t *shadow = memory_region_get_ram_ptr(&s->dcache_mr);
++    uint8_t *backing = memory_region_get_ram_ptr(&s->psram->data_mr);
++    uint64_t done = 0;
++
++    while (done < bytes) {
++        uint32_t vaddr = (uint32_t)(addr + done);
++        uint64_t line_rem = ESP32S3_CACHE_BLOCK_SIZE - (vaddr & (ESP32S3_CACHE_BLOCK_SIZE - 1));
++        uint64_t chunk = MIN(bytes - done, line_rem);
++        uint64_t paddr = esp32s3_cache_vaddr_to_psram_offset(s, vaddr, false);
++        if (paddr == UINT64_MAX) {
++            done += chunk;
++            continue;
++        }
++        if (paddr + chunk > s->shadow_size) {
++            chunk = s->shadow_size - paddr;
++        }
++        if (op & (R_EXTMEM_DCACHE_SYNC_CTRL_WRITEBACK_ENA_MASK |
++                  R_EXTMEM_DCACHE_SYNC_CTRL_CLEAN_ENA_MASK)) {
++            memcpy(backing + paddr, shadow + paddr, chunk);
++        }
++        if (op & R_EXTMEM_DCACHE_SYNC_CTRL_INVALIDATE_ENA_MASK) {
++            memcpy(shadow + paddr, backing + paddr, chunk);
++        }
++        done += chunk;
++    }
++}
++
++static void esp32s3_cache_icache_sync(ESP32S3CacheState *s, uint32_t addr,
++                                      uint32_t items)
++{
++    if (!s->strict_cache || !s->shadows_ready || s->psram == NULL) {
++        return;
++    }
++    uint64_t bytes = (uint64_t)items * ESP32S3_CACHE_BLOCK_SIZE;
++    uint8_t *shadow = memory_region_get_ram_ptr(&s->icache_mr);
++    uint8_t *backing = memory_region_get_ram_ptr(&s->psram->data_mr);
++    uint64_t done = 0;
++
++    while (done < bytes) {
++        uint32_t vaddr = (uint32_t)(addr + done);
++        uint64_t line_rem = ESP32S3_CACHE_BLOCK_SIZE - (vaddr & (ESP32S3_CACHE_BLOCK_SIZE - 1));
++        uint64_t chunk = MIN(bytes - done, line_rem);
++        uint64_t paddr = esp32s3_cache_vaddr_to_psram_offset(s, vaddr, true);
++        if (paddr == UINT64_MAX) {
++            done += chunk;
++            continue;
++        }
++        if (paddr + chunk > s->shadow_size) {
++            chunk = s->shadow_size - paddr;
++        }
++        /* Invalidate: next instruction fetch refills from PSRAM backing. */
++        memcpy(shadow + paddr, backing + paddr, chunk);
++        done += chunk;
++    }
++}
++
+ static uint64_t esp32s3_cache_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     ESP32S3CacheState *s = ESP32S3_CACHE(opaque);
+@@ -142,17 +234,13 @@
+         case A_EXTMEM_ICACHE_CTRL1:
+             r = s->icache_enable;
+             break;
+-        /* For the following registers, mark the bit as done only if the feature was enabled */
++        /* Sync operations complete synchronously in the write handler, which
++         * clears the enable bits and latches SYNC_DONE. */
+         case A_EXTMEM_DCACHE_SYNC_CTRL:
+-            s->regs[index] |= 1<<3;
+-            r = check_and_reset_ena(&s->regs[index],
+-                                    R_EXTMEM_DCACHE_SYNC_CTRL_INVALIDATE_ENA_MASK,
+-                                    R_EXTMEM_DCACHE_SYNC_CTRL_SYNC_DONE_MASK);
++            r = s->regs[index];
+             break;
+         case A_EXTMEM_ICACHE_SYNC_CTRL:
+-            r = check_and_reset_ena(&s->regs[index],
+-                                    R_EXTMEM_ICACHE_SYNC_CTRL_INVALIDATE_ENA_MASK,
+-                                    R_EXTMEM_ICACHE_SYNC_CTRL_SYNC_DONE_MASK);
++            r = s->regs[index];
+             break;
+         case A_EXTMEM_DCACHE_AUTOLOAD_CTRL:
+             r = check_and_reset_ena(&s->regs[index],
+@@ -249,6 +337,34 @@
+                     s->regs[index] &= ~R_EXTMEM_DCACHE_FREEZE_DCACHE_FREEZE_DONE_MASK;
+                 }
+                 break;
++            case A_EXTMEM_DCACHE_SYNC_CTRL: {
++                uint32_t op = (uint32_t)value &
++                    (R_EXTMEM_DCACHE_SYNC_CTRL_INVALIDATE_ENA_MASK |
++                     R_EXTMEM_DCACHE_SYNC_CTRL_WRITEBACK_ENA_MASK |
++                     R_EXTMEM_DCACHE_SYNC_CTRL_CLEAN_ENA_MASK);
++                if (op) {
++                    uint32_t sync_addr = (uint32_t)s->regs[
++                        ESP32S3_CACHE_REG_IDX(A_EXTMEM_DCACHE_SYNC_ADDR)];
++                    uint32_t sync_size = (uint32_t)s->regs[
++                        ESP32S3_CACHE_REG_IDX(A_EXTMEM_DCACHE_SYNC_SIZE)];
++                    esp32s3_cache_dcache_sync(s, sync_addr, sync_size, op);
++                }
++                s->regs[index] = ((uint32_t)value & ~0x7u) |
++                    R_EXTMEM_DCACHE_SYNC_CTRL_SYNC_DONE_MASK;
++                break;
++            }
++            case A_EXTMEM_ICACHE_SYNC_CTRL: {
++                if (value & R_EXTMEM_ICACHE_SYNC_CTRL_INVALIDATE_ENA_MASK) {
++                    uint32_t sync_addr = (uint32_t)s->regs[
++                        ESP32S3_CACHE_REG_IDX(A_EXTMEM_ICACHE_SYNC_ADDR)];
++                    uint32_t sync_size = (uint32_t)s->regs[
++                        ESP32S3_CACHE_REG_IDX(A_EXTMEM_ICACHE_SYNC_SIZE)];
++                    esp32s3_cache_icache_sync(s, sync_addr, sync_size);
++                }
++                s->regs[index] = ((uint32_t)value & ~0x1u) |
++                    R_EXTMEM_ICACHE_SYNC_CTRL_SYNC_DONE_MASK;
++                break;
++            }
+             default:
+                 s->regs[index] = value;
+                 break;
+@@ -288,6 +404,11 @@
+     s->regs[ESP32S3_CACHE_REG_IDX(A_EXTMEM_DCACHE_AUTOLOAD_CTRL)] = R_EXTMEM_DCACHE_AUTOLOAD_CTRL_AUTOLOAD_DONE_MASK;
+     /* Same goes for the manual preload */
+     s->regs[ESP32S3_CACHE_REG_IDX(A_EXTMEM_DCACHE_PRELOAD_CTRL)] = R_EXTMEM_DCACHE_PRELOAD_CTRL_PRELOAD_DONE_MASK;
++
++    if (s->shadows_ready) {
++        memset(memory_region_get_ram_ptr(&s->dcache_mr), 0, s->shadow_size);
++        memset(memory_region_get_ram_ptr(&s->icache_mr), 0, s->shadow_size);
++    }
+ }
+ 
+ static void esp32s3_cache_realize(DeviceState *dev, Error **errp)
+@@ -315,6 +436,16 @@
+     if (s->psram != NULL) {
+         /* Initialize the physical address space for the PSRAM, this will be referenced by the IOMMU. */
+         address_space_init(&s->psram_as, &s->psram->data_mr, "esp32s3.cache.psram_as");
++
++        /* Strict cache-coherence shadows, indexed by PSRAM physical address. */
++        s->shadow_size = memory_region_size(&s->psram->data_mr);
++        memory_region_init_ram(&s->dcache_mr, OBJECT(s), "esp32s3.cache.dcache_mr",
++                               s->shadow_size, &error_fatal);
++        memory_region_init_ram(&s->icache_mr, OBJECT(s), "esp32s3.cache.icache_mr",
++                               s->shadow_size, &error_fatal);
++        address_space_init(&s->dcache_as, &s->dcache_mr, "esp32s3.cache.dcache_as");
++        address_space_init(&s->icache_as, &s->icache_mr, "esp32s3.cache.icache_as");
++        s->shadows_ready = true;
+     }
+ }
+ 
+@@ -328,24 +459,27 @@
+     memory_region_init_io(&s->iomem, obj, &esp32s3_cache_ops, s,
+                           TYPE_ESP32S3_CACHE, TYPE_ESP32S3_CACHE_IO_SIZE + ESP32S3_MMU_SIZE);
+ 
+-    /* Initialize the dcache and icache cache areas, they are aliases of eachother */
++    /* The iommu region covers both external-memory windows: [0, 32MB) is the
++     * data bus (DCache) and [32MB, 64MB) is the instruction bus (ICache). */
+     memory_region_init_iommu(&s->iommu,
+                             sizeof(s->iommu),
+                             TYPE_ESP32S3_MMU_REGION,
+                             OBJECT(s),
+-                            "esp32s3_iommu", ESP32S3_EXTMEM_REGION_SIZE);
++                            "esp32s3_iommu", 2 * ESP32S3_EXTMEM_REGION_SIZE);
+ 
+-    /* The Dcache and the Icache are just aliases to the iommu memory region since all the accesses will require
+-     * to go through a translation. */
++    /* The Dcache and the Icache are aliases into their respective halves of the
++     * shared MMU table so translation can tell the two buses apart. */
+     memory_region_init_alias(&s->dcache, OBJECT(s), "esp32s3.dcache",
+                            MEMORY_REGION(&s->iommu), 0, ESP32S3_EXTMEM_REGION_SIZE);
+     memory_region_init_alias(&s->icache, OBJECT(s), "esp32s3.icache",
+-                           &s->dcache, 0, ESP32S3_EXTMEM_REGION_SIZE);
++                           MEMORY_REGION(&s->iommu), ESP32S3_EXTMEM_REGION_SIZE,
++                           ESP32S3_EXTMEM_REGION_SIZE);
+ 
+     sysbus_init_mmio(sbd, &s->iomem);
+ }
+ 
+ static Property esp32s3_cache_properties[] = {
++    DEFINE_PROP_BOOL("strict-cache", ESP32S3CacheState, strict_cache, true),
+     DEFINE_PROP_END_OF_LIST(),
+ };
+ 
+@@ -383,6 +517,8 @@
+                                                   IOMMUAccessFlags flag, int iommu_idx)
+ {
+     ESP32S3CacheState *s = container_of(iommu, ESP32S3CacheState, iommu);
++    const bool instruction_bus = addr >= ESP32S3_EXTMEM_REGION_SIZE;
++    const hwaddr local_addr = instruction_bus ? addr - ESP32S3_EXTMEM_REGION_SIZE : addr;
+ 
+     IOMMUTLBEntry ret = {
+         /* Flash address space by default (most likely) */
+@@ -390,19 +526,38 @@
+         .addr_mask = ESP32S3_PAGE_SIZE - 1,
+     };
+ 
+-    /* Check which page is being written */
+-    const uint32_t index = addr / ESP32S3_PAGE_SIZE;
+-    const uint32_t offset = addr % ESP32S3_PAGE_SIZE;
++    /* Check which page is being referenced */
++    const uint32_t index = local_addr / ESP32S3_PAGE_SIZE;
++    const uint32_t offset = local_addr % ESP32S3_PAGE_SIZE;
++
 +    /* An invalid MMU entry must not translate to flash page 0: accesses
 +     * through an unmapped external-memory window fault. */
-+    if (entry.invalid) {
++    if (index >= ESP32S3_MMU_TABLE_ENTRY_COUNT || s->mmu[index].invalid) {
 +        ret.translated_addr = 0;
 +        ret.iova = addr - offset;
 +        ret.perm = IOMMU_NONE;
 +        ret.target_as = NULL;
 +        return ret;
 +    }
-+
+     const ESP32S3MMUEntry entry = s->mmu[index];
+ 
      /* Make sure the virtual and physical addresses are both aligned on ESP32S3_PAGE_SIZE when returned to the caller */
-     ret.translated_addr = entry.page_number * ESP32S3_PAGE_SIZE;
+-    ret.translated_addr = entry.page_number * ESP32S3_PAGE_SIZE;
++    ret.translated_addr = (hwaddr)entry.page_number * ESP32S3_PAGE_SIZE;
      ret.iova = addr - offset;
-diff --git a/hw/misc/meson.build b/hw/misc/meson.build
-index dc9ff35..0953645 100644
+ 
+     if (entry.type == ESP32S3_MMU_TYPE_PSRAM) {
+-        ret.target_as = &s->psram_as;
+-        /* If there is no PSRAM connected to the machine, give no permission to the address space */
+-        ret.perm = (s->psram == NULL) ? IOMMU_NONE : IOMMU_RW;
++        bool use_shadows = s->strict_cache && s->shadows_ready &&
++                           ret.translated_addr < s->shadow_size;
++        if (s->psram == NULL) {
++            ret.target_as = &s->psram_as;
++            ret.perm = IOMMU_NONE;
++        } else if (use_shadows) {
++            ret.target_as = instruction_bus ? &s->icache_as : &s->dcache_as;
++            ret.perm = IOMMU_RW;
++        } else {
++            ret.target_as = &s->psram_as;
++            ret.perm = IOMMU_RW;
++        }
+     } else {
+         ret.perm = (s->flash_blk == NULL) ? IOMMU_NONE : IOMMU_RO;
+     }
 --- a/hw/misc/meson.build
 +++ b/hw/misc/meson.build
-@@ -334,6 +334,8 @@ if gcrypt.found()
+@@ -334,6 +334,8 @@
    ))
  endif
  
@@ -332,17 +572,15 @@ index dc9ff35..0953645 100644
  system_ss.add(when: 'CONFIG_GRLIB', if_true: files('grlib_ahb_apb_pnp.c'))
  
  system_ss.add(when: 'CONFIG_I2C_ECHO', if_true: files('i2c-echo.c'))
-@@ -349,3 +351,5 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
+@@ -349,3 +351,5 @@
  
  # HPPA devices
  system_ss.add(when: 'CONFIG_LASI', if_true: files('lasi.c'))
 +
 +system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('x4pro_i2c.c', 'x4pro_board.c'))
-diff --git a/hw/ssi/meson.build b/hw/ssi/meson.build
-index 4c12114..c254062 100644
 --- a/hw/ssi/meson.build
 +++ b/hw/ssi/meson.build
-@@ -18,7 +18,7 @@ system_ss.add(when: 'CONFIG_RISCV_ESP32H4', if_true: files('esp32c3_spi.c', 'esp
+@@ -18,7 +18,7 @@
  system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files('esp32c3_spi.c', 'esp32p4_spi.c'))
  system_ss.add(when: 'CONFIG_RISCV_ESP32C6', if_true: files('esp32c3_spi.c', 'esp32c6_spi.c'))
  system_ss.add(when: 'CONFIG_RISCV_ESP32H2', if_true: files('esp32c3_spi.c', 'esp32h2_spi.c'))
@@ -351,8 +589,6 @@ index 4c12114..c254062 100644
  system_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_spi_host.c'))
  system_ss.add(when: 'CONFIG_BCM2835_SPI', if_true: files('bcm2835_spi.c'))
  system_ss.add(when: 'CONFIG_PNV_SPI', if_true: files('pnv_spi.c'))
-diff --git a/hw/xtensa/esp32s3.c b/hw/xtensa/esp32s3.c
-index 5a60acf..930369f 100644
 --- a/hw/xtensa/esp32s3.c
 +++ b/hw/xtensa/esp32s3.c
 @@ -64,6 +64,15 @@
@@ -371,7 +607,7 @@ index 5a60acf..930369f 100644
  
  #include "cpu_esp32s3.h"
  
-@@ -387,7 +396,7 @@ static void esp32s3_init_spi_flash(Esp32s3SocState *ms, BlockBackend* blk)
+@@ -387,7 +396,7 @@
                                  qdev_get_gpio_in_named(flash_dev, SSI_GPIO_CS, 0));
  }
  
@@ -380,7 +616,7 @@ index 5a60acf..930369f 100644
  {
      /* PSRAM attached to SPI1, CS1 */
      DeviceState *spi_master = DEVICE(&ms->spi1);
-@@ -395,6 +404,7 @@ static void esp32s3_machine_init_psram(Esp32s3SocState *ms, uint32_t size_mbytes
+@@ -395,6 +404,7 @@
      DeviceState *psram = qdev_new(TYPE_SSI_PSRAM);
      qdev_prop_set_uint32(psram, "size_mbytes", size_mbytes);
      qdev_prop_set_uint8(psram, "cs", 1);
@@ -388,7 +624,7 @@ index 5a60acf..930369f 100644
      qdev_realize(psram, spi_bus, &error_fatal);
      ms->psram = SSI_PSRAM(psram);
      qdev_connect_gpio_out_named(spi_master, SSI_GPIO_CS, 1,
-@@ -716,7 +726,7 @@ static void esp32s3_soc_add_unimp_device(MemoryRegion *dest, const char* name, h
+@@ -716,7 +726,7 @@
      g_free(name_apb);
  }
  
@@ -397,7 +633,7 @@ index 5a60acf..930369f 100644
  {
      DriveInfo *dinfo = drive_get(IF_MTD, 0, 0);
      BlockBackend* blk = NULL;
-@@ -729,7 +739,7 @@ static void esp32s3_machine_init(MachineState *machine)
+@@ -729,7 +739,7 @@
      }
  
      MemoryRegion *sys_mem = get_system_memory();
@@ -406,7 +642,7 @@ index 5a60acf..930369f 100644
      object_initialize_child(OBJECT(ms), "soc", &ms->esp32s3, TYPE_ESP32S3_SOC);
      Esp32s3SocState *ss = ESP32S3_SOC(&ms->esp32s3);
  
-@@ -801,7 +811,7 @@ static void esp32s3_machine_init(MachineState *machine)
+@@ -801,7 +811,7 @@
              esp32s3_init_spi_flash(ss, blk);
          }
          if (machine->ram_size > 0) {
@@ -415,7 +651,7 @@ index 5a60acf..930369f 100644
          }
      }
  
-@@ -1002,9 +1012,64 @@ static void esp32s3_machine_init(MachineState *machine)
+@@ -1002,9 +1012,65 @@
      esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
      esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.iomux", DR_REG_IO_MUX_BASE, 0x2000);
  
@@ -440,6 +676,7 @@ index 5a60acf..930369f 100644
 +            sysbus_mmio_get_region(SYS_BUS_DEVICE(gpspi), 0), 1);
 +
 +        DeviceState *epd = qdev_new(TYPE_X4PRO_EPD);
++        DEVICE(epd)->id = g_strdup("x4pro-epd");
 +        ssi_realize_and_unref(epd, esp32s3_gpspi_get_bus(ESP32S3_GPSPI(gpspi)), &error_fatal);
 +        qdev_connect_gpio_out_named(DEVICE(&ss->gpio), "out", 18,
 +                                    qdev_get_gpio_in_named(epd, "dc", 0));
@@ -480,7 +717,7 @@ index 5a60acf..930369f 100644
      /* Need MMU initialized prior to ELF loading,
       * so that ELF gets loaded into virtual addresses
       */
-@@ -1104,6 +1169,16 @@ static ram_addr_t esp32s3_fixup_ram_size(ram_addr_t requested_size)
+@@ -1104,6 +1170,16 @@
      return size;
  }
  
@@ -497,7 +734,7 @@ index 5a60acf..930369f 100644
  /* Initialize machine type */
  static void esp32s3_machine_class_init(ObjectClass *oc, void *data)
  {
-@@ -1116,6 +1191,17 @@ static void esp32s3_machine_class_init(ObjectClass *oc, void *data)
+@@ -1116,6 +1192,17 @@
      mc->fixup_ram_size = esp32s3_fixup_ram_size;
  }
  
@@ -515,7 +752,7 @@ index 5a60acf..930369f 100644
  static const TypeInfo esp32s3_info = {
      .name = TYPE_ESP32S3_MACHINE,
      .parent = TYPE_MACHINE,
-@@ -1123,9 +1209,17 @@ static const TypeInfo esp32s3_info = {
+@@ -1123,9 +1210,17 @@
      .class_init = esp32s3_machine_class_init,
  };
  
@@ -533,11 +770,9 @@ index 5a60acf..930369f 100644
  }
  
  type_init(esp32s3_machine_type_init);
-diff --git a/include/hw/dma/esp_gdma.h b/include/hw/dma/esp_gdma.h
-index 406711d..b5c113c 100644
 --- a/include/hw/dma/esp_gdma.h
 +++ b/include/hw/dma/esp_gdma.h
-@@ -161,6 +161,8 @@ typedef struct ESPGdmaClass {
+@@ -161,6 +161,8 @@
   */
  bool esp_gdma_get_channel_periph(ESPGdmaState *s, GdmaPeripheral periph, int dir,
                                       uint32_t* chan);
@@ -546,11 +781,9 @@ index 406711d..b5c113c 100644
  
  bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
  bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
-diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
-index 39d8733..5efee26 100644
 --- a/include/hw/gpio/esp32_gpio.h
 +++ b/include/hw/gpio/esp32_gpio.h
-@@ -14,7 +14,7 @@ REG32(GPIO_STRAP, 0x0038)
+@@ -14,7 +14,7 @@
  #define ESP32_STRAP_MODE_FLASH_BOOT 0x12
  #define ESP32_STRAP_MODE_UART_BOOT  0x0f
  
@@ -559,7 +792,7 @@ index 39d8733..5efee26 100644
  
  /* IO_MUX register bit definitions */
  #define ESP_IOMUX_FUN_PD_BIT    7
-@@ -29,17 +29,28 @@ typedef struct Esp32GpioState {
+@@ -29,17 +29,28 @@
      uint32_t strap_mode;
      uint32_t strap_offset;
  
@@ -592,17 +825,15 @@ index 39d8733..5efee26 100644
  
      /* IO_MUX state */
      uint32_t iomux_regs[ESP_GPIO_MAX_PINS];
-@@ -49,3 +60,5 @@ typedef struct Esp32GpioState {
+@@ -49,3 +60,5 @@
  typedef struct Esp32GpioClass {
      SysBusDeviceClass parent_class;
  } Esp32GpioClass;
 +
 +void esp32_gpio_set_ext_input(Esp32GpioState *s, unsigned pin, int level);
-diff --git a/include/hw/i2c/esp32_i2c.h b/include/hw/i2c/esp32_i2c.h
-index b17dc75..6ec39af 100644
 --- a/include/hw/i2c/esp32_i2c.h
 +++ b/include/hw/i2c/esp32_i2c.h
-@@ -24,6 +24,7 @@ typedef struct Esp32I2CState {
+@@ -24,6 +24,7 @@
      Fifo8 rx_fifo;
      Fifo8 tx_fifo;
      bool trans_ongoing;

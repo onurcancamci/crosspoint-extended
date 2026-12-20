@@ -33,28 +33,42 @@ def _mt(tool: str, image: Path, *args: str, stdin=None, capture=False):
 def create_image(path: Path, size_mb: int = DEFAULT_SIZE_MB, apps_dir: Path | None = None) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    size_bytes = size_mb * 1024 * 1024
-    with open(path, "wb") as f:
-        f.truncate(size_bytes)
-    sectors = size_bytes // 512
-    mbr = bytearray(512)
-    mbr[446:462] = bytes([0x00, 0xFE, 0xFF, 0xFF, 0x0C, 0xFE, 0xFF, 0xFF]) + \
-        PARTITION_SECTORS.to_bytes(4, "little") + (sectors - PARTITION_SECTORS).to_bytes(4, "little")
-    mbr[510:512] = b"\x55\xaa"
-    with open(path, "r+b") as f:
-        f.write(mbr)
-    need_tool("mkfs.vfat")
-    subprocess.run(
-        ["mkfs.vfat", "-F", "32", "-n", "CROSSPOINT", f"--offset={PARTITION_SECTORS}", str(path)],
-        check=True, stdout=subprocess.DEVNULL,
-    )
-    _mt("mmd", path, "::/Apps", "::/.crosspoint")
-    if apps_dir:
-        apps_dir = Path(apps_dir)
-        if apps_dir.is_dir():
-            for item in sorted(apps_dir.iterdir()):
-                if item.is_file() and item.suffix == ".bin":
-                    put_file(path, f"/Apps/{item.name}", item.read_bytes())
+    # Build into a sibling temp file and atomically replace only after the
+    # filesystem and baseline directories are complete. A failed/interrupted
+    # creation must never leave a truncated image at the final path.
+    tmp = path.with_name(path.name + ".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    try:
+        size_bytes = size_mb * 1024 * 1024
+        with open(tmp, "wb") as f:
+            f.truncate(size_bytes)
+        sectors = size_bytes // 512
+        mbr = bytearray(512)
+        mbr[446:462] = bytes([0x00, 0xFE, 0xFF, 0xFF, 0x0C, 0xFE, 0xFF, 0xFF]) + \
+            PARTITION_SECTORS.to_bytes(4, "little") + (sectors - PARTITION_SECTORS).to_bytes(4, "little")
+        mbr[510:512] = b"\x55\xaa"
+        with open(tmp, "r+b") as f:
+            f.write(mbr)
+        need_tool("mkfs.vfat")
+        subprocess.run(
+            ["mkfs.vfat", "-F", "32", "-n", "CROSSPOINT", f"--offset={PARTITION_SECTORS}", str(tmp)],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+        _mt("mmd", tmp, "::/Apps", "::/.crosspoint")
+        if apps_dir:
+            apps_dir = Path(apps_dir)
+            if apps_dir.is_dir():
+                for item in sorted(apps_dir.iterdir()):
+                    if item.is_file() and item.suffix == ".bin":
+                        put_file(tmp, f"/Apps/{item.name}", item.read_bytes())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
     return path
 
 
@@ -62,9 +76,23 @@ def default_template_path(repo_root: Path) -> Path:
     return repo_root / ".cache" / "qemu" / "template.img"
 
 
+def _template_ok(template: Path) -> bool:
+    if not template.is_file() or template.stat().st_size == 0:
+        return False
+    try:
+        md = need_tool("mdir")
+        res = subprocess.run(
+            [md, "-i", str(template) + MT_IMAGE_SUFFIX, "-b", "::/"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        )
+        return res.returncode == 0
+    except SystemExit:
+        return False
+
+
 def ensure_template(repo_root: Path, apps_dir: Path | None = None, size_mb: int = DEFAULT_SIZE_MB) -> Path:
     template = default_template_path(repo_root)
-    if template.is_file():
+    if _template_ok(template):
         return template
     if apps_dir is None:
         built = repo_root / "build" / "apps"

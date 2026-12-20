@@ -125,6 +125,7 @@ def cmd_start(args) -> int:
         "--sock-dir", str(sock_dir),
         "--registry-dir", str(REGISTRY_DIR),
         "--image", str(image),
+        "--cache-mode", args.cache_mode,
     ]
     with open(daemon_log, "ab") as logf:
         proc = subprocess.Popen(cmd, stdout=logf, stderr=logf, start_new_session=True, cwd=str(REPO_ROOT))
@@ -194,6 +195,8 @@ def main(argv=None) -> int:
     p.add_argument("--state-dir", default=None)
     p.add_argument("--headless", action="store_true", default=True)
     p.add_argument("--display", choices=["none", "sdl"], default="none")
+    p.add_argument("--cache-mode", choices=["strict", "fast"], default="strict",
+                   help="PSRAM cache coherence: strict models esp_cache_msync (default); fast is coherent RAM")
     p.add_argument("--boot-timeout", type=int, default=30000, help="milliseconds")
     p.set_defaults(func=cmd_start)
 
@@ -256,6 +259,11 @@ def main(argv=None) -> int:
     p.set_defaults(func=lambda a: forward(resolve_session(a.session), {"cmd": "logs", "tail": a.tail, "grep": a.grep}))
 
     p = sub.add_parser("mem"); p.set_defaults(func=lambda a: forward(resolve_session(a.session), {"cmd": "mem"}, timeout=10))
+
+    p = sub.add_parser("serial")
+    p.add_argument("line")
+    p.add_argument("--timeout", type=int, default=1000, help="milliseconds")
+    p.set_defaults(func=lambda a: forward(resolve_session(a.session), {"cmd": "serial", "line": a.line, "timeout_ms": a.timeout}, timeout=max(5, a.timeout / 1000.0 + 5)))
 
     p = sub.add_parser("install-app")
     p.add_argument("path")

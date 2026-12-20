@@ -11,6 +11,7 @@
 #include "qapi/error.h"
 #include "hw/display/epd_x4pro.h"
 #include "hw/gpio/esp32_gpio.h"
+#include "ui/console.h"
 
 enum {
     LUT_NONE = 0,
@@ -228,6 +229,54 @@ static uint8_t epd_compose_pixel(X4ProEpdState *s, int x, int y, int *code_out)
     return out;
 }
 
+static void epd_gfx_update(void *opaque)
+{
+    X4ProEpdState *s = opaque;
+    if (!s->con) {
+        return;
+    }
+    DisplaySurface *surface = qemu_console_surface(s->con);
+    if (!surface) {
+        return;
+    }
+    const int stride = surface_stride(surface);
+    const int bpp = surface_bits_per_pixel(surface);
+    uint8_t *dst = surface_data(surface);
+
+    for (int y = 0; y < X4PRO_PANEL_H; y++) {
+        uint8_t *row = dst + y * stride;
+        const uint8_t *src = &s->displayed[y * X4PRO_PANEL_W];
+        if (bpp == 32) {
+            uint32_t *out = (uint32_t *)row;
+            for (int x = 0; x < X4PRO_PANEL_W; x++) {
+                uint32_t g = src[x];
+                out[x] = (g << 16) | (g << 8) | g;
+            }
+        } else if (bpp == 16) {
+            uint16_t *out = (uint16_t *)row;
+            for (int x = 0; x < X4PRO_PANEL_W; x++) {
+                uint32_t g = src[x];
+                uint32_t r = (g * 31 + 127) / 255;
+                uint32_t gg = (g * 63 + 127) / 255;
+                uint32_t b = (g * 31 + 127) / 255;
+                out[x] = (uint16_t)((r << 11) | (gg << 5) | b);
+            }
+        } else {
+            break;
+        }
+    }
+}
+
+static void epd_gfx_invalidate(void *opaque)
+{
+    epd_gfx_update(opaque);
+}
+
+static const GraphicHwOps epd_gfx_ops = {
+    .gfx_update = epd_gfx_update,
+    .invalidate = epd_gfx_invalidate,
+};
+
 static void epd_refresh(X4ProEpdState *s)
 {
     int xs = MIN(s->x_start, s->x_end);
@@ -291,6 +340,9 @@ static void epd_refresh(X4ProEpdState *s)
         snprintf(s->last_mode, sizeof(s->last_mode), "full");
     } else {
         snprintf(s->last_mode, sizeof(s->last_mode), "fast");
+    }
+    if (s->con) {
+        dpy_gfx_update(s->con, 0, 0, X4PRO_PANEL_W, X4PRO_PANEL_H);
     }
 }
 
@@ -361,7 +413,11 @@ static void epd_instance_init(Object *obj)
 
 static void epd_realize(SSIPeripheral *dev, Error **errp)
 {
-    epd_set_busy(X4PRO_EPD(dev), 0);
+    X4ProEpdState *s = X4PRO_EPD(dev);
+    s->con = graphic_console_init(DEVICE(dev), 0, &epd_gfx_ops, s);
+    qemu_console_resize(s->con, X4PRO_PANEL_W, X4PRO_PANEL_H);
+    epd_gfx_update(s);
+    epd_set_busy(s, 0);
 }
 
 static void epd_class_init(ObjectClass *klass, void *data)
