@@ -92,7 +92,8 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="1.0.${GITHUB_RUN_NUMBER}"
-          sed -i "0,/^version = /s//version = ${VERSION}/" platformio.ini
+          sed -i "0,/^version = /s/^version = .*/version = ${VERSION}/" platformio.ini
+          grep -qx "version = ${VERSION}" platformio.ini
           pio run -e x4pro-gh_release -j1
 
           APP=.pio/build/x4pro-gh_release/firmware.bin

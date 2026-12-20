@@ -20,8 +20,7 @@
 #include "OtaVersion.h"
 
 namespace {
-constexpr char latestReleaseUrl[] =
-    "https://api.github.com/repos/onurcancamci/crosspoint-sudoku/releases/latest";
+constexpr char latestReleaseUrl[] = "https://api.github.com/repos/onurcancamci/crosspoint-extended/releases/latest";
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
