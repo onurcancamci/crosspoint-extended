@@ -352,8 +352,11 @@ each binary:
 Only after validation does the workflow copy each binary to its metadata-derived
 asset name and attach it to the GitHub release. Users copy those `.bin` files
 into `/Apps/` on the SD card (the filename does not need to match the app id) and
-launch them from **Home → APPS**. The host tests in `test/app_sdk/` cover the
-same selective-linking and allowlist rules for the sample and app binaries.
+launch them from **Home → APPS**. The built-in **App Store** (Home → APPS →
+App Store) can install and update these release assets from the attached
+`apps.json` catalog; see [`docs/app-store.md`](app-store.md). The host tests in
+`test/app_sdk/` cover the same selective-linking and allowlist rules for the
+sample and app binaries.
 
 ## Limits and failure behaviour
 

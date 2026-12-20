@@ -73,6 +73,10 @@ void scanSdApps(const std::vector<SdAppListingEntry>& listing, std::vector<SdApp
         appruntime::AppMetadata metadata{};
         if (appruntime::parseMetadataFromReader(reader, metadata, error)) {
           app.displayName = metadata.name;
+          app.metadataValid = true;
+          app.appId = metadata.id;
+          app.appVersion = metadata.appVersion;
+          app.requiredAbi = metadata.requiredAbi;
         } else {
           LOG_ERR("APPS", "Invalid app %s: %s%s%s", app.path.c_str(), appruntime::errorName(error.error),
                   error.detail[0] != '\0' ? " - " : "", error.detail);

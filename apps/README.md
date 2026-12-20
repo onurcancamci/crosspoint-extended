@@ -80,4 +80,6 @@ itself contains no built-in apps or Toybox code. Copy an app `.bin` to `/Apps/`
 on the SD card, then launch it from **Home → APPS**; app saves live under
 `/.crosspoint/apps/<id>/`. The release workflow validates every binary with
 `scripts/validate_release_apps.py` before publishing (4 MiB cap, selective
-framework/font cuts and host symbol allowlist).
+framework/font cuts and host symbol allowlist). It also attaches an
+`apps.json` catalog for the firmware's built-in **App Store** (Home → APPS →
+App Store); see [`docs/app-store.md`](../docs/app-store.md).

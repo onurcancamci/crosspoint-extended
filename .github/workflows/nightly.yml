@@ -129,10 +129,22 @@ jobs:
             --output-dir release-app-assets
           ls -l release-app-assets
 
+      - name: Generate App Store catalog
+        if: steps.merge.outputs.changed == 'true' || inputs.force == true
+        run: |
+          set -euo pipefail
+          python3 scripts/generate_app_catalog.py \
+            --input-dir release-app-assets \
+            --release-tag "${VERSION}" \
+            --output release-app-assets/apps.json
+          test -s release-app-assets/apps.json
+          cat release-app-assets/apps.json
+
       - name: Run app SDK host tests
         if: steps.merge.outputs.changed == 'true' || inputs.force == true
         run: |
           set -euo pipefail
+          python3 test/test_app_catalog.py
           cmake -S test -B build/test -DCMAKE_BUILD_TYPE=Release
           cmake --build build/test --target AppSdkBuildTest -j2
           ctest --test-dir build/test --output-on-failure -R '^AppSdkBuild\.'
@@ -160,18 +172,21 @@ jobs:
             app_notes+=$'\n'"- \`$(basename "$asset")\`"
           done
 
+          test -s release-app-assets/apps.json
           gh release create "${VERSION}" \
             --repo "${{ github.repository }}" \
             "crosspoint-${VERSION}-x4pro.bin" \
             "crosspoint-${VERSION}-x4pro-full.bin" \
             "${app_assets[@]}" \
+            "release-app-assets/apps.json" \
             --target main \
             --title "Sudoku nightly ${VERSION}" \
             --notes "CrossPoint develop merged at $(git rev-parse --short HEAD^2 2>/dev/null || git rev-parse --short HEAD).
 
           App-only image: \`crosspoint-${VERSION}-x4pro.bin\` (on-device update).
           Full image: \`crosspoint-${VERSION}-x4pro-full.bin\` (USB first install).
-          SD-card apps (copy to \`/Apps/\` on the SD card; asset names use app metadata ABI + app version, never the firmware version):${app_notes}" \
+          SD-card apps (copy to \`/Apps/\` on the SD card; asset names use app metadata ABI + app version, never the firmware version):${app_notes}
+          App Store catalog: \`apps.json\` (used by the built-in App Store)." \
             --latest
 
       - name: Publish firmware binaries to S3
