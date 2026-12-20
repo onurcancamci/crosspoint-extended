@@ -37,11 +37,13 @@ SdAppsListStatus listSdApps(std::vector<SdAppListingEntry>& out) {
     out.push_back(std::move(item));
   }
 
+#ifndef SIMULATOR
   if (dir.error() != 0) {
     out.clear();
     LOG_ERR("APPS", "Error reading /Apps listing");
     return SdAppsListStatus::IoError;
   }
+#endif
   return SdAppsListStatus::Ok;
 }
 
