@@ -1082,6 +1082,17 @@ void loop() {
     if (line.startsWith("CMD:")) {
       String cmd = line.substring(4);
       cmd.trim();
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+      if (cmd == "MEM") {
+        const auto in = HalMemory::getInternalHeap();
+        const auto ps = HalMemory::getPsramHeap();
+        logSerial.printf(
+            "MEM_JSON:{\"internal\":{\"free\":%zu,\"total\":%zu,\"min_free\":%zu,\"largest\":%zu},"
+            "\"psram\":{\"free\":%zu,\"total\":%zu,\"min_free\":%zu,\"largest\":%zu}}\n",
+            in.freeBytes, in.totalBytes, in.minFreeBytes, in.largestBlockBytes, ps.freeBytes, ps.totalBytes,
+            ps.minFreeBytes, ps.largestBlockBytes);
+      }
+#endif
       if (cmd == "SCREENSHOT") {
         const uint32_t bufferSize = display.getBufferSize();
         logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);

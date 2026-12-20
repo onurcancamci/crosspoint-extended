@@ -135,6 +135,7 @@ When a task changes firmware code and consequently builds a firmware image to ve
 - Formatting: `./bin/clang-format-fix -g` (wrapper requires clang-format 21+).
 - Static analysis: `pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high`.
 - Simulator: `platformio.sim.ini`, env `simulator_x4_pro`; run `.pio/build/simulator_x4_pro/program`. Linux needs SDL2 and OpenSSL dev headers.
+- QEMU X4 Pro harness: `python3 scripts/qemu/setup_qemu.py`, `pio run -e qemu_x4pro`, `python3 scripts/qemu/build_image.py`, then `python3 scripts/qemu/harness.py start`; see `docs/qemu-harness.md` for the session CLI/JSON, screenshots, input, SD/app management and fidelity limits.
 - Serial: `python3 scripts/debugging_monitor.py` (enhanced, plots PSRAM) or `pio device monitor`.
 - Prebuilt cache publish/restore checks: `python3 scripts/publish_prebuilt_s3.py --dry-run --latest --git-ref refs/heads/main`, `python3 scripts/prebuilt_cache.py download --profile all`, `python3 test/test_prebuilt_cache.py`.
 - Code style follows the current codebase; match surrounding code and conventions.
@@ -154,7 +155,7 @@ When a task changes firmware code and consequently builds a firmware image to ve
 Docs are not authoritative and may lag the code; current source and `platformio.ini` are the source of truth.
 
 - `docs/contributing/` — architecture, development workflow, getting started, testing/debugging, touch and UI.
-- `docs/` — `file-formats.md`, `i18n.md`, `build-cache.md`, `building-apps.md`, `apps-sdk.md`, `app-store.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
+- `docs/` — `file-formats.md`, `i18n.md`, `build-cache.md`, `building-apps.md`, `apps-sdk.md`, `app-store.md`, `qemu-harness.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
 - `apps/README.md` and each `apps/<name>/README.md` — standalone app folders, build commands, behavior, data and verification.
 - `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md` — SD-card native app onboarding guide, SDK reference, folder layout, build and release workflow.
 - `USER_GUIDE.md` — end-user documentation.

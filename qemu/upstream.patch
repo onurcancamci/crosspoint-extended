@@ -1,0 +1,612 @@
+diff --git a/hw/display/meson.build b/hw/display/meson.build
+index 36a9ace..2e5eb93 100644
+--- a/hw/display/meson.build
++++ b/hw/display/meson.build
+@@ -144,3 +144,5 @@ endif
+ system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_lcdc.c'))
+ 
+ modules += { 'hw-display': hw_display_modules }
++
++system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('epd_x4pro.c'))
+diff --git a/hw/dma/esp_gdma.c b/hw/dma/esp_gdma.c
+index 5b778dd..a89e464 100644
+--- a/hw/dma/esp_gdma.c
++++ b/hw/dma/esp_gdma.c
+@@ -294,6 +294,30 @@ bool esp_gdma_get_channel_periph(ESPGdmaState *s, GdmaPeripheral periph, int dir
+ }
+ 
+ 
++bool esp_gdma_get_channel_periph_started(ESPGdmaState *s, GdmaPeripheral periph, int dir, uint32_t *chan)
++{
++    if (s == NULL || chan == NULL || periph > GDMA_LAST || dir < 0 || dir >= ESP_GDMA_CONF_COUNT) {
++        return false;
++    }
++    const ESPGdmaClass* class = ESP_GDMA_GET_CLASS(s);
++    if (class->is_periph_invalid && class->is_periph_invalid(s, periph)) {
++        return false;
++    }
++    const uint32_t sel = class->periph_sel ? class->periph_sel(periph) : periph;
++    for (int i = 0; i < class->m_channel_count; i++) {
++        DmaConfigState *st = &s->ch_conf[dir][i];
++        bool started = dir == ESP_GDMA_OUT_IDX ?
++            FIELD_EX32(st->link, GDMA_OUT_LINK, START) != 0 :
++            FIELD_EX32(st->link, GDMA_IN_LINK, START) != 0;
++        uint32_t psel = FIELD_EX32(st->peripheral, GDMA_PERI_SEL, PERI_SEL);
++        if (psel == sel && started) {
++            *chan = i;
++            return true;
++        }
++    }
++    return false;
++}
++
+ /**
+  * @brief Read data from guest RAM pointed by the linked list configured in the given DmaConfigState index.
+  *        `size` bytes will be read and stored in `buffer`.
+diff --git a/hw/gpio/esp32_gpio.c b/hw/gpio/esp32_gpio.c
+index 5e25782..3c9e54c 100644
+--- a/hw/gpio/esp32_gpio.c
++++ b/hw/gpio/esp32_gpio.c
+@@ -21,21 +21,59 @@
+ 
+ 
+ 
++static uint64_t esp32_gpio_input_levels(Esp32GpioState *s)
++{
++    /* Output-enabled pins loop back; undriven pins reflect pull-up state. */
++    uint64_t val = (s->gpio_out & s->gpio_enable) |
++                   (s->gpio_pullup & ~s->gpio_enable);
++    val = (val & ~s->ext_in_mask) | (s->ext_in & s->ext_in_mask);
++    return val & ((1ULL << ESP_GPIO_MAX_PINS) - 1);
++}
++
++static void esp32_gpio_update_outputs(Esp32GpioState *s)
++{
++    for (unsigned pin = 0; pin < ESP_GPIO_MAX_PINS; pin++) {
++        int level = (s->gpio_out >> pin) & 1;
++        if (((s->out_irq_state >> pin) & 1) != level) {
++            s->out_irq_state = (s->out_irq_state & ~(1ULL << pin)) | ((uint64_t)level << pin);
++            qemu_set_irq(s->out_irq[pin], level);
++        }
++    }
++}
++
++void esp32_gpio_set_ext_input(Esp32GpioState *s, unsigned pin, int level)
++{
++    if (pin >= ESP_GPIO_MAX_PINS) {
++        return;
++    }
++    s->ext_in_mask |= 1ULL << pin;
++    if (level) {
++        s->ext_in |= 1ULL << pin;
++    } else {
++        s->ext_in &= ~(1ULL << pin);
++    }
++}
++
+ static uint64_t esp32_gpio_read(void *opaque, hwaddr addr, unsigned int size)
+ {
+     Esp32GpioState *s = ESP32_GPIO(opaque);
+     uint64_t r = 0;
++    uint64_t in = esp32_gpio_input_levels(s);
+ 
+     if (addr == s->strap_offset) {
+         r = s->strap_mode;
+     } else if (s->out_off && addr == s->out_off) {
+-        r = s->gpio_out;
++        r = (uint32_t)s->gpio_out;
++    } else if (s->out1_off && addr == s->out1_off) {
++        r = (uint32_t)(s->gpio_out >> 32);
+     } else if (s->enable_off && addr == s->enable_off) {
+-        r = s->gpio_enable;
++        r = (uint32_t)s->gpio_enable;
++    } else if (s->enable1_off && addr == s->enable1_off) {
++        r = (uint32_t)(s->gpio_enable >> 32);
+     } else if (s->in_off && addr == s->in_off) {
+-        /* Output-enabled pins loop back; undriven pins reflect pull-up state */
+-        r = (s->gpio_out & s->gpio_enable) |
+-            (s->gpio_pullup & ~s->gpio_enable);
++        r = (uint32_t)in;
++    } else if (s->in1_off && addr == s->in1_off) {
++        r = (uint32_t)(in >> 32);
+     }
+ 
+     return r;
+@@ -45,19 +83,41 @@ static void esp32_gpio_write(void *opaque, hwaddr addr,
+                        uint64_t value, unsigned int size)
+ {
+     Esp32GpioState *s = ESP32_GPIO(opaque);
++    bool changed = false;
+ 
+     if (s->out_off && addr == s->out_off) {
+-        s->gpio_out = (uint32_t)value;
++        s->gpio_out = (s->gpio_out & ~0xffffffffULL) | (uint32_t)value;
++        changed = true;
++    } else if (s->out1_off && addr == s->out1_off) {
++        s->gpio_out = (s->gpio_out & 0xffffffffULL) | ((uint64_t)(uint32_t)value << 32);
++        changed = true;
+     } else if (s->out_w1ts_off && addr == s->out_w1ts_off) {
+         s->gpio_out |= (uint32_t)value;
++        changed = true;
+     } else if (s->out_w1tc_off && addr == s->out_w1tc_off) {
+-        s->gpio_out &= ~(uint32_t)value;
++        s->gpio_out &= ~(uint64_t)(uint32_t)value;
++        changed = true;
++    } else if (s->out1_w1ts_off && addr == s->out1_w1ts_off) {
++        s->gpio_out |= (uint64_t)(uint32_t)value << 32;
++        changed = true;
++    } else if (s->out1_w1tc_off && addr == s->out1_w1tc_off) {
++        s->gpio_out &= ~((uint64_t)(uint32_t)value << 32);
++        changed = true;
+     } else if (s->enable_off && addr == s->enable_off) {
+-        s->gpio_enable = (uint32_t)value;
++        s->gpio_enable = (s->gpio_enable & ~0xffffffffULL) | (uint32_t)value;
++    } else if (s->enable1_off && addr == s->enable1_off) {
++        s->gpio_enable = (s->gpio_enable & 0xffffffffULL) | ((uint64_t)(uint32_t)value << 32);
+     } else if (s->enable_w1ts_off && addr == s->enable_w1ts_off) {
+         s->gpio_enable |= (uint32_t)value;
+     } else if (s->enable_w1tc_off && addr == s->enable_w1tc_off) {
+-        s->gpio_enable &= ~(uint32_t)value;
++        s->gpio_enable &= ~(uint64_t)(uint32_t)value;
++    } else if (s->enable1_w1ts_off && addr == s->enable1_w1ts_off) {
++        s->gpio_enable |= (uint64_t)(uint32_t)value << 32;
++    } else if (s->enable1_w1tc_off && addr == s->enable1_w1tc_off) {
++        s->gpio_enable &= ~((uint64_t)(uint32_t)value << 32);
++    }
++    if (changed) {
++        esp32_gpio_update_outputs(s);
+     }
+ }
+ 
+@@ -85,9 +145,9 @@ static void esp32_iomux_write(void *opaque, hwaddr addr,
+     if (pin < s->num_gpios) {
+         s->iomux_regs[pin] = (uint32_t)value;
+         if (value & (1 << ESP_IOMUX_FUN_PU_BIT)) {
+-            s->gpio_pullup |= (1u << pin);
++            s->gpio_pullup |= (1ULL << pin);
+         } else {
+-            s->gpio_pullup &= ~(1u << pin);
++            s->gpio_pullup &= ~(1ULL << pin);
+         }
+     }
+ }
+@@ -124,6 +184,7 @@ static void esp32_gpio_init(Object *obj)
+     sysbus_init_mmio(sbd, &s->iomux);
+ 
+     sysbus_init_irq(sbd, &s->irq);
++    qdev_init_gpio_out_named(DEVICE(obj), s->out_irq, "out", ESP_GPIO_MAX_PINS);
+ }
+ 
+ static Property esp32_gpio_properties[] = {
+diff --git a/hw/gpio/esp32s3_gpio.c b/hw/gpio/esp32s3_gpio.c
+index 0a0e477..885d430 100644
+--- a/hw/gpio/esp32s3_gpio.c
++++ b/hw/gpio/esp32s3_gpio.c
+@@ -22,8 +22,26 @@
+ 
+ static void esp32s3_gpio_init(Object *obj)
+ {
++    Esp32GpioState *s = ESP32_GPIO(obj);
++
+     /* Set the default value for the property */
+     object_property_set_int(obj, "strap_mode", ESP32S3_STRAP_MODE_FLASH_BOOT, &error_fatal);
++
++    s->num_gpios = 49;
++    s->out_off = 0x04;
++    s->out1_off = 0x10;
++    s->out_w1ts_off = 0x08;
++    s->out_w1tc_off = 0x0c;
++    s->out1_w1ts_off = 0x14;
++    s->out1_w1tc_off = 0x18;
++    s->enable_off = 0x20;
++    s->enable1_off = 0x2c;
++    s->enable_w1ts_off = 0x24;
++    s->enable_w1tc_off = 0x28;
++    s->enable1_w1ts_off = 0x30;
++    s->enable1_w1tc_off = 0x34;
++    s->in_off = 0x3c;
++    s->in1_off = 0x40;
+ }
+ 
+ /* If we need to override any function from the parent (reset, realize, ...), it shall be done
+diff --git a/hw/i2c/esp32_i2c.c b/hw/i2c/esp32_i2c.c
+index 5f4022f..c89b526 100644
+--- a/hw/i2c/esp32_i2c.c
++++ b/hw/i2c/esp32_i2c.c
+@@ -4,6 +4,7 @@
+ #include "qemu/error-report.h"
+ #include "hw/i2c/esp32_i2c.h"
+ #include "hw/irq.h"
++#include "hw/qdev-properties.h"
+ 
+ static void esp32_i2c_do_transaction(Esp32I2CState * s);
+ static void esp32_i2c_update_irq(Esp32I2CState * s);
+@@ -71,8 +72,11 @@ static uint64_t esp32_i2c_read(void * opaque, hwaddr addr, unsigned int size)
+         return s->int_ena_reg;
+     case A_I2C_INT_ST:
+         return s->int_raw_reg & s->int_ena_reg;
+-    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4):
+-        return s->cmd_reg[(addr - A_I2C_CMD) / 4];
++    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4 - 1):
++        if ((addr - A_I2C_CMD) / 4 < (s->s3_cmdset ? 8 : ESP32_I2C_CMD_COUNT)) {
++            return s->cmd_reg[(addr - A_I2C_CMD) / 4];
++        }
++        return 0;
+     case A_I2C_TIMEOUT:
+         return s->timeout_reg;
+     case A_I2C_SDA_HOLD:
+@@ -137,8 +141,10 @@ static void esp32_i2c_write(void * opaque, hwaddr addr, uint64_t value, unsigned
+         s->int_ena_reg = value;
+         esp32_i2c_update_irq(s);
+         break;
+-    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4):
+-        s->cmd_reg[(addr - A_I2C_CMD) / 4] = value;
++    case A_I2C_CMD ... (A_I2C_CMD + ESP32_I2C_CMD_COUNT * 4 - 1):
++        if ((addr - A_I2C_CMD) / 4 < (s->s3_cmdset ? 8 : ESP32_I2C_CMD_COUNT)) {
++            s->cmd_reg[(addr - A_I2C_CMD) / 4] = value;
++        }
+         break;
+     case A_I2C_TIMEOUT:
+         s->timeout_reg = value;
+@@ -175,9 +181,20 @@ static void esp32_i2c_write(void * opaque, hwaddr addr, uint64_t value, unsigned
+ static void esp32_i2c_do_transaction(Esp32I2CState * s)
+ {
+     bool stop_or_end = false;
+-    for (int i_cmd = 0; i_cmd < ESP32_I2C_CMD_COUNT && !stop_or_end; ++i_cmd) {
++    const int ncmd = s->s3_cmdset ? 8 : ESP32_I2C_CMD_COUNT;
++    for (int i_cmd = 0; i_cmd < ncmd && !stop_or_end; ++i_cmd) {
+         uint32_t cmd = s->cmd_reg[i_cmd];
+         char opcode = FIELD_EX32(cmd, I2C_CMD, OPCODE);
++        if (s->s3_cmdset) {
++            switch (opcode) {
++            case 6: opcode = I2C_OPCODE_RSTART; break;
++            case 1: opcode = I2C_OPCODE_WRITE; break;
++            case 3: opcode = I2C_OPCODE_READ; break;
++            case 2: opcode = I2C_OPCODE_STOP; break;
++            case 4: opcode = I2C_OPCODE_END; break;
++            default: break;
++            }
++        }
+         switch (opcode) {
+             case I2C_OPCODE_RSTART:
+                 i2c_end_transfer(s->bus);
+@@ -261,10 +278,17 @@ static void esp32_i2c_init(Object * obj)
+     fifo8_create(&s->rx_fifo, ESP32_I2C_FIFO_LENGTH);
+ }
+ 
++static Property esp32_i2c_properties[] = {
++    DEFINE_PROP_BOOL("s3_cmdset", Esp32I2CState, s3_cmdset, false),
++    DEFINE_PROP_END_OF_LIST(),
++};
++
+ static void esp32_i2c_class_init(ObjectClass * klass, void * data)
+ {
+     ResettableClass *rc = RESETTABLE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
+     rc->phases.hold = esp32_i2c_reset_hold;
++    device_class_set_props(dc, esp32_i2c_properties);
+ }
+ 
+ static const TypeInfo esp32_i2c_type_info = {
+diff --git a/hw/input/meson.build b/hw/input/meson.build
+index 90a2149..8ae4027 100644
+--- a/hw/input/meson.build
++++ b/hw/input/meson.build
+@@ -10,3 +10,5 @@ system_ss.add(when: 'CONFIG_VIRTIO_INPUT', if_true: files('virtio-input-hid.c'))
+ system_ss.add(when: 'CONFIG_VIRTIO_INPUT_HOST', if_true: files('virtio-input-host.c'))
+ 
+ system_ss.add(when: 'CONFIG_LASIPS2', if_true: files('lasips2.c'))
++
++system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('gt911.c'))
+diff --git a/hw/misc/esp32s3_cache.c b/hw/misc/esp32s3_cache.c
+index ef75966..74b6def 100644
+--- a/hw/misc/esp32s3_cache.c
++++ b/hw/misc/esp32s3_cache.c
+@@ -395,6 +395,16 @@ static IOMMUTLBEntry esp32s3_mmu_region_translate(IOMMUMemoryRegion *iommu, hwad
+     const uint32_t offset = addr % ESP32S3_PAGE_SIZE;
+     const ESP32S3MMUEntry entry = s->mmu[index];
+ 
++    /* An invalid MMU entry must not translate to flash page 0: accesses
++     * through an unmapped external-memory window fault. */
++    if (entry.invalid) {
++        ret.translated_addr = 0;
++        ret.iova = addr - offset;
++        ret.perm = IOMMU_NONE;
++        ret.target_as = NULL;
++        return ret;
++    }
++
+     /* Make sure the virtual and physical addresses are both aligned on ESP32S3_PAGE_SIZE when returned to the caller */
+     ret.translated_addr = entry.page_number * ESP32S3_PAGE_SIZE;
+     ret.iova = addr - offset;
+diff --git a/hw/misc/meson.build b/hw/misc/meson.build
+index dc9ff35..0953645 100644
+--- a/hw/misc/meson.build
++++ b/hw/misc/meson.build
+@@ -334,6 +334,8 @@ if gcrypt.found()
+   ))
+ endif
+ 
++system_ss.add(files('x4pro_sens.c'))
++
+ system_ss.add(when: 'CONFIG_GRLIB', if_true: files('grlib_ahb_apb_pnp.c'))
+ 
+ system_ss.add(when: 'CONFIG_I2C_ECHO', if_true: files('i2c-echo.c'))
+@@ -349,3 +351,5 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
+ 
+ # HPPA devices
+ system_ss.add(when: 'CONFIG_LASI', if_true: files('lasi.c'))
++
++system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('x4pro_i2c.c', 'x4pro_board.c'))
+diff --git a/hw/ssi/meson.build b/hw/ssi/meson.build
+index 4c12114..c254062 100644
+--- a/hw/ssi/meson.build
++++ b/hw/ssi/meson.build
+@@ -18,7 +18,7 @@ system_ss.add(when: 'CONFIG_RISCV_ESP32H4', if_true: files('esp32c3_spi.c', 'esp
+ system_ss.add(when: 'CONFIG_RISCV_ESP32P4', if_true: files('esp32c3_spi.c', 'esp32p4_spi.c'))
+ system_ss.add(when: 'CONFIG_RISCV_ESP32C6', if_true: files('esp32c3_spi.c', 'esp32c6_spi.c'))
+ system_ss.add(when: 'CONFIG_RISCV_ESP32H2', if_true: files('esp32c3_spi.c', 'esp32h2_spi.c'))
+-system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('esp32s3_spi.c'))
++system_ss.add(when: 'CONFIG_XTENSA_ESP32S3', if_true: files('esp32s3_spi.c', 'esp32s3_gpspi.c'))
+ system_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_spi_host.c'))
+ system_ss.add(when: 'CONFIG_BCM2835_SPI', if_true: files('bcm2835_spi.c'))
+ system_ss.add(when: 'CONFIG_PNV_SPI', if_true: files('pnv_spi.c'))
+diff --git a/hw/xtensa/esp32s3.c b/hw/xtensa/esp32s3.c
+index 5a60acf..930369f 100644
+--- a/hw/xtensa/esp32s3.c
++++ b/hw/xtensa/esp32s3.c
+@@ -64,6 +64,15 @@
+ #include "hw/misc/esp32s3_xts_aes.h"
+ #include "hw/misc/esp32s3_pms.h"
+ #include "hw/net/can/esp32s3_twai.h"
++#include "hw/misc/x4pro_sens.h"
++#include "hw/i2c/esp32_i2c.h"
++#include "hw/i2c/i2c.h"
++#include "hw/ssi/esp32s3_gpspi.h"
++#include "hw/display/epd_x4pro.h"
++#include "hw/input/gt911.h"
++#include "hw/misc/x4pro_i2c.h"
++#include "hw/misc/x4pro_board.h"
++#include "chardev/char.h"
+ 
+ #include "cpu_esp32s3.h"
+ 
+@@ -387,7 +396,7 @@ static void esp32s3_init_spi_flash(Esp32s3SocState *ms, BlockBackend* blk)
+                                 qdev_get_gpio_in_named(flash_dev, SSI_GPIO_CS, 0));
+ }
+ 
+-static void esp32s3_machine_init_psram(Esp32s3SocState *ms, uint32_t size_mbytes)
++static void esp32s3_machine_init_psram(Esp32s3SocState *ms, uint32_t size_mbytes, bool octal)
+ {
+     /* PSRAM attached to SPI1, CS1 */
+     DeviceState *spi_master = DEVICE(&ms->spi1);
+@@ -395,6 +404,7 @@ static void esp32s3_machine_init_psram(Esp32s3SocState *ms, uint32_t size_mbytes
+     DeviceState *psram = qdev_new(TYPE_SSI_PSRAM);
+     qdev_prop_set_uint32(psram, "size_mbytes", size_mbytes);
+     qdev_prop_set_uint8(psram, "cs", 1);
++    qdev_prop_set_bit(psram, "is_octal", octal);
+     qdev_realize(psram, spi_bus, &error_fatal);
+     ms->psram = SSI_PSRAM(psram);
+     qdev_connect_gpio_out_named(spi_master, SSI_GPIO_CS, 1,
+@@ -716,7 +726,7 @@ static void esp32s3_soc_add_unimp_device(MemoryRegion *dest, const char* name, h
+     g_free(name_apb);
+ }
+ 
+-static void esp32s3_machine_init(MachineState *machine)
++static void esp32s3_machine_init_common(MachineState *machine, bool x4pro)
+ {
+     DriveInfo *dinfo = drive_get(IF_MTD, 0, 0);
+     BlockBackend* blk = NULL;
+@@ -729,7 +739,7 @@ static void esp32s3_machine_init(MachineState *machine)
+     }
+ 
+     MemoryRegion *sys_mem = get_system_memory();
+-    Esp32s3MachineState *ms = ESP32S3_MACHINE(machine);
++    Esp32s3MachineState *ms = (Esp32s3MachineState *)machine;
+     object_initialize_child(OBJECT(ms), "soc", &ms->esp32s3, TYPE_ESP32S3_SOC);
+     Esp32s3SocState *ss = ESP32S3_SOC(&ms->esp32s3);
+ 
+@@ -801,7 +811,7 @@ static void esp32s3_machine_init(MachineState *machine)
+             esp32s3_init_spi_flash(ss, blk);
+         }
+         if (machine->ram_size > 0) {
+-            esp32s3_machine_init_psram(ss, (uint32_t) (machine->ram_size / MiB));
++            esp32s3_machine_init_psram(ss, (uint32_t) (machine->ram_size / MiB), x4pro);
+         }
+     }
+ 
+@@ -1002,9 +1012,64 @@ static void esp32s3_machine_init(MachineState *machine)
+     esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.rmt", DR_REG_RMT_BASE, 0x1000);
+     esp32s3_soc_add_unimp_device(sys_mem, "esp32s3.iomux", DR_REG_IO_MUX_BASE, 0x2000);
+ 
++    /* SENS/SAR ADC stub (RTC ADC calibration done bit). */
++    {
++        DeviceState *sens = qdev_new(TYPE_X4PRO_SENS);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(sens), &error_fatal);
++        memory_region_add_subregion_overlap(sys_mem, DR_REG_SENS_BASE,
++                                            sysbus_mmio_get_region(SYS_BUS_DEVICE(sens), 0), 1);
++    }
++
+     
+     esp32s3_machine_init_sd(ss);
+ 
++    if (x4pro) {
++        DeviceState *intmatrix = DEVICE(&ss->intmatrix);
++
++        DeviceState *gpspi = qdev_new(TYPE_ESP32S3_GPSPI);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(gpspi), &error_fatal);
++        esp32s3_gpspi_set_gdma(ESP32S3_GPSPI(gpspi), ESP_GDMA(&ss->gdma));
++        memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI2_BASE,
++            sysbus_mmio_get_region(SYS_BUS_DEVICE(gpspi), 0), 1);
++
++        DeviceState *epd = qdev_new(TYPE_X4PRO_EPD);
++        ssi_realize_and_unref(epd, esp32s3_gpspi_get_bus(ESP32S3_GPSPI(gpspi)), &error_fatal);
++        qdev_connect_gpio_out_named(DEVICE(&ss->gpio), "out", 18,
++                                    qdev_get_gpio_in_named(epd, "dc", 0));
++        qdev_connect_gpio_out_named(DEVICE(&ss->gpio), "out", 13,
++                                    qdev_get_gpio_in_named(epd, "cs", 0));
++        qdev_connect_gpio_out_named(DEVICE(&ss->gpio), "out", 14,
++                                    qdev_get_gpio_in_named(epd, "rst", 0));
++
++        const hwaddr i2c_bases[] = { DR_REG_I2C_EXT_BASE, DR_REG_I2C1_EXT_BASE };
++        DeviceState *i2c_dev[2];
++        for (int i = 0; i < 2; i++) {
++            i2c_dev[i] = qdev_new(TYPE_ESP32_I2C);
++            qdev_prop_set_bit(i2c_dev[i], "s3_cmdset", true);
++            sysbus_realize_and_unref(SYS_BUS_DEVICE(i2c_dev[i]), &error_fatal);
++            memory_region_add_subregion_overlap(sys_mem, i2c_bases[i],
++                sysbus_mmio_get_region(SYS_BUS_DEVICE(i2c_dev[i]), 0), 1);
++            sysbus_connect_irq(SYS_BUS_DEVICE(i2c_dev[i]), 0,
++                qdev_get_gpio_in(intmatrix,
++                    i == 0 ? ETS_I2C_EXT0_INTR_SOURCE : ETS_I2C_EXT1_INTR_SOURCE));
++        }
++        I2CBus *i2c_bus = I2C_BUS(qdev_get_child_bus(i2c_dev[0], "i2c"));
++        X4ProGt911State *gt911 = (X4ProGt911State *)i2c_slave_create_simple(
++            i2c_bus, TYPE_X4PRO_GT911, 0x5d);
++        X4ProRtcState *rtc = (X4ProRtcState *)i2c_slave_create_simple(
++            i2c_bus, TYPE_X4PRO_RTC, 0x51);
++        X4ProGaugeState *gauge = (X4ProGaugeState *)i2c_slave_create_simple(
++            i2c_bus, TYPE_X4PRO_GAUGE, 0x63);
++
++        DeviceState *board = qdev_new(TYPE_X4PRO_BOARD);
++        Chardev *chr = qemu_chr_find("x4proctrl");
++        if (chr) {
++            qdev_prop_set_chr(board, "chardev", chr);
++        }
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(board), &error_fatal);
++        x4pro_board_attach(X4PRO_BOARD(board), (Esp32GpioState *)&ss->gpio, X4PRO_EPD(epd), gt911, rtc, gauge);
++    }
++
+     /* Need MMU initialized prior to ELF loading,
+      * so that ELF gets loaded into virtual addresses
+      */
+@@ -1104,6 +1169,16 @@ static ram_addr_t esp32s3_fixup_ram_size(ram_addr_t requested_size)
+     return size;
+ }
+ 
++static void esp32s3_machine_init(MachineState *machine)
++{
++    esp32s3_machine_init_common(machine, false);
++}
++
++static void x4pro_machine_init(MachineState *machine)
++{
++    esp32s3_machine_init_common(machine, true);
++}
++
+ /* Initialize machine type */
+ static void esp32s3_machine_class_init(ObjectClass *oc, void *data)
+ {
+@@ -1116,6 +1191,17 @@ static void esp32s3_machine_class_init(ObjectClass *oc, void *data)
+     mc->fixup_ram_size = esp32s3_fixup_ram_size;
+ }
+ 
++static void x4pro_machine_class_init(ObjectClass *oc, void *data)
++{
++    MachineClass *mc = MACHINE_CLASS(oc);
++    mc->desc = "CrossPoint Xteink X4 Pro board (ESP32-S3, 8MB octal PSRAM)";
++    mc->init = x4pro_machine_init;
++    mc->max_cpus = 2;
++    mc->default_cpus = 2;
++    mc->default_ram_size = 8 * MiB;
++    mc->fixup_ram_size = esp32s3_fixup_ram_size;
++}
++
+ static const TypeInfo esp32s3_info = {
+     .name = TYPE_ESP32S3_MACHINE,
+     .parent = TYPE_MACHINE,
+@@ -1123,9 +1209,17 @@ static const TypeInfo esp32s3_info = {
+     .class_init = esp32s3_machine_class_init,
+ };
+ 
++static const TypeInfo x4pro_info = {
++    .name = MACHINE_TYPE_NAME("crosspoint-x4pro"),
++    .parent = TYPE_MACHINE,
++    .instance_size = sizeof(Esp32s3MachineState),
++    .class_init = x4pro_machine_class_init,
++};
++
+ static void esp32s3_machine_type_init(void)
+ {
+     type_register_static(&esp32s3_info);
++    type_register_static(&x4pro_info);
+ }
+ 
+ type_init(esp32s3_machine_type_init);
+diff --git a/include/hw/dma/esp_gdma.h b/include/hw/dma/esp_gdma.h
+index 406711d..b5c113c 100644
+--- a/include/hw/dma/esp_gdma.h
++++ b/include/hw/dma/esp_gdma.h
+@@ -161,6 +161,8 @@ typedef struct ESPGdmaClass {
+  */
+ bool esp_gdma_get_channel_periph(ESPGdmaState *s, GdmaPeripheral periph, int dir,
+                                      uint32_t* chan);
++bool esp_gdma_get_channel_periph_started(ESPGdmaState *s, GdmaPeripheral periph, int dir,
++                                         uint32_t *chan);
+ 
+ bool esp_gdma_read_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
+ bool esp_gdma_write_channel(ESPGdmaState *s, uint32_t chan, uint8_t* buffer, uint32_t size);
+diff --git a/include/hw/gpio/esp32_gpio.h b/include/hw/gpio/esp32_gpio.h
+index 39d8733..5efee26 100644
+--- a/include/hw/gpio/esp32_gpio.h
++++ b/include/hw/gpio/esp32_gpio.h
+@@ -14,7 +14,7 @@ REG32(GPIO_STRAP, 0x0038)
+ #define ESP32_STRAP_MODE_FLASH_BOOT 0x12
+ #define ESP32_STRAP_MODE_UART_BOOT  0x0f
+ 
+-#define ESP_GPIO_MAX_PINS 40
++#define ESP_GPIO_MAX_PINS 49
+ 
+ /* IO_MUX register bit definitions */
+ #define ESP_IOMUX_FUN_PD_BIT    7
+@@ -29,17 +29,28 @@ typedef struct Esp32GpioState {
+     uint32_t strap_mode;
+     uint32_t strap_offset;
+ 
+-    /* GPIO output loopback state */
+-    uint32_t gpio_out;
+-    uint32_t gpio_enable;
+-    uint32_t gpio_pullup;   /* bitmask: pins with pull-up enabled */
++    /* GPIO output loopback state (64-bit covers S3 pins 0..48) */
++    uint64_t gpio_out;
++    uint64_t gpio_enable;
++    uint64_t gpio_pullup;   /* bitmask: pins with pull-up enabled */
++    uint64_t ext_in;        /* board-driven input levels */
++    uint64_t ext_in_mask;   /* pins overridden by board wiring */
++    uint64_t out_irq_state; /* last level driven on out_irq */
++    qemu_irq out_irq[ESP_GPIO_MAX_PINS];
+     uint32_t out_off;       /* GPIO_OUT_REG offset */
++    uint32_t out1_off;      /* GPIO_OUT1_REG offset (S3 high bank) */
+     uint32_t out_w1ts_off;  /* GPIO_OUT_W1TS_REG offset */
+     uint32_t out_w1tc_off;  /* GPIO_OUT_W1TC_REG offset */
++    uint32_t out1_w1ts_off;
++    uint32_t out1_w1tc_off;
+     uint32_t enable_off;    /* GPIO_ENABLE_REG offset */
++    uint32_t enable1_off;
+     uint32_t enable_w1ts_off;
+     uint32_t enable_w1tc_off;
++    uint32_t enable1_w1ts_off;
++    uint32_t enable1_w1tc_off;
+     uint32_t in_off;        /* GPIO_IN_REG offset */
++    uint32_t in1_off;
+ 
+     /* IO_MUX state */
+     uint32_t iomux_regs[ESP_GPIO_MAX_PINS];
+@@ -49,3 +60,5 @@ typedef struct Esp32GpioState {
+ typedef struct Esp32GpioClass {
+     SysBusDeviceClass parent_class;
+ } Esp32GpioClass;
++
++void esp32_gpio_set_ext_input(Esp32GpioState *s, unsigned pin, int level);
+diff --git a/include/hw/i2c/esp32_i2c.h b/include/hw/i2c/esp32_i2c.h
+index b17dc75..6ec39af 100644
+--- a/include/hw/i2c/esp32_i2c.h
++++ b/include/hw/i2c/esp32_i2c.h
+@@ -24,6 +24,7 @@ typedef struct Esp32I2CState {
+     Fifo8 rx_fifo;
+     Fifo8 tx_fifo;
+     bool trans_ongoing;
++    bool s3_cmdset;
+ 
+     uint32_t ctr_reg;
+     uint32_t timeout_reg;
