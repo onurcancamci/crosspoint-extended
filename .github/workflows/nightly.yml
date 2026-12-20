@@ -160,8 +160,8 @@ jobs:
 
           shopt -s nullglob
           app_assets=(release-app-assets/*.bin)
-          test "${#app_assets[@]}" -eq 5
-          for app in tally calculator chess sudoku backgammon; do
+          test "${#app_assets[@]}" -eq 6
+          for app in tally calculator backgammon chess sudoku poker; do
             compgen -G "release-app-assets/${app}-abi*.bin" >/dev/null || {
               echo "::error::missing validated release asset for ${app}"
               exit 1

@@ -1,22 +1,31 @@
 # CrossPoint fork — X4 Pro agent notes
 
-CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK. This personal fork targets only the Xteink X4 Pro and adds support for standalone SD-card apps that live outside the firmware image.
+CrossPoint Reader is open-source e-ink reader firmware built on the FreeInk SDK. This personal fork targets only the Xteink X4 Pro and adds standalone SD-card apps (Calculator, Backgammon, Chess, Sudoku, Poker and Tally) to the upstream reader; they are not built into the firmware.
 
 ## Target and repository
 
 - Only target: Xteink X4 Pro — ESP32-S3 (dual-core Xtensa LX7), 16 MB flash, 8 MB PSRAM, 480×800 monochrome e-ink panel, GT911 touch, dual frontlight, native 1-bit SDMMC SD card.
 - Upstream device profiles (C3/X3/X4-classic/Sticky/PaperMono/Metalio/Eego/Picco/Onepage/WS397) are not maintained, built or verified in this fork.
 - PlatformIO envs: `x4pro` (default/dev: `LOG_LEVEL=2`, serial test hooks) and `x4pro-gh_release` (CI/releases). Both extend `base` (prebuilt TinyUSB Arduino variant), not `firmware_tuned`.
-- Branch `main` tracks upstream `crosspoint-reader/crosspoint-reader` `develop`; `origin` is the fork remote.
-- `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image) and `-full.bin` (USB first install at `0x0`).
+- Branch `main` tracks upstream `crosspoint-reader/crosspoint-reader` `develop`; `origin` is the fork remote. There is no PR build workflow; `nightly.yml` is the only build/release workflow.
+- `.github/workflows/nightly.yml` merges upstream `develop` into `main` (`--no-ff`, never rebases), builds `x4pro-gh_release`, builds and validates the SD-card apps, sets version `1.0.<run>`, pushes `main` and publishes `crosspoint-<version>-x4pro.bin` (SD/OTA app image), `-full.bin` (USB first install at `0x0`) and the six metadata-named app binaries.
 - `.github/workflows/prebuilt.yml` runs on `main` pushes/dispatches, builds `x4pro-gh_release`, the native simulator and the web-preview baseline, and publishes the prebuilt artifact cache. Only `main` may advance `firmwares/prebuilt/latest.json`.
 - The SD updater accepts only the app-only image; the full image is for a first USB install.
 
 ## Fork additions
 
-- Standalone SD-card apps live in `apps/` and are built into `/Apps/*.bin` outside the firmware repository image. The firmware contains no built-in app code; it only loads `/Apps/*.bin` through its app host.
-- App behavior, build instructions, SDK/API authority and validation live in `apps/README.md`, `docs/building-apps.md`, `docs/apps-sdk.md`, and each `apps/<name>/README.md`. Do not duplicate app implementation details here.
-- Firmware-side app hosting lives under `src/activities/apps/` and `sdk/runtime/`; the app SDK/framework headers and sources live under `include/crosspoint_apps/` and `sdk/`.
+- Standalone SD-card apps live in `apps/` and are built into `/Apps/*.bin` outside the firmware repository image. The firmware contains no built-in Calculator, Backgammon, Chess, Sudoku, Poker, Tally or Toybox code; `AppsActivity` scans only `/Apps/*.bin` and launches them through its app host from **Home → APPS**.
+- `apps/tally/` — standalone SD-card Tally counter example and SDK baseline; docs `apps/tally/README.md`.
+- `apps/calculator/` — standalone SD-card scientific calculator, solver/CAS/grapher; docs `apps/calculator/README.md`.
+- `apps/backgammon/` — standalone SD-card Backgammon app (rules, AI, screens, entrypoint); docs `apps/backgammon/README.md`.
+- `apps/sudoku/` — standalone SD-card Sudoku app; docs `apps/sudoku/README.md`.
+- `apps/chess/` — standalone SD-card Chess app (rules, engine, screens, entrypoint); docs `apps/chess/README.md`.
+- `apps/poker/` — standalone SD-card Texas Hold'em Poker app (core rules, tournament/save, AI, screens, entrypoint); docs `apps/poker/README.md`.
+- App behavior, build instructions, SDK/API authority and validation live in `apps/README.md`, `docs/building-apps.md`, `docs/apps-sdk.md`, and each `apps/<name>/README.md`. Firmware-side app hosting lives under `src/activities/apps/` and `sdk/runtime/`; the app SDK/framework headers and sources live under `include/crosspoint_apps/` and `sdk/`. The full app-side Toybox framework lives only under `sdk/framework/toybox/` (there is no `src/components/toybox/`).
+- `apps/` holds the six SD-card native app sources, built with `scripts/build_app.py` / `scripts/build_apps.py`; docs `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md`.
+- Nightly releases attach six app binaries named from each app's `cp_app_metadata` as `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`, `calculator-abi2-1.bin`, `backgammon-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin`, `poker-abi2-1.bin`), never the firmware version. `scripts/validate_release_apps.py` guards app build size/selectivity/host symbols before publishing.
+- SD state lives under `/.crosspoint/apps/<id>/`: calculator `{calc.cfg,calc.hist,calc.vars}`, backgammon `{backgammon.cfg,backgammon.sav}`, sudoku `sudoku.sav`, chess `{chess.cfg,chess.sav}`, poker `{poker.cfg,poker.sav}`, tally `state`. Saves survive OTA.
+- Calculator, Sudoku, Chess UI/rules and the app-side Toybox framework are ported from CrossPlay (MIT); chess piece art is the MIT celtic set (`licenses/celtic-chess.txt`). Poker, Backgammon and Tally rules/art are original to this fork.
 
 ## FreeInk SDK
 
@@ -145,8 +154,9 @@ When a task changes firmware code and consequently builds a firmware image to ve
 Docs are not authoritative and may lag the code; current source and `platformio.ini` are the source of truth.
 
 - `docs/contributing/` — architecture, development workflow, getting started, testing/debugging, touch and UI.
-- `docs/` — `file-formats.md`, `i18n.md`, `build-cache.md`, `building-apps.md`, `apps-sdk.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
-- `apps/README.md` and each `apps/<name>/README.md` — standalone app folders, build commands and behavior.
+- `docs/` — `file-formats.md`, `i18n.md`, `build-cache.md`, `building-apps.md`, `apps-sdk.md`, `app-store.md`, `sd-card-fonts.md`, `sd-plugins.md`, `plugin-events.md`, `webserver-endpoints.md`, `webserver.md`, `dictionary.md`, `activity-manager.md`, `controls.md`.
+- `apps/README.md` and each `apps/<name>/README.md` — standalone app folders, build commands, behavior, data and verification.
+- `docs/building-apps.md`, `docs/apps-sdk.md`, `apps/README.md` — SD-card native app onboarding guide, SDK reference, folder layout, build and release workflow.
 - `USER_GUIDE.md` — end-user documentation.
 - `SCOPE.md` — upstream scope (says no interactive apps); this fork intentionally adds standalone apps, with the app docs above as authority.
 
