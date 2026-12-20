@@ -42,6 +42,7 @@ add_sources("backgammon", "$PROJECT_DIR/apps/backgammon", "+<*.cpp>")
 add_sources("chess", "$PROJECT_DIR/apps/chess", "+<*.cpp>")
 add_sources("sudoku", "$PROJECT_DIR/apps/sudoku", "+<*.cpp>")
 add_sources("poker", "$PROJECT_DIR/apps/poker", "+<*.cpp>")
+add_sources("reading_stats", "$PROJECT_DIR/apps/reading-stats", "+<*.cpp>")
 
 # App-side SDK helpers and the framework/font cuts referenced by those apps.
 add_sources("runtime", "$PROJECT_DIR/sdk/runtime", "+<cp_app_support.cpp>")

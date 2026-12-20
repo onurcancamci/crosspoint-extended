@@ -1,0 +1,13 @@
+{"doc":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","start":1714935600,"secs":1800,"tz":60,"from":100,"to":1200,"title":"The Clockwork Garden","path":"/Books/The Clockwork Garden.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"doc":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","start":1715029200,"secs":2400,"tz":60,"from":1200,"to":2100,"title":"The Clockwork Garden","path":"/Books/The Clockwork Garden.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"doc":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","start":1715365800,"secs":900,"tz":60,"from":2100,"to":2800,"title":"The Clockwork Garden","path":"/Books/The Clockwork Garden.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"doc":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","start":1715457600,"secs":3600,"tz":60,"from":2800,"to":4100,"title":"The Clockwork Garden","path":"/Books/The Clockwork Garden.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"start":123,"secs":45,"tz":"bad","title":"unfinished"
+{"doc":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","start":1715551200,"secs":1200,"tz":60,"from":4100,"to":4600,"title":"The Clockwork Garden","path":"/Books/The Clockwork Garden.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"doc":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","start":1715785200,"secs":4200,"tz":-300,"from":0,"to":1500,"title":"Field Notes of a Cartographer","path":"/Books/Field Notes of a Cartographer.epub","future":{"source":"synthetic-fixture","tags":["preview"]}}
+{"doc":"dddddddddddddddddddddddddddddddd","start":1715947200,"secs":300,"tz":0,"from":0,"to":500,"title":"Cafe \"Notes\"","path":"/Books/Cafe Notes.epub"}
+{"doc":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","start":1715875200,"secs":1500,"tz":-300,"from":1500,"to":2500,"title":"Field Notes of a Cartographer","path":"/Books/Field Notes of a Cartographer.epub","future":{"source":"synthetic-fixture","tags":["preview"]}}
+{"doc":"cccccccccccccccccccccccccccccccc","start":1716075000,"secs":600,"tz":60,"from":0,"to":900,"title":"A Quiet Atlas","path":"/Books/A Quiet Atlas.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"doc":"cccccccccccccccccccccccccccccccc","start":1716109200,"secs":2750,"tz":60,"from":900,"to":10000,"title":"A Quiet Atlas","path":"/Books/A Quiet Atlas.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"doc":"cccccccccccccccccccccccccccccccc","start":1716199200,"secs":1900,"tz":60,"from":10000,"to":10000,"title":"A Quiet Atlas","path":"/Books/A Quiet Atlas.epub","future":{"source":"synthetic-fixture","tags":["preview"]},"clk":1}
+{"doc":"partial","start":1716230000,"secs":60,"title":"partial

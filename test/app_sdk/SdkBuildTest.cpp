@@ -302,6 +302,52 @@ TEST(AppSdkBuild, PokerAppLinksOnlyUsedFrameworkAndFontCuts) {
   EXPECT_EQ(bytes.find("cp_sdk_draw_status_header"), std::string::npos);
 }
 
+TEST(AppSdkBuild, ReadingStatsAppLinksOnlyUsedFrameworkAndFontCuts) {
+  if (!xtensaToolchainAvailable()) GTEST_SKIP() << "Xtensa toolchain not installed";
+  const std::string root = CROSSPOINT_REPO_ROOT;
+  const std::string out = "/tmp/crosspoint_sdk_reading_stats.bin";
+  buildApp(root, "apps/reading-stats", out);
+  const std::string bytes = readFile(out);
+  ASSERT_GT(bytes.size(), 64u);
+  ASSERT_LT(bytes.size(), 4u * 1024u * 1024u);
+  EXPECT_EQ(bytes.compare(0, 4,
+                          "\x7f"
+                          "ELF"),
+            0);
+  expectLoads(root, bytes, "reading-stats");
+
+  const std::string report = readFile(out + ".sdk.json");
+  EXPECT_NE(report.find("sdk/framework/toybox/ToyboxFonts.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("freeink-sdk/libs/ui/FreeInkUI/src/FreeInkUI.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("sdk/framework/toybox/fonts/toybox_10.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("sdk/framework/toybox/fonts/toybox_20.cpp"), std::string::npos) << report;
+  EXPECT_NE(report.find("sdk/framework/toybox/fonts/toybox_30.cpp"), std::string::npos) << report;
+  EXPECT_EQ(report.find("calc_"), std::string::npos) << report;
+  EXPECT_EQ(report.find("instrument_"), std::string::npos) << report;
+  EXPECT_EQ(report.find("reading_serif"), std::string::npos) << report;
+  EXPECT_EQ(report.find("ToyboxKeyboard"), std::string::npos) << report;
+  EXPECT_EQ(report.find("ToyboxSeed"), std::string::npos) << report;
+  EXPECT_EQ(report.find("unused_panel"), std::string::npos) << report;
+  EXPECT_EQ(report.find("status_panel"), std::string::npos) << report;
+
+  EXPECT_NE(bytes.find("cp_sdk_font_toybox_10"), std::string::npos);
+  EXPECT_NE(bytes.find("cp_sdk_font_toybox_20"), std::string::npos);
+  EXPECT_NE(bytes.find("cp_sdk_font_toybox_30"), std::string::npos);
+  EXPECT_NE(bytes.find("cp_app_entry"), std::string::npos);
+  EXPECT_NE(bytes.find("/.crosspoint/reading_sessions.jsonl"), std::string::npos);
+  EXPECT_NE(report.find("cp_storage_open_path"), std::string::npos) << report;
+  EXPECT_NE(report.find("cp_storage_close"), std::string::npos) << report;
+  EXPECT_NE(report.find("cp_malloc_psram"), std::string::npos) << report;
+  EXPECT_NE(report.find("cp_free"), std::string::npos) << report;
+  EXPECT_EQ(report.find("cp_storage_write"), std::string::npos) << report;
+  EXPECT_EQ(report.find("cp_storage_open\""), std::string::npos) << report;
+  EXPECT_EQ(bytes.find("cp_sdk_font_calc_"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_font_instrument_"), std::string::npos);
+  EXPECT_EQ(bytes.find("cp_sdk_font_reading_"), std::string::npos);
+  EXPECT_EQ(bytes.find("_ZN6toybox4seedEv"), std::string::npos);
+  EXPECT_EQ(bytes.find("drawSearchKeyboard"), std::string::npos);
+}
+
 TEST(AppSdkBuild, SudokuAppLinksOnlyUsedFrameworkAndFontCuts) {
   if (!xtensaToolchainAvailable()) GTEST_SKIP() << "Xtensa toolchain not installed";
   const std::string root = CROSSPOINT_REPO_ROOT;
