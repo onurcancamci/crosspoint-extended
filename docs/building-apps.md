@@ -122,8 +122,25 @@ build/apps` only when you need all app binaries. The build logs report what was
 restored and each `[app]`/`[firmware]` object compiled; with a valid cache no
 firmware translation unit compiles.
 
-Run the native baseline with `.pio/build/simulator_x4_pro/program`. For the
-browser preview, serve it with `python3 web-preview/serve.py 8099`, open
+Run the native baseline with `.pio/build/simulator_x4_pro/program`. The
+PlatformIO simulator build needs SDL2 on both platforms: macOS uses
+`brew install sdl2` with Xcode Command Line Tools and needs no OpenSSL package
+(CommonCrypto and host `curl` are used); Linux/WSL also needs OpenSSL headers,
+e.g. `sudo apt install libsdl2-dev libssl-dev`. On macOS you can also build and
+launch the native AppKit wrapper, which runs the same
+`pio run -e simulator_x4_pro` build and shows build plus simulator/firmware logs
+(`[SIM] SCREEN:` included) in one window:
+
+```bash
+scripts/build_macos_simulator_app.sh
+open "build/macos/CrossPoint Simulator.app"
+```
+
+See [`macos/README.md`](../macos/README.md) for prerequisites, repo selection and
+the manual macOS smoke test. CI runs on Linux, so macOS app verification is
+manual.
+
+For the browser preview, serve it with `python3 web-preview/serve.py 8099`, open
 `http://127.0.0.1:8099/`, import the changed app from the **Import apps** panel
 (or place its `.bin` under `/Apps/` in the virtual SD card), and capture a
 screenshot for UI verification. The cache restore marker and web-preview
@@ -337,7 +354,7 @@ the reader.
   Internal DRAM is not used as an app-loading fallback, so launch fails cleanly
   on PSRAM allocation failure.
 - One app runs at a time; apps are trusted native code and are not sandboxed.
-- The Linux simulator and browser preview cannot execute arbitrary Xtensa
+- The native simulator and browser preview cannot execute arbitrary Xtensa
   `.bin` files. They compile the bundled `apps/tally`, `apps/calculator`,
   `apps/backgammon`, `apps/chess`, `apps/sudoku`, `apps/poker` and
   `apps/reading-stats` sources for

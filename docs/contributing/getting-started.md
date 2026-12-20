@@ -114,6 +114,35 @@ the default Linux/macOS PlatformIO directory; on Windows use
 Keep both core pins aligned with CI when updating the toolchain. After setup,
 use the [normal build command](#build).
 
+## Simulator
+
+The native simulator is separate from firmware builds. On macOS, install SDL2
+and Xcode Command Line Tools only (no OpenSSL package is required):
+
+```sh
+xcode-select --install
+brew install sdl2
+pio run -e simulator_x4_pro
+.pio/build/simulator_x4_pro/program
+```
+
+On Linux/WSL, install SDL2 and OpenSSL development headers, for example
+`sudo apt install libsdl2-dev libssl-dev`, then use the same build/run
+commands. Set `CROSSPOINT_SIM_SCREEN_TEXT=1` if you want `[SIM] SCREEN:` text
+lines in the logs.
+
+macOS also has a double-clickable AppKit scaffold that wraps the same PlatformIO
+build and streams build plus simulator/firmware logs in its window:
+
+```sh
+scripts/build_macos_simulator_app.sh
+open "build/macos/CrossPoint Simulator.app"
+```
+
+See [macos/README.md](../../macos/README.md) for repo selection, `pio`
+resolution and the manual macOS smoke checklist. CI runs on Linux, so the
+macOS app build and smoke test are verified manually.
+
 ## Flash
 
 ```sh
