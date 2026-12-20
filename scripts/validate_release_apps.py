@@ -29,7 +29,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import build_app  # noqa: E402
 
-REQUIRED_APPS = ("tally", "calculator", "chess", "sudoku", "poker")
+REQUIRED_APPS = ("tally", "calculator", "backgammon", "chess", "sudoku", "poker")
 MANIFEST_PATH = REPO_ROOT / "sdk" / "framework" / "sdk_sources.json"
 APPELF_HEADER = REPO_ROOT / "lib" / "AppRuntime" / "AppElf.h"
 META_MAGIC = 0x50415043  # "CPAP"

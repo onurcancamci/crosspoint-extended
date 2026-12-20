@@ -7,15 +7,15 @@ build/runtime rules, see [`docs/apps-sdk.md`](apps-sdk.md).
 ## Orientation
 
 CrossPoint loads apps from `/Apps/*.bin` on the SD card; the firmware contains no
-built-in app code (no built-in Calculator, Sudoku, Chess, Poker, Tally or Toybox).
+built-in app code (no built-in Calculator, Backgammon, Sudoku, Chess, Poker, Tally or Toybox).
 
 - **Built-in firmware features** are compiled into the firmware image with the
   rest of the reader.
 - **Standalone SD-card apps** are native Xtensa `.bin` files built against the
   public App SDK. They are copied to `/Apps/` on the SD card and launched from
   **Home → APPS** without rebuilding or reflashing the firmware. The fork's
-  Calculator, Sudoku, Chess, Poker and Tally apps are standalone SD-card apps,
-  and developers can build their own. `/Apps/` is the only app source; a missing or
+  Calculator, Backgammon, Sudoku, Chess, Poker and Tally apps are standalone SD-card apps, and
+  developers can build their own. `/Apps/` is the only app source; a missing or
   empty directory simply shows an empty Apps list.
 
 This guide covers standalone SD-card apps only.
@@ -53,6 +53,120 @@ You need:
 Running an app on hardware requires a supported PSRAM device with the fork
 firmware installed and a copy of the built `.bin` under `/Apps/`.
 
+## Prebuilt cache workflow for app work
+
+App work should compile only app translation units, never firmware translation
+units. The prebuilt artifact cache (`firmwares/prebuilt/latest.json`) provides
+the latest verified X4 Pro firmware binaries, native simulator build tree and
+web-preview firmware objects/baseline built from `main`; the separate sccache
+object cache accelerates C/C++ compiles. Both are described in
+[`docs/build-cache.md`](build-cache.md). Aglio containers have an empty disk,
+so restore the cache before building/testing in each new container.
+
+### Prerequisites and restore
+
+The checkout must be at a commit whose firmware inputs match `latest.json`.
+Restore reads the same environment variables used by the other S3 scripts
+(`AWS_BUCKET_NAME`, `AWS_USER_ID`, `AWS_USER_KEY`; optional
+`AWS_REGION`/`AWS_DEFAULT_REGION` and `AWS_ENDPOINT_URL`/`S3_ENDPOINT_URL`) and
+never prints them. If S3 credentials are unavailable or the network is down,
+the command fails open with a concise notice and fallback instructions.
+
+```bash
+# Default profile: firmware binaries + simulator + web-preview objects/baseline
+python3 scripts/prebuilt_cache.py download --profile all
+
+# Or restore one component:
+python3 scripts/prebuilt_cache.py download --profile simulator
+python3 scripts/prebuilt_cache.py download --profile web-preview
+python3 scripts/prebuilt_cache.py download --profile firmware
+```
+
+Profiles and restore locations (all ignored/build paths; tracked files are
+never modified):
+
+| Profile | Restores |
+| --- | --- |
+| `firmware` | `build/prebuilt/firmware/crosspoint-<version>-x4pro.bin`, `-full.bin`, `provenance.json` |
+| `simulator` | `.pio/build/project.checksum`, `.pio/build/simulator_x4_pro/` (objects, `program`, marker), `.pio/libdeps/simulator_x4_pro/`, `.cache/.sconsign*.dblite`, and ignored generated headers under `src/*.generated.h` / `lib/I18n/` |
+| `web-preview` | `web-preview/build/.build/obj/` firmware objects/meta, baseline `web-preview/emulator/`, and baseline app bins seeded into `build/apps/` |
+
+The script validates schema, keys, sizes and SHA-256 checksums and writes
+markers. A `firmware-key` mismatch refuses restore because the branch changed
+firmware inputs; a `preview-key` mismatch refuses only web-preview. If only
+`apps-key` differs (app source changes), firmware/simulator/web-preview
+objects are still restored and the changed app is compiled and linked. Repeat
+downloads are idempotent.
+
+### Compile only the changed app
+
+```bash
+# Xtensa SD-card binary for the changed app only
+python3 scripts/build_app.py apps/<name> --output build/apps/<name>.bin
+
+# Native simulator: restored firmware objects stay up to date; SCons compiles
+# only restored app translation units + link
+pio run -e simulator_x4_pro
+
+# Browser web preview: generate the compile database (no firmware compile),
+# then compile only app objects and link against restored firmware objects
+pio run -e simulator_x4_pro -t compiledb
+source ~/emsdk/emsdk_env.sh
+python3 web-preview/build/build.py --apps-dir build/apps
+```
+
+`build/apps/` is seeded with baseline bundled apps by the web-preview restore;
+passing `--apps-dir build/apps` reuses the app you just rebuilt and does not
+rebuild all bundled apps. Use `python3 scripts/build_apps.py --output-dir
+build/apps` only when you need all app binaries. The build logs report what was
+restored and each `[app]`/`[firmware]` object compiled; with a valid cache no
+firmware translation unit compiles.
+
+Run the native baseline with `.pio/build/simulator_x4_pro/program`. For the
+browser preview, serve it with `python3 web-preview/serve.py 8099`, open
+`http://127.0.0.1:8099/`, import the changed app from the **Import apps** panel
+(or place its `.bin` under `/Apps/` in the virtual SD card), and capture a
+screenshot for UI verification. The cache restore marker and web-preview
+`preview-key` marker make incompatible object reuse impossible: changed headers
+or `web-preview/build` inputs clear incompatible objects instead of mixing
+stale ones.
+
+### Fallback: full simulator/web-preview build
+
+If `latest.json` is missing, the package is corrupt, S3 is unreachable, or the
+branch changes firmware inputs (`firmware-key` mismatch), do **not** use stale
+objects. Run the full build and report the fallback in the task summary:
+
+```bash
+pio run -e simulator_x4_pro
+pio run -e simulator_x4_pro -t compiledb
+source ~/emsdk/emsdk_env.sh
+python3 web-preview/build/build.py
+```
+
+The last command builds all bundled SD-card apps into `build/apps` unless
+`--apps-dir DIR` is passed. Firmware binaries are not required for app-only
+work; if you explicitly need a firmware image, build it with
+`pio run -e x4pro-gh_release` (or `pio run -e x4pro` for development).
+
+### Cache troubleshooting
+
+- **Missing credentials / network / S3 error:** `prebuilt_cache.py` prints a
+  non-sensitive notice, fallback commands and exits nonzero; run the full build
+  fallback above. Never print or echo S3 variables.
+- **`firmware-key mismatch`:** the branch changed firmware-affecting inputs
+  (`src/`, `lib/`, `sdk/`, config, etc.) relative to `latest.json`. Use the
+  full fallback until a main workflow publishes a new package.
+- **`preview-key mismatch`:** only `web-preview/build/` or other web-preview
+  build inputs changed; simulator restore still works, but rebuild the web
+  preview with the full fallback (or run `build.py --clean`).
+- **Checksum/schema/key error:** the package or pointer is corrupt or unsafe;
+  restore refuses to extract it and exits nonzero. Fall back to a full build.
+- **Stale objects:** restored simulator/web-preview paths carry markers tied to
+  the current keys. If firmware inputs change after restore, the simulator
+  pre-build guard clears its build tree and `build.py` clears incompatible
+  web-preview objects before compiling.
+
 ## Build and run an existing app
 
 Start with the Tally example from the repository root:
@@ -74,10 +188,11 @@ rebooting; Back exits to the Apps menu. Tally stores its count at
 
 Nightly releases also attach validated, metadata-named app assets
 `<app>-abi<required_abi>-<app_version>.bin` (currently `tally-abi2-1.bin`,
-`calculator-abi2-1.bin`, `chess-abi2-2.bin`, `sudoku-abi2-1.bin` and
-`poker-abi2-1.bin`). Copy a
+`calculator-abi2-1.bin`, `backgammon-abi2-1.bin`, `chess-abi2-2.bin`,
+`sudoku-abi2-1.bin` and `poker-abi2-1.bin`). Copy a
 release `.bin` into `/Apps/` the same way; the filename does not need to match
-the app id.
+the app id. Nightly releases also attach `apps.json` for the built-in App Store
+(**Home → APPS → App Store**); see [`docs/app-store.md`](app-store.md).
 
 To choose the output path, pass `--output`:
 
@@ -97,8 +212,8 @@ python3 scripts/build_apps.py --output-dir build/apps
 ```
 
 This writes `build/apps/tally.bin`, `build/apps/calculator.bin`,
-`build/apps/chess.bin`, `build/apps/sudoku.bin` and `build/apps/poker.bin` (plus
-each app's `.sdk.json` report). Run `python3 scripts/build_apps.py --help` for
+`build/apps/backgammon.bin`, `build/apps/chess.bin`, `build/apps/sudoku.bin` and
+`build/apps/poker.bin` (plus each app's `.sdk.json` report). Run `python3 scripts/build_apps.py --help` for
 `--apps-dir` and the default output directory.
 
 ### Read the SDK report
@@ -108,7 +223,7 @@ name, output path, the exact runtime sources, SDK framework sources and font
 cuts linked into the app, the selected components, and the `cp_*` host symbols
 the app references. Use it to confirm that optional framework components or
 font cuts were linked as expected and that the app only references public host
-symbols. For a release-style check of all five built apps, run
+symbols. For a release-style check of all six built apps, run
 `python3 scripts/validate_release_apps.py --input-dir <dir>` on a directory such
 as `build/apps` from `build_apps.py`; it validates metadata, size, selective
 linkage and the host symbol allowlist, and `--output-dir <dir>` stages
@@ -224,7 +339,8 @@ the reader.
 - One app runs at a time; apps are trusted native code and are not sandboxed.
 - The Linux simulator and browser preview cannot execute arbitrary Xtensa
   `.bin` files. They compile the bundled `apps/tally`, `apps/calculator`,
-  `apps/chess`, `apps/sudoku` and `apps/poker` sources for the host/wasm target and run the
+  `apps/backgammon`, `apps/chess`, `apps/sudoku` and `apps/poker` sources for
+  the host/wasm target and run the
   matching app when its `.bin` is opened from `/Apps/`. Apps not bundled with
   the simulator still show an unsupported-platform error screen. The web
   preview's **Import apps** panel lists the built app binaries packaged with the
@@ -248,6 +364,7 @@ sandboxed and do not run on other architectures.
   public declarations and constants.
 - [`apps/README.md`](../apps/README.md) — app folders and build commands.
 - Working examples: [`apps/tally/`](../apps/tally/README.md),
+  [`apps/backgammon/`](../apps/backgammon/README.md),
   [`apps/chess/`](../apps/chess/README.md),
   [`apps/poker/`](../apps/poker/README.md),
   [`examples/apps/smoke/`](../examples/apps/smoke/README.md) and

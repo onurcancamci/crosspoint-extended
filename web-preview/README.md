@@ -17,6 +17,33 @@ git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
 ~/emsdk/emsdk install 6.0.6 && ~/emsdk/emsdk activate 6.0.6
 ```
 
+## Prebuilt cache
+
+In a fresh container, restore the trusted prebuilt firmware objects and
+baseline preview instead of compiling firmware sources:
+
+```bash
+python3 scripts/prebuilt_cache.py download --profile web-preview
+```
+
+Then rebuild only your changed SD-card app and relink:
+
+```bash
+python3 scripts/build_app.py apps/<name> --output build/apps/<name>.bin
+pio run -e simulator_x4_pro -t compiledb
+source ~/emsdk/emsdk_env.sh
+python3 web-preview/build/build.py --apps-dir build/apps
+```
+
+`web-preview` restores firmware objects to `web-preview/build/.build/` and the
+baseline bundle to `web-preview/emulator/`, validating `preview-key` and
+checksums. If `latest` is missing/corrupt, S3 is unavailable, or firmware
+inputs changed (`firmware-key` mismatch), the restore command exits with
+fallback instructions; run a full build with `python3
+web-preview/build/build.py` (and `pio run -e simulator_x4_pro -t compiledb`
+first). See [`docs/building-apps.md`](../docs/building-apps.md) and
+[`docs/build-cache.md`](../docs/build-cache.md).
+
 ## Build and run locally
 
 From a clean checkout:
@@ -72,17 +99,16 @@ metadata only and never changes the path-safe build id.
 ## Native SD apps in the preview
 
 The preview includes an **Import apps** panel in the virtual SD card header.
-It lists the app builds packaged with this preview (Tally, Calculator, Chess,
-Sudoku and Poker) and an app's **Import** button writes its `.bin` to `/Apps/`
+It lists the app builds packaged with this preview (Tally, Calculator,
+Backgammon, Chess, Sudoku and Poker) and an app's **Import** button writes its `.bin` to `/Apps/`
 on the simulated SD card, creating `/Apps` if needed. The same panel is available in
 the published/versioned preview because `publish.py` copies
 `emulator/apps/` alongside the firmware assets.
 
 The simulator build cannot execute arbitrary Xtensa machine code from
 `/Apps/*.bin`. It compiles the bundled `apps/tally`, `apps/calculator`,
-`apps/chess`, `apps/sudoku` and `apps/poker` sources for the browser target, so
-importing any of them and opening it from **Home → APPS** runs the app in the
-preview
+`apps/backgammon`, `apps/chess`, `apps/sudoku` and `apps/poker` sources for the browser
+target, so importing any of them and opening it from **Home → APPS** runs the app in the preview
 (including the control center and Home-key exit path). The import panel still
 copies the matching `.bin` files to `/Apps/` so the device builds and metadata
 stay the same. External Xtensa `.bin` files uploaded with the SD card panel are
@@ -131,8 +157,10 @@ branch name, or to the HEAD commit subject when the branch is `main`, `master`
 or detached (falling back to the version when unavailable), and can be
 overridden with `--title` or `WEB_PREVIEW_TITLE`. Build ids keep the timestamp
 plus short SHA format (with optional `-dirty`), so slashes and spaces in the
-title never enter S3 keys or filesystem paths. The firmware version string
-embeds the same short SHA/dirty suffix.
+title never enter S3 keys or filesystem paths. Cached firmware objects compile
+with the stable `dev-simulator` `CROSSPOINT_VERSION` define so they remain
+reusable across app-only and doc-only commits; the real short SHA/dirty version
+is recorded in `provenance.json`.
 
 ## Publish to S3
 

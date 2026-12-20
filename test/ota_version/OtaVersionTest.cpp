@@ -32,3 +32,12 @@ TEST(OtaVersion, BuildMetadataDoesNotAffectPrecedence) {
   EXPECT_TRUE(ota_version::isNewerThan("2.1.1", "2.1.0+slim"));
   EXPECT_FALSE(ota_version::isNewerThan("2.1.0", "2.1.1+slim"));
 }
+
+TEST(OtaVersion, LegacyConcatenatedNightlyVersions) {
+  // Old nightly builds produced 1.0.<run>2.1.0 for release tag 1.0.<run>.
+  EXPECT_FALSE(ota_version::isNewerThan("1.0.25", "1.0.252.1.0"));
+  EXPECT_TRUE(ota_version::isNewerThan("1.0.26", "1.0.252.1.0"));
+  EXPECT_TRUE(ota_version::isNewerThan("1.0.25", "1.0.242.1.0"));
+  EXPECT_TRUE(ota_version::isNewerThan("1.0.2", "1.0.12.1.0"));
+  EXPECT_FALSE(ota_version::isNewerThan("1.0.1", "1.0.12.1.0"));
+}

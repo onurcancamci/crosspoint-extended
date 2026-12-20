@@ -899,6 +899,98 @@ Then, for GSUB and then GPOS: `stageCount` and `lookupCount` (`u16` each),
 run after it, `u8` reserved) and `lookupCount` lookups (`u16` lookup index,
 `u8` lookup flags, `u8` reserved, `u32` mask).
 
+## SD app cache (`/.crosspoint/apps.cache`)
+
+`AppsActivity` persists the resolved list of eligible `/Apps/*.bin` apps so
+reopening Home → APPS does not reopen and parse every app ELF for metadata. The
+file is safe to delete; a missing, truncated, corrupt or old-version cache is
+treated as a plain miss and rebuilt on the next Apps open. It is written only on
+a miss (or when the live listing changes), via the temp file
+`/.crosspoint/apps.cache.tmp` and `Storage.replaceFile()`. No cache entries are
+retained in RAM outside the Apps menu.
+
+All fields are little-endian. Bounds are enforced on both encode and decode:
+maximum 256 records, maximum cache file size 80,140 bytes, max path/filename
+133/127 bytes, and max resolved display name 127 bytes (metadata names are
+limited to 47 bytes, filename-stem fallbacks fit the filename bound), max app
+id 31 bytes.
+
+### Header (12 bytes)
+
+| Field | Type | Meaning |
+|---|---|---|
+| magic | `char[4]` | `CPAC` (0x43 0x50 0x41 0x43) |
+| version | `u16` | 2 |
+| reserved | `u16` | 0 |
+| entryCount | `u32` | number of records that follow (0–256) |
+
+### Records (repeated `entryCount` times, display-name order)
+
+| Field | Type | Meaning |
+|---|---|---|
+| pathLen | `u8` | byte length of path, 1–133 |
+| path | `char[pathLen]` | `/Apps/<filename>`, where filename is 1–127 bytes, not a dotfile, and ends in `.bin` case-insensitively |
+| fileSize | `u64` | size of the app file in bytes, from the directory entry |
+| modificationTime | `u32` | packed FAT modification date/time from `HalFile::modificationTime()` |
+| displayNameLen | `u8` | byte length of resolved display name, 1–127 |
+| displayName | `char[displayNameLen]` | metadata display name when valid metadata exists, otherwise the filename stem |
+| flags | `u8` | bit 0 set when metadata fields below are valid; other bits must be 0 |
+| appVersion | `u16` | `cp_app_metadata_t.app_version` (0 when metadata is invalid) |
+| requiredAbi | `u32` | `cp_app_metadata_t.required_abi` (0 when metadata is invalid) |
+| idLen | `u8` | byte length of app id, 0 when metadata is invalid, otherwise 1–31 |
+| id | `char[idLen]` | `cp_app_metadata_t.id`, `[A-Za-z0-9._-]`, not `.` or `..` |
+
+Records carry parsed app metadata for the App Store status merge; `AppHostActivity`
+still parses metadata itself when launching an app. Paths and display names must not
+contain NUL bytes. The record layout is exact: truncated files, trailing bytes, bad
+magic/version/reserved/flags values, invalid ids, and malformed or oversized records
+reject the whole cache as a miss. Version 1 caches are treated as a miss and rebuilt.
+
+### Invalidation
+
+On each Apps menu open the scanner lazily lists `/Apps` top-level directory
+entries (skipping directories, dotfiles and non-`.bin` names) and reads each
+candidate's name, size and modification time without opening the `.bin`. The
+cache is a hit only when its records match the filtered listing as an unordered
+multiset on path + fileSize + modificationTime and the counts are equal. Ignored
+files and directory enumeration order do not invalidate it. Adding, removing,
+renaming or replacing an eligible app changes path/size/mtime and triggers a
+full metadata rescan and cache rewrite. A missing `/Apps` is a valid empty
+listing; an open/read I/O error returns no entries for that open without
+overwriting an existing cache.
+
+## App Store catalog cache (`/.crosspoint/app-store.json`)
+
+The App Store persists the last successfully validated catalog at
+`/.crosspoint/app-store.json` in catalog schema version 1:
+
+```json
+{
+  "schema": 1,
+  "apps": [
+    {
+      "id": "calculator",
+      "name": "Calculator",
+      "version": 1,
+      "required_abi": 2,
+      "size": 12345,
+      "sha256": "<64 lowercase hex chars>",
+      "download_url": "https://github.com/.../<asset>.bin"
+    }
+  ]
+}
+```
+
+Limits: body at most 64 KiB, at most 64 entries. Entries are validated on both
+fetch and cache load with the same rules as the App Store contract in
+[`docs/app-store.md`](app-store.md): `id` 1–31 bytes of `[A-Za-z0-9._-]` (not
+`.`/`..`), `name` 1–47 UTF-8 bytes, `version` 1–65535, `required_abi` > 0,
+`size` 1..4 MiB, 64-hex `sha256`, and an absolute `https://` download URL.
+Invalid entries are dropped; unknown fields are ignored. An invalid cache is
+ignored (and removed) on open without triggering network work. The file is
+written atomically through `/.crosspoint/app-store.json.tmp` and
+`Storage.replaceFile()` only after a fetch, parse and validation succeed.
+
 ## Clipping store (`/.crosspoint/clippings/epub_<path-hash>.bin`)
 
 Version 4 retains the version 3 header and page-local range fields. After each

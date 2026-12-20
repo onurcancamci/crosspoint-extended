@@ -229,7 +229,7 @@ Implemented files/areas:
   scanner.
 - `include/crosspoint_apps/` — public C SDK header(s) included by apps and
   implemented by firmware.
-- `apps/tally/`, `apps/calculator/`, `apps/chess/`, `apps/sudoku/` — app sources
+- `apps/tally/`, `apps/calculator/`, `apps/backgammon/`, `apps/chess/`, `apps/sudoku/` — app sources
   and READMEs; the full app-side Toybox framework lives under
   `sdk/framework/toybox/` and is compiled only into apps.
 - `scripts/build_app.py` / `scripts/build_apps.py` — build app ELFs with the

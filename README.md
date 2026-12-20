@@ -2,7 +2,7 @@
 
 This is a fork of [upstream CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) focused on application support.
 
-The firmware ships the reader and built-in firmware features; it contains no built-in app code. Calculator, Sudoku, Chess, Poker and Tally are standalone SD-card apps built as `.bin` files, copied to `/Apps/`, and launched from **Home → APPS** without rebuilding or reflashing the firmware. Developers can build their own with the public App SDK.
+The firmware ships the reader and built-in firmware features; it contains no built-in app code. Calculator, Backgammon, Sudoku, Chess, Poker and Tally are standalone SD-card apps built as `.bin` files, copied to `/Apps/`, and launched from **Home → APPS** without rebuilding or reflashing the firmware. Developers can build their own with the public App SDK.
 
 **Hardware support:** this fork supports only devices with **PSRAM**; the current maintained target is the **Xteink X4 Pro**. The upstream device list and instructions further down are not a statement of support for this fork.
 
@@ -76,7 +76,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
 
-- **SD-card apps (X4 Pro)**: Calculator, Chess, Sudoku, Poker and Tally are standalone native apps distributed separately from the firmware. Copy app binaries from the [releases page](https://github.com/onurcancamci/crosspoint-extended/releases) into `/Apps/` on the SD card and launch them from **Home → APPS**. The firmware contains no built-in app code; app saves live under `/.crosspoint/apps/<id>/`. See the [app SDK and release guide](docs/apps-sdk.md) and the [app overview](apps/README.md) for [Calculator](apps/calculator/README.md), [Chess](apps/chess/README.md), [Sudoku](apps/sudoku/README.md), [Poker](apps/poker/README.md) and [Tally](apps/tally/README.md).
+- **SD-card apps (X4 Pro)**: Calculator, Backgammon, Chess, Sudoku, Poker and Tally are standalone native apps distributed separately from the firmware. Copy app binaries from the [releases page](https://github.com/onurcancamci/crosspoint-extended/releases) into `/Apps/` on the SD card and launch them from **Home → APPS**. The firmware contains no built-in app code; app saves live under `/.crosspoint/apps/<id>/`. See the [app SDK and release guide](docs/apps-sdk.md) and the [app overview](apps/README.md) for [Calculator](apps/calculator/README.md), [Backgammon](apps/backgammon/README.md), [Chess](apps/chess/README.md), [Sudoku](apps/sudoku/README.md), [Poker](apps/poker/README.md) and [Tally](apps/tally/README.md).
 
 ### Coming soon:
 
@@ -186,7 +186,7 @@ Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` 
 - [Contributing docs](./docs/contributing/README.md)
 - [Touch and UI development](./docs/contributing/touch-and-ui.md) - how to build new screens on the FreeInkUI activity bases (UiListActivity and friends), plus build envs for the non-Xteink touch devices
 - [Local firmware manager](./docs/firmware-manager.md) - browse and clean up S3 artifacts beneath `firmwares/`
-- [SD-card apps](./apps/README.md) - Calculator, Chess, Sudoku, Poker and Tally: install from release `.bin` files into `/Apps/`, or build new apps with the [app SDK guide](./docs/apps-sdk.md)
+- [SD-card apps](./apps/README.md) - Calculator, Backgammon, Chess, Sudoku, Poker and Tally: install from release `.bin` files into `/Apps/`, or build new apps with the [app SDK guide](./docs/apps-sdk.md)
 
 ---
 
