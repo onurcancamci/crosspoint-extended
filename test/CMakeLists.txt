@@ -135,9 +135,11 @@ add_subdirectory(plugin_picker_layout)
 add_subdirectory(protected_paths)
 add_subdirectory(ota_version)
 add_subdirectory(sd_app_cache)
+add_subdirectory(app_store)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME FirmwareManagerTitles COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_firmware_manager.py)
+add_test(NAME AppCatalogGenerator COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_app_catalog.py)
 add_test(NAME PrebuiltCache COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_prebuilt_cache.py)
 add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
 add_test(NAME ImageOps COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"

@@ -191,7 +191,8 @@ Nightly releases also attach validated, metadata-named app assets
 `calculator-abi2-1.bin`, `backgammon-abi2-1.bin`, `chess-abi2-2.bin` and
 `sudoku-abi2-1.bin`). Copy a
 release `.bin` into `/Apps/` the same way; the filename does not need to match
-the app id.
+the app id. Nightly releases also attach `apps.json` for the built-in App Store
+(**Home → APPS → App Store**); see [`docs/app-store.md`](app-store.md).
 
 To choose the output path, pass `--output`:
 

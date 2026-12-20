@@ -32,6 +32,10 @@ void expectEntryEq(const SdAppEntry& a, const SdAppEntry& b) {
   EXPECT_EQ(a.fileSize, b.fileSize);
   EXPECT_EQ(a.modificationTime, b.modificationTime);
   EXPECT_EQ(a.displayName, b.displayName);
+  EXPECT_EQ(a.metadataValid, b.metadataValid);
+  EXPECT_EQ(a.appId, b.appId);
+  EXPECT_EQ(a.appVersion, b.appVersion);
+  EXPECT_EQ(a.requiredAbi, b.requiredAbi);
 }
 
 void writeU32(std::vector<uint8_t>& data, const size_t offset, const uint32_t value) {
@@ -41,8 +45,13 @@ void writeU32(std::vector<uint8_t>& data, const size_t offset, const uint32_t va
 }  // namespace
 
 TEST(SdAppCache, SerializationRoundTrip) {
+  SdAppEntry calculator = makeEntry("calculator.bin", 12345, 0x12345678, "Calculator");
+  calculator.metadataValid = true;
+  calculator.appId = "calculator";
+  calculator.appVersion = 3;
+  calculator.requiredAbi = 2;
   const std::vector<SdAppEntry> entries = {
-      makeEntry("calculator.bin", 12345, 0x12345678, "Calculator"),
+      calculator,
       makeEntry("tally.BIN", 999, 0, "tally"),
       makeEntry("bad file.bin", 0, 42, "bad file"),
   };

@@ -12,7 +12,7 @@ constexpr const char* kSdAppsCachePath = "/.crosspoint/apps.cache";
 constexpr const char* kSdAppsCacheTmpPath = "/.crosspoint/apps.cache.tmp";
 
 constexpr char kSdAppsCacheMagic[4] = {'C', 'P', 'A', 'C'};
-constexpr uint16_t kSdAppsCacheFormatVersion = 1;
+constexpr uint16_t kSdAppsCacheFormatVersion = 2;
 constexpr size_t kSdAppsCacheHeaderBytes = 12;
 
 // Directory names are read through the scanner's 128-byte buffer, so an
@@ -24,8 +24,12 @@ constexpr size_t kSdAppPathPrefixBytes = 6;  // "/Apps/"
 constexpr size_t kSdAppMaxPathBytes = kSdAppPathPrefixBytes + kSdAppMaxFilenameBytes;
 constexpr size_t kSdAppMaxDisplayNameBytes = 127;
 constexpr size_t kSdAppMaxCachedEntries = 256;
+// Per record: pathLen+path, fileSize, mtime, displayNameLen+displayName,
+// flags, appVersion, requiredAbi, idLen+id.
+constexpr size_t kSdAppsCacheRecordOverheadBytes = 1 + 8 + 4 + 1 + 1 + 2 + 4 + 1;
 constexpr size_t kSdAppsCacheMaxFileBytes =
-    kSdAppsCacheHeaderBytes + kSdAppMaxCachedEntries * (1 + kSdAppMaxPathBytes + 8 + 4 + 1 + kSdAppMaxDisplayNameBytes);
+    kSdAppsCacheHeaderBytes +
+    kSdAppMaxCachedEntries * (kSdAppsCacheRecordOverheadBytes + kSdAppMaxPathBytes + kSdAppMaxDisplayNameBytes + 31);
 
 struct SdAppListingEntry {
   std::string path;
@@ -38,6 +42,12 @@ struct SdAppEntry {
   uint64_t fileSize = 0;
   uint32_t modificationTime = 0;
   std::string displayName;
+  // Parsed .crosspoint_app metadata. metadataValid is false for invalid or
+  // unreadable files, which have no appId/version/ABI.
+  bool metadataValid = false;
+  std::string appId;
+  uint16_t appVersion = 0;
+  uint32_t requiredAbi = 0;
 };
 
 enum class SdAppsListStatus : uint8_t {

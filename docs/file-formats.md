@@ -910,16 +910,17 @@ a miss (or when the live listing changes), via the temp file
 retained in RAM outside the Apps menu.
 
 All fields are little-endian. Bounds are enforced on both encode and decode:
-maximum 256 records, maximum cache file size 70,156 bytes, max path/filename
+maximum 256 records, maximum cache file size 80,140 bytes, max path/filename
 133/127 bytes, and max resolved display name 127 bytes (metadata names are
-limited to 47 bytes, filename-stem fallbacks fit the filename bound).
+limited to 47 bytes, filename-stem fallbacks fit the filename bound), max app
+id 31 bytes.
 
 ### Header (12 bytes)
 
 | Field | Type | Meaning |
 |---|---|---|
 | magic | `char[4]` | `CPAC` (0x43 0x50 0x41 0x43) |
-| version | `u16` | 1 |
+| version | `u16` | 2 |
 | reserved | `u16` | 0 |
 | entryCount | `u32` | number of records that follow (0–256) |
 
@@ -933,11 +934,17 @@ limited to 47 bytes, filename-stem fallbacks fit the filename bound).
 | modificationTime | `u32` | packed FAT modification date/time from `HalFile::modificationTime()` |
 | displayNameLen | `u8` | byte length of resolved display name, 1–127 |
 | displayName | `char[displayNameLen]` | metadata display name when valid metadata exists, otherwise the filename stem |
+| flags | `u8` | bit 0 set when metadata fields below are valid; other bits must be 0 |
+| appVersion | `u16` | `cp_app_metadata_t.app_version` (0 when metadata is invalid) |
+| requiredAbi | `u32` | `cp_app_metadata_t.required_abi` (0 when metadata is invalid) |
+| idLen | `u8` | byte length of app id, 0 when metadata is invalid, otherwise 1–31 |
+| id | `char[idLen]` | `cp_app_metadata_t.id`, `[A-Za-z0-9._-]`, not `.` or `..` |
 
-Records contain no `AppMetadata`; `AppHostActivity` parses metadata itself when
-launching an app. Paths and display names must not contain NUL bytes. The record
-layout is exact: truncated files, trailing bytes, bad magic/version/reserved
-values, and malformed or oversized records reject the whole cache as a miss.
+Records carry parsed app metadata for the App Store status merge; `AppHostActivity`
+still parses metadata itself when launching an app. Paths and display names must not
+contain NUL bytes. The record layout is exact: truncated files, trailing bytes, bad
+magic/version/reserved/flags values, invalid ids, and malformed or oversized records
+reject the whole cache as a miss. Version 1 caches are treated as a miss and rebuilt.
 
 ### Invalidation
 
@@ -951,6 +958,38 @@ renaming or replacing an eligible app changes path/size/mtime and triggers a
 full metadata rescan and cache rewrite. A missing `/Apps` is a valid empty
 listing; an open/read I/O error returns no entries for that open without
 overwriting an existing cache.
+
+## App Store catalog cache (`/.crosspoint/app-store.json`)
+
+The App Store persists the last successfully validated catalog at
+`/.crosspoint/app-store.json` in catalog schema version 1:
+
+```json
+{
+  "schema": 1,
+  "apps": [
+    {
+      "id": "calculator",
+      "name": "Calculator",
+      "version": 1,
+      "required_abi": 2,
+      "size": 12345,
+      "sha256": "<64 lowercase hex chars>",
+      "download_url": "https://github.com/.../<asset>.bin"
+    }
+  ]
+}
+```
+
+Limits: body at most 64 KiB, at most 64 entries. Entries are validated on both
+fetch and cache load with the same rules as the App Store contract in
+[`docs/app-store.md`](app-store.md): `id` 1–31 bytes of `[A-Za-z0-9._-]` (not
+`.`/`..`), `name` 1–47 UTF-8 bytes, `version` 1–65535, `required_abi` > 0,
+`size` 1..4 MiB, 64-hex `sha256`, and an absolute `https://` download URL.
+Invalid entries are dropped; unknown fields are ignored. An invalid cache is
+ignored (and removed) on open without triggering network work. The file is
+written atomically through `/.crosspoint/app-store.json.tmp` and
+`Storage.replaceFile()` only after a fetch, parse and validation succeed.
 
 ## Clipping store (`/.crosspoint/clippings/epub_<path-hash>.bin`)
 

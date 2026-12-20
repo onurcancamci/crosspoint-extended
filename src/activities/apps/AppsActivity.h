@@ -18,6 +18,9 @@ class AppsActivity final : public UiListActivity {
  private:
   std::vector<SdAppEntry> sdApps_;
   std::vector<freeink::ui::ListItem> rowItems_{};
+  std::string storeBadge_;
+  uint32_t updateCount_ = 0;
+  bool forceRescanOnLoad_ = false;
 
   const char* headerTitle() const override { return "Apps"; }
   int listCount() const override { return static_cast<int>(rowItems_.size()); }

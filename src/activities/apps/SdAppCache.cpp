@@ -28,7 +28,24 @@ bool validDisplayName(const std::string& name) {
   return name.find('\0') == std::string::npos;
 }
 
-bool validEntry(const SdAppEntry& entry) { return validPath(entry.path) && validDisplayName(entry.displayName); }
+bool validAppId(const std::string& id) {
+  if (id.empty() || id.size() > 31 || id == "." || id == "..") return false;
+  for (const char c : id) {
+    const bool ok =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+bool validMetadata(const SdAppEntry& entry) {
+  if (!entry.metadataValid) return entry.appId.empty() && entry.appVersion == 0 && entry.requiredAbi == 0;
+  return validAppId(entry.appId);
+}
+
+bool validEntry(const SdAppEntry& entry) {
+  return validPath(entry.path) && validDisplayName(entry.displayName) && validMetadata(entry);
+}
 
 void writeU16(uint8_t* out, const size_t offset, const uint16_t value) {
   out[offset] = static_cast<uint8_t>(value & 0xFF);
@@ -124,7 +141,7 @@ bool computeSdAppCacheSize(const std::vector<SdAppEntry>& entries, size_t& outSi
   size_t total = kSdAppsCacheHeaderBytes;
   for (const SdAppEntry& entry : entries) {
     if (!validEntry(entry)) return false;
-    total += 1 + entry.path.size() + 8 + 4 + 1 + entry.displayName.size();
+    total += kSdAppsCacheRecordOverheadBytes + entry.path.size() + entry.displayName.size() + entry.appId.size();
     if (total > kSdAppsCacheMaxFileBytes) return false;
   }
   outSize = total;
@@ -152,6 +169,16 @@ bool encodeSdAppCache(const std::vector<SdAppEntry>& entries, uint8_t* out, size
     out[offset++] = static_cast<uint8_t>(entry.displayName.size());
     std::memcpy(out + offset, entry.displayName.data(), entry.displayName.size());
     offset += entry.displayName.size();
+    out[offset++] = entry.metadataValid ? 1 : 0;
+    writeU16(out, offset, entry.appVersion);
+    offset += 2;
+    writeU32(out, offset, entry.requiredAbi);
+    offset += 4;
+    out[offset++] = static_cast<uint8_t>(entry.appId.size());
+    if (!entry.appId.empty()) {
+      std::memcpy(out + offset, entry.appId.data(), entry.appId.size());
+      offset += entry.appId.size();
+    }
   }
   return offset == expectedSize;
 }
@@ -188,6 +215,22 @@ bool parseSdAppCache(const uint8_t* data, const size_t size, std::vector<SdAppEn
     entry.displayName.assign(reinterpret_cast<const char*>(data + offset), nameLen);
     offset += nameLen;
     if (!validDisplayName(entry.displayName)) return false;
+
+    if (size - offset < 1 + 2 + 4 + 1) return false;
+    const uint8_t flags = data[offset++];
+    if (flags > 1) return false;
+    entry.metadataValid = (flags & 1) != 0;
+    entry.appVersion = readU16(data, offset);
+    offset += 2;
+    entry.requiredAbi = readU32(data, offset);
+    offset += 4;
+    const size_t idLen = data[offset++];
+    if (idLen > 31 || idLen > size - offset) return false;
+    if (idLen > 0) entry.appId.assign(reinterpret_cast<const char*>(data + offset), idLen);
+    offset += idLen;
+    if (entry.metadataValid && idLen == 0) return false;
+    if (!entry.metadataValid && idLen != 0) return false;
+    if (!validMetadata(entry)) return false;
 
     parsed.push_back(std::move(entry));
   }
