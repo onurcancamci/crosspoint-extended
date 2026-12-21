@@ -7,6 +7,7 @@
 #include <MemoryManager.h>
 #include <OtTable.h>
 #include <Utf8.h>
+#include "../../include/TtfWeight.h"
 #include <esp_heap_caps.h>
 
 #include <algorithm>
@@ -278,6 +279,7 @@ void TtfEpdFont::initFace(Face& f) {
     freeink::font::FtFont::RenderOptions ro;
     ro.hinting = freeink::font::FtFont::HintingMode::Auto;
     ro.stemDarkening = true;
+    ro.embolden26_6 = ttfWeightOffset26_6();
     if (!f.ft->setRenderOptions(ro)) {
       LOG_ERR("TTF", "Auto hinting unavailable (FREEINK_FONT_ENABLE_AUTOHINT not compiled)");
     }
@@ -727,6 +729,7 @@ uint32_t TtfEpdFont::contentKey() const {
       done += count;
     }
   }
+  hash = ttf_weight::mixIntoContentKey(hash, ttfWeightOffset26_6());
   return hash | 1u;
 }
 

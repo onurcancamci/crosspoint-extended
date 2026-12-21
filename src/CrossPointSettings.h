@@ -123,6 +123,17 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // slot; fromJson() folds that range up (see LEGACY_FONT_SIZE_MAX).
   static constexpr uint8_t LEGACY_FONT_SIZE_MAX = 3;
   static constexpr uint8_t DEFAULT_FONT_POINT_SIZE = 14;
+  // Runtime synthetic embolden for direct TTF/OTF/TTC fonts (fork-local).
+  enum TTF_FONT_WEIGHT {
+    TTF_WEIGHT_MINUS_050 = 0,
+    TTF_WEIGHT_MINUS_025 = 1,
+    TTF_WEIGHT_DEFAULT = 2,
+    TTF_WEIGHT_PLUS_025 = 3,
+    TTF_WEIGHT_PLUS_050 = 4,
+    TTF_WEIGHT_PLUS_075 = 5,
+    TTF_WEIGHT_PLUS_100 = 6,
+    TTF_FONT_WEIGHT_COUNT
+  };
   // Line height as a percent of font size.
   enum LINE_COMPRESSION {
     LINE_SPACING_100 = 0,
@@ -329,6 +340,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // are selectable; SdCardFontSystem::ensureLoaded() snaps this to the nearest
   // available size (and persists the snap) whenever the family changes.
   uint8_t fontPointSize = DEFAULT_FONT_POINT_SIZE;
+  uint8_t ttfFontWeight = TTF_WEIGHT_DEFAULT;
   uint8_t lineSpacing = LINE_SPACING_120;
   uint8_t paragraphAlignment = JUSTIFIED;
   // Auto-sleep timeout setting (default 10 minutes). Legacy sleepTimeout enum values are migration-only.
