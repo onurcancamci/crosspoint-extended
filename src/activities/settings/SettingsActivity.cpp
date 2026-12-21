@@ -277,6 +277,14 @@ void SettingsActivity::activateIndex(const int index) {
 }
 
 void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
+#if CROSSPOINT_VECTOR_FONTS
+  if (valuePtr == &CrossPointSettings::ttfFontWeight) {
+    RenderLock lock;
+    sdFontSystem.markRegistryDirty();
+    sdFontSystem.ensureLoaded(renderer);
+    return;
+  }
+#endif
   // Theme changes take effect immediately, on this screen — reload the theme
   // and re-derive the app's tokens so the very next repaint is in the new look.
   if (valuePtr != &CrossPointSettings::uiTheme) {

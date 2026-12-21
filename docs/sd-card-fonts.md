@@ -88,6 +88,11 @@ with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
 uploads as well as `.cpfont` files. To remove a loose font file, delete that
 file from the SD card. The Fonts page can delete families stored in subfolders.
 
+**Settings > Reader > Font Weight** adjusts a uniform runtime outline
+embolden for all four direct TTF/OTF/TTC styles, from `-0.50 px` to `+1.00 px`
+in 0.25 px steps. `Default` leaves existing rendering and cache IDs unchanged.
+It does not affect `.cpfont` or built-in fonts.
+
 ## Menu Fonts
 
 Choose a font under **Settings > Display > UI Font**, below **UI Theme**.

@@ -29,6 +29,19 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     values[CrossPointSettings::STATUS_BAR_CLOCK_LEFT] = StrId::STR_DIR_LEFT;
     return values;
   }();
+#if CROSSPOINT_VECTOR_FONTS
+  static constexpr auto TTF_FONT_WEIGHT_VALUES = [] {
+    std::array<StrId, CrossPointSettings::TTF_FONT_WEIGHT_COUNT> values{};
+    values[CrossPointSettings::TTF_WEIGHT_MINUS_050] = StrId::STR_FONT_WEIGHT_MINUS_050;
+    values[CrossPointSettings::TTF_WEIGHT_MINUS_025] = StrId::STR_FONT_WEIGHT_MINUS_025;
+    values[CrossPointSettings::TTF_WEIGHT_DEFAULT] = StrId::STR_DEFAULT_VALUE;
+    values[CrossPointSettings::TTF_WEIGHT_PLUS_025] = StrId::STR_FONT_WEIGHT_PLUS_025;
+    values[CrossPointSettings::TTF_WEIGHT_PLUS_050] = StrId::STR_FONT_WEIGHT_PLUS_050;
+    values[CrossPointSettings::TTF_WEIGHT_PLUS_075] = StrId::STR_FONT_WEIGHT_PLUS_075;
+    values[CrossPointSettings::TTF_WEIGHT_PLUS_100] = StrId::STR_FONT_WEIGHT_PLUS_100;
+    return values;
+  }();
+#endif
 
   const auto emit = [visit, context](auto&& info) { visit(context, info); };
   // --- Display ---
@@ -77,6 +90,10 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   // UI callers replace this entry with buildFontSizeSetting(). It only
   // fixes the setting's position in the Reader category.
   emit(SettingInfo::Enum(StrId::STR_FONT_SIZE, nullptr, {}, "fontSize", StrId::STR_CAT_READER).withTextSettings());
+#if CROSSPOINT_VECTOR_FONTS
+  emit(SettingInfo::StaticEnum(StrId::STR_FONT_WEIGHT, &CrossPointSettings::ttfFontWeight, TTF_FONT_WEIGHT_VALUES,
+                               "ttfFontWeight", StrId::STR_CAT_READER));
+#endif
   // "lineHeight": fromJson() moves older "lineSpacing" saves up one slot for the added 1.0.
   emit(SettingInfo::StaticEnum(StrId::STR_LINE_SPACING, &CrossPointSettings::lineSpacing, LINE_SPACING_IDS,
                                "lineHeight", StrId::STR_CAT_READER)
